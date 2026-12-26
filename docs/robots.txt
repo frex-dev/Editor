@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://kxzyte01-cloud.github.io/Zygma/sitemap.xml

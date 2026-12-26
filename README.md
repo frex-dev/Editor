@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/brand/pmp_logo_2048.png" alt="Project Media Pro" width="96" />
+<img src="assets/brand/pmp_logo_2048.png" alt="Zygma" width="96" />
 
-# Project Media Pro
+# Zygma
 
 **A free, 100% offline-first native Android video editor with on-device AI cutout, 2.5D depth parallax, neural voice denoising, vocal isolation, synced lyrics, native C++17 DSP/ink engines, and OpenGL ES 3.0 shaders.**  
 No cloud uploads. No subscriptions. No watermarks. No telemetry.
@@ -12,15 +12,15 @@ No cloud uploads. No subscriptions. No watermarks. No telemetry.
 [![Kotlin + Compose](https://img.shields.io/badge/Kotlin%20%2B%20Compose-1.9.24-7F52FF?logo=kotlin&logoColor=white)](app/build.gradle.kts)
 [![100% Offline](https://img.shields.io/badge/Network-100%25%20Offline--First-10B981)](PRIVACY_POLICY.md)
 
-[Live Landing Site](https://kxzyte01-cloud.github.io/Project-Media-Pro/) · [Download APK (Releases)](https://github.com/kxzyte01-cloud/Project-Media-Pro/releases) · [Design System](DESIGN.md) · [Architecture](docs/ARCHITECTURE.md) · [Security Policy](SECURITY.md) · [Privacy Policy](PRIVACY_POLICY.md)
+[Live Landing Site](https://kxzyte01-cloud.github.io/Zygma/) · [Download APK (Releases)](https://github.com/kxzyte01-cloud/Zygma/releases) · [Design System](DESIGN.md) · [Architecture](docs/ARCHITECTURE.md) · [Security Policy](SECURITY.md) · [Privacy Policy](PRIVACY_POLICY.md)
 
 </div>
 
 ---
 
-## Why Project Media Pro?
+## Why Zygma?
 
-Most mobile video editors lock auto-captions, subject cutout, and voice denoising behind cloud subscriptions and struggle on budget hardware. **Project Media Pro** runs everything locally on your device:
+Most mobile video editors lock auto-captions, subject cutout, and voice denoising behind cloud subscriptions and struggle on budget hardware. **Zygma** runs everything locally on your device:
 
 - **100% Local Processing:** Video decoding, AI subject cutout, monocular depth estimation, neural voice denoising, vocal separation, speech recognition, lyric alignment, OpenGL ES 3.0 shaders, and Media3 hardware export all run locally—even in Airplane Mode.
 - **Engineered for 4 GB RAM Android Phones:** A 3-tier `DeviceMemoryBudget` (`LOW` / `MID` / `HIGH`) scales AI thread counts, chunked ONNX inference, and GPU shader resolution automatically on `arm64-v8a` devices.
@@ -64,7 +64,7 @@ All native engines compile with `-O3` and 16 KB (`0x4000`) ELF page alignment fo
 
 ## Privacy & Security
 
-Project Media Pro collects **zero user data**:
+Zygma collects **zero user data**:
 - `android:usesCleartextTraffic="false"` app-wide, enforced by automated CI network-client auditing (`scripts/check_network_clients.py`).
 - `android:allowBackup="false"` with explicit Android 12+ cloud/D2D exclusion rules (`data_extraction_rules.xml`).
 - Untrusted `.pmptemplate.zip` imports enforce ZIP-slip canonical-path validation, entry/size caps, strict media extension allowlists, and strip external `customFontPath` and local `imageUri`/`logoUri` fields.
@@ -94,8 +94,8 @@ See [`SECURITY.md`](SECURITY.md) and [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) fo
 Native ML dependencies (`sherpa-onnx v2.0.2` and ONNX Runtime for `arm64-v8a`) are fetched via a pinned bootstrap script prior to building:
 
 ```bash
-git clone -b Project-Media-Pro---Application-Code https://github.com/kxzyte01-cloud/Project-Media-Pro.git
-cd Project-Media-Pro
+git clone -b Project-Media-Pro---Application-Code https://github.com/kxzyte01-cloud/Zygma.git
+cd Zygma
 bash scripts/fetch_native_deps.sh
 ./gradlew assembleDebug
 ```
@@ -104,4 +104,4 @@ bash scripts/fetch_native_deps.sh
 
 ## License
 
-Project Media Pro is licensed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for full terms.
+Zygma is licensed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for full terms.

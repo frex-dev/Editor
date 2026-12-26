@@ -146,7 +146,7 @@ object QaLabReportFormatter {
         val warnCount = probes.count { it.status == QaProbeStatus.WARN }
         val failCount = probes.count { it.status == QaProbeStatus.FAIL }
 
-        appendLine("# Project Media Pro QA Report ($appVersionName)")
+        appendLine("# Zygma QA Report ($appVersionName)")
         appendLine("Device: $deviceSummary")
         if (probes.isNotEmpty()) {
             appendLine("Automated Probes: $passCount PASS | $warnCount WARN | $failCount FAIL")

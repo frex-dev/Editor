@@ -1,12 +1,12 @@
-# Project Media Pro — Privacy Policy
+# Zygma — Privacy Policy
 
 
 **Effective:** December 2026
-**Summary:** Project Media Pro is an offline-first video editor. Your media never leaves your device.
+**Summary:** Zygma is an offline-first video editor. Your media never leaves your device.
 
 
 ## What we collect
-**Nothing.** Project Media Pro has no accounts, no analytics, no telemetry, no crash
+**Nothing.** Zygma has no accounts, no analytics, no telemetry, no crash
 reporting, no advertising identifiers, and no background network activity. We do not
 collect, transmit, sell, or share any personal data.
 

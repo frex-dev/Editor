@@ -92,7 +92,7 @@ class RawResourcePrivacyPolicyDataSource(
 
     private companion object {
         const val DEFAULT_OFFLINE_POLICY =
-            "Project Media Pro is 100% offline-first.\n\n" +
+            "Zygma is 100% offline-first.\n\n" +
                 "• Zero analytics, telemetry, ads, or cloud uploads.\n" +
                 "• All video editing, audio DSP, shaders, beat detection, and exports run locally on your device.\n" +
                 "• The only optional network requests are user-initiated HTTPS downloads of open-source offline models " +
