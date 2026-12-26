@@ -134,6 +134,8 @@
     <string name="editor_anim_loop_ken_burns">Ken Burns</string>
     <string name="editor_anim_loop_heartbeat">Heartbeat</string>
     <string name="editor_anim_loop_orbit">Orbit</string>
+    <string name="editor_anim_loop_wiggle">Wiggle</string>
+    <string name="editor_anim_loop_camera_shake">Camera Shake</string>
     <string name="editor_mask_title">Shape Mask</string>
     <string name="editor_mask_add_layer">+ Add Mask</string>
     <string name="editor_mask_remove_layer">Remove</string>

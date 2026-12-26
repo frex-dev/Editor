@@ -197,4 +197,22 @@ class ClipAnimationTest {
         )
         assertTrue("ORBIT should displace non-zero", kotlin.math.hypot(orbit.translationXFraction.toDouble(), orbit.translationYFraction.toDouble()) > 0.01)
     }
+
+    @Test
+    fun `wiggle and camera shake loops are deterministic, organic, and bounded`() {
+        val wiggleCfg = ClipAnimationConfig(loopPreset = ClipLoopAnimation.WIGGLE, loopSpeed = 1.5f, loopIntensity = 1.0f)
+        val w1 = ClipAnimationEvaluator.evaluate(wiggleCfg, positionInClipMs = 640L, clipDurationMs = 3_000L)
+        val w2 = ClipAnimationEvaluator.evaluate(wiggleCfg, positionInClipMs = 640L, clipDurationMs = 3_000L)
+        assertEquals(w1, w2)
+        val wiggleSamples = (0..20).map { step ->
+            ClipAnimationEvaluator.evaluate(wiggleCfg, positionInClipMs = step * 120L, clipDurationMs = 3_000L)
+        }
+        assertTrue(wiggleSamples.all { it.scale.isFinite() && it.translationXFraction.isFinite() && it.rotationDegrees.isFinite() })
+        assertTrue("WIGGLE should vary X displacement", wiggleSamples.maxOf { it.translationXFraction } - wiggleSamples.minOf { it.translationXFraction } > 0.01f)
+
+        val shakeCfg = ClipAnimationConfig(loopPreset = ClipLoopAnimation.CAMERA_SHAKE, loopSpeed = 1.2f, loopIntensity = 1.0f)
+        val shakeSample = ClipAnimationEvaluator.evaluate(shakeCfg, positionInClipMs = 450L, clipDurationMs = 3_000L)
+        assertTrue("CAMERA_SHAKE must apply slight safety zoom (> 1.04) to cover rotated edges", shakeSample.scale > 1.04f)
+        assertTrue(shakeSample.translationXFraction.isFinite() && shakeSample.translationYFraction.isFinite())
+    }
 }

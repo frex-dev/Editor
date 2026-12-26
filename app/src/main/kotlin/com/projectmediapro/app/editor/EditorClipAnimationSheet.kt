@@ -315,5 +315,7 @@ private fun loopPresetLabel(preset: ClipLoopAnimation): String = stringResource(
         ClipLoopAnimation.KEN_BURNS -> R.string.editor_anim_loop_ken_burns
         ClipLoopAnimation.HEARTBEAT -> R.string.editor_anim_loop_heartbeat
         ClipLoopAnimation.ORBIT -> R.string.editor_anim_loop_orbit
+        ClipLoopAnimation.WIGGLE -> R.string.editor_anim_loop_wiggle
+        ClipLoopAnimation.CAMERA_SHAKE -> R.string.editor_anim_loop_camera_shake
     },
 )

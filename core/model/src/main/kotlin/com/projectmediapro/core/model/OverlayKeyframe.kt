@@ -9,6 +9,44 @@ enum class KeyframeEasing {
     EASE_OUT,
     EASE_IN_OUT,
     CUBIC_BEZIER,
+    HOLD,
+}
+
+/**
+ * Canonical After Effects / EffectCraft Easy Ease cubic-bezier presets.
+ */
+data class EasyEasePreset(
+    val id: String,
+    val label: String,
+    val easing: KeyframeEasing,
+    val x1: Float,
+    val y1: Float,
+    val x2: Float,
+    val y2: Float,
+)
+
+object EasyEasePresets {
+    val EASY_EASE = EasyEasePreset("easy_ease", "Easy Ease", KeyframeEasing.CUBIC_BEZIER, 0.33f, 0.0f, 0.67f, 1.0f)
+    val EASY_EASE_IN = EasyEasePreset("easy_in", "Easy In", KeyframeEasing.CUBIC_BEZIER, 0.42f, 0.0f, 1.0f, 1.0f)
+    val EASY_EASE_OUT = EasyEasePreset("easy_out", "Easy Out", KeyframeEasing.CUBIC_BEZIER, 0.0f, 0.0f, 0.58f, 1.0f)
+    val SNAPPY = EasyEasePreset("snappy", "Snappy", KeyframeEasing.CUBIC_BEZIER, 0.16f, 1.0f, 0.30f, 1.0f)
+    val POP = EasyEasePreset("pop", "Overshoot", KeyframeEasing.CUBIC_BEZIER, 0.34f, 1.45f, 0.64f, 1.0f)
+    val ANTICIPATE = EasyEasePreset("anticipate", "Anticipate", KeyframeEasing.CUBIC_BEZIER, 0.36f, -0.45f, 0.66f, 1.0f)
+    val WHIP = EasyEasePreset("whip", "Whip", KeyframeEasing.CUBIC_BEZIER, 0.85f, 0.0f, 0.15f, 1.0f)
+    val SLOW_MO = EasyEasePreset("slow_mo", "Slow-Mo", KeyframeEasing.CUBIC_BEZIER, 0.70f, 0.0f, 0.30f, 1.0f)
+    val HOLD = EasyEasePreset("hold", "Hold", KeyframeEasing.HOLD, 0.25f, 0.1f, 0.25f, 1.0f)
+
+    val ALL: List<EasyEasePreset> = listOf(
+        EASY_EASE,
+        EASY_EASE_IN,
+        EASY_EASE_OUT,
+        SNAPPY,
+        POP,
+        ANTICIPATE,
+        WHIP,
+        SLOW_MO,
+        HOLD,
+    )
 }
 
 @Serializable
@@ -140,6 +178,30 @@ object KeyframeInterpolator {
         }
     }
 
+    /**
+     * Evaluates instantaneous normalized speed `|dy/dt|` for the Speed Graph overlay.
+     */
+    fun evaluateSpeed(t: Float, frame: OverlayKeyframe): Float {
+        val x = OverlayKeyframe.sanitizeFinite(t, 0f).coerceIn(0.001f, 0.999f)
+        return when (frame.easing) {
+            KeyframeEasing.LINEAR -> 1f
+            KeyframeEasing.HOLD -> 0f
+            KeyframeEasing.EASE_IN -> (3f * x * x).coerceIn(0f, 8f)
+            KeyframeEasing.EASE_OUT -> {
+                val inv = 1f - x
+                (3f * inv * inv).coerceIn(0f, 8f)
+            }
+            KeyframeEasing.EASE_IN_OUT -> (6f * x * (1f - x)).coerceIn(0f, 8f)
+            KeyframeEasing.CUBIC_BEZIER -> MotionCurves.cubicBezierSpeed(
+                x,
+                frame.bezierX1,
+                frame.bezierY1,
+                frame.bezierX2,
+                frame.bezierY2,
+            )
+        }
+    }
+
     fun evaluateSanitized(
         baseCenterX: Float,
         baseCenterY: Float,
@@ -186,6 +248,7 @@ object KeyframeInterpolator {
             KeyframeEasing.EASE_OUT -> MotionCurves.easeOutCubic(x)
             KeyframeEasing.CUBIC_BEZIER -> MotionCurves.cubicBezier(x, 0.16f, 1.0f, 0.3f, 1.0f)
             KeyframeEasing.EASE_IN_OUT -> MotionCurves.smoothstep(x)
+            KeyframeEasing.HOLD -> if (x >= 1f) 1f else 0f
         }
     }
 
@@ -207,4 +270,3 @@ object KeyframeInterpolator {
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 }
-

@@ -703,7 +703,7 @@ private fun PreviewDynamicLayers(
                     val boxW = stageMaxWidth * widthFrac
                     val clampedX = (activeTextOverride?.centerX ?: resolved.centerX).coerceIn(-0.5f, 1.5f)
                     val clampedY = (activeTextOverride?.centerY ?: resolved.centerY).coerceIn(-0.5f, 1.5f)
-                    val effTextRotation = activeTextOverride?.rotationDegrees ?: resolved.rotationDegrees
+                    val effTextRotation = activeTextOverride?.rotationDegrees ?: (resolved.rotationDegrees + textClip.rotationDegrees.toFloat())
                     val offsetXPx = ((clampedX - 0.5f) * stageWidthPx).roundToInt()
                     val offsetYPx = ((clampedY - 0.5f) * stageHeightPx).roundToInt()
                     val isSelected = textClip.id == loaded.selectedClipId
@@ -723,7 +723,7 @@ private fun PreviewDynamicLayers(
                         else -> Typeface.NORMAL
                     }
                     val localContext = LocalContext.current
-                    val fontFamily = remember(localContext, style?.fontFamily, style?.customFontPath, typefaceStyle) {
+                    val resolvedAndroidTypeface = remember(localContext, style?.fontFamily, style?.customFontPath, typefaceStyle) {
                         val customPath = style?.customFontPath
                         val customTf = if (!customPath.isNullOrBlank()) {
                             runCatching {
@@ -740,14 +740,22 @@ private fun PreviewDynamicLayers(
                         } else {
                             null
                         }
-                        if (customTf != null) {
-                            FontFamily(customTf)
+                        customTf ?: when (style?.fontFamily ?: TextFontFamily.SANS) {
+                            TextFontFamily.SANS -> Typeface.create(Typeface.SANS_SERIF, typefaceStyle)
+                            TextFontFamily.SERIF -> Typeface.create(Typeface.SERIF, typefaceStyle)
+                            TextFontFamily.MONOSPACE -> Typeface.create(Typeface.MONOSPACE, typefaceStyle)
+                            TextFontFamily.CONDENSED -> Typeface.create("sans-serif-condensed", typefaceStyle)
+                        }
+                    }
+                    val fontFamily = remember(resolvedAndroidTypeface, style?.fontFamily, style?.customFontPath) {
+                        if (!style?.customFontPath.isNullOrBlank() || style?.fontFamily == TextFontFamily.CONDENSED) {
+                            FontFamily(resolvedAndroidTypeface)
                         } else {
                             when (style?.fontFamily ?: TextFontFamily.SANS) {
                                 TextFontFamily.SANS -> FontFamily.SansSerif
                                 TextFontFamily.SERIF -> FontFamily.Serif
                                 TextFontFamily.MONOSPACE -> FontFamily.Monospace
-                                TextFontFamily.CONDENSED -> FontFamily(Typeface.create("sans-serif-condensed", typefaceStyle))
+                                TextFontFamily.CONDENSED -> FontFamily(resolvedAndroidTypeface)
                             }
                         }
                     }
@@ -793,34 +801,74 @@ private fun PreviewDynamicLayers(
                             )
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     ) {
-                        if (strokePx > 0.5f && style != null) {
+                        val activeRangeAnimator = style?.rangeAnimator?.takeIf { it.isActive }
+                        if (activeRangeAnimator != null && style != null) {
+                            val textContent = textClip.textContent.orEmpty()
+                            val rangeRenderer = remember { TextRangeCanvasRenderer() }
+                            val maxLayoutW = (stageWidthPx * widthFrac).roundToInt().coerceAtLeast(64)
+                            val measuredHeightPx = remember(textContent, style, resolvedAndroidTypeface, textSizePx, maxLayoutW) {
+                                rangeRenderer.measureLayoutHeightPx(
+                                    text = textContent,
+                                    style = style,
+                                    typeface = resolvedAndroidTypeface,
+                                    textSizePx = textSizePx,
+                                    maxLayoutWidthPx = maxLayoutW,
+                                )
+                            }
+                            val canvasHeightDp = with(density) { measuredHeightPx.toDp() }
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(canvasHeightDp),
+                            ) {
+                                drawIntoCanvas { composeCanvas ->
+                                    rangeRenderer.draw(
+                                        canvas = composeCanvas.nativeCanvas,
+                                        text = textContent,
+                                        style = style,
+                                        rangeAnimator = activeRangeAnimator,
+                                        typeface = resolvedAndroidTypeface,
+                                        textSizePx = textSizePx,
+                                        maxLayoutWidthPx = size.width.roundToInt().coerceAtLeast(32),
+                                        leftPx = 0f,
+                                        topPx = 0f,
+                                        baseAlphaInt = 255,
+                                        scaleFactor = scaleFactor,
+                                        elapsedMs = localOffsetMs,
+                                        clipDurationMs = durMs,
+                                    )
+                                }
+                            }
+                        } else {
+                            if (strokePx > 0.5f && style != null) {
+                                Text(
+                                    text = textClip.textContent.orEmpty(),
+                                    color = Color(style.strokeColorArgb.toInt()),
+                                    fontSize = fontSp,
+                                    fontWeight = fontWeight,
+                                    fontStyle = fontStyle,
+                                    fontFamily = fontFamily,
+                                    textAlign = textAlign,
+                                    letterSpacing = (style.letterSpacingEm).em,
+                                    style = TextStyle(
+                                        drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                             Text(
                                 text = textClip.textContent.orEmpty(),
-                                color = Color(style.strokeColorArgb.toInt()),
+                                color = textColor,
                                 fontSize = fontSp,
                                 fontWeight = fontWeight,
                                 fontStyle = fontStyle,
                                 fontFamily = fontFamily,
                                 textAlign = textAlign,
-                                letterSpacing = (style.letterSpacingEm).em,
-                                style = TextStyle(
-                                    drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round),
-                                ),
+                                letterSpacing = (style?.letterSpacingEm ?: 0f).em,
+                                style = TextStyle(shadow = shadow),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        Text(
-                            text = textClip.textContent.orEmpty(),
-                            color = textColor,
-                            fontSize = fontSp,
-                            fontWeight = fontWeight,
-                            fontStyle = fontStyle,
-                            fontFamily = fontFamily,
-                            textAlign = textAlign,
-                            letterSpacing = (style?.letterSpacingEm ?: 0f).em,
-                            style = TextStyle(shadow = shadow),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
             }

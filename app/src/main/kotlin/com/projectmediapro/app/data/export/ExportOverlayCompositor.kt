@@ -23,6 +23,7 @@ import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.editor.ClipMaskBitmapHelper
 import com.projectmediapro.app.editor.BrushStrokeCanvasRenderer
 import com.projectmediapro.app.editor.MorphShapeCanvasRenderer
+import com.projectmediapro.app.editor.TextRangeCanvasRenderer
 import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
@@ -101,6 +102,7 @@ class ExportOverlayCompositor(
     }.getOrNull()
     private val morphShapeRenderer = MorphShapeCanvasRenderer()
     private val brushStrokeRenderer = BrushStrokeCanvasRenderer()
+    private val textRangeRenderer = TextRangeCanvasRenderer()
     private var scratchPixels = IntArray(0)
     private var scratchDists = FloatArray(0)
     private var scratchBaseMasks = FloatArray(0)
@@ -862,6 +864,27 @@ class ExportOverlayCompositor(
             val contentRight = if (maxLineRight.isFinite()) left + maxLineRight else left + maxLayoutW
             val bgRect = RectF(contentLeft - padX, top - padY, contentRight + padX, top + layout.height + padY)
             canvas.drawRoundRect(bgRect, 8f * scaleFactor, 8f * scaleFactor, bgPaint)
+        }
+
+        val activeRangeAnimator = style?.rangeAnimator?.takeIf { it.isActive }
+        if (activeRangeAnimator != null && style != null) {
+            textRangeRenderer.draw(
+                canvas = canvas,
+                text = content,
+                style = style,
+                rangeAnimator = activeRangeAnimator,
+                typeface = resolvedTypeface,
+                textSizePx = textSizePx,
+                maxLayoutWidthPx = maxLayoutW,
+                leftPx = left,
+                topPx = top,
+                baseAlphaInt = alphaInt,
+                scaleFactor = scaleFactor,
+                elapsedMs = elapsedMs,
+                clipDurationMs = durationMs,
+            )
+            canvas.restore()
+            return
         }
 
         if (style?.hasShadow != false) {

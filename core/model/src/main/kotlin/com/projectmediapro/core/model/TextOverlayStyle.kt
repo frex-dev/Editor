@@ -32,6 +32,7 @@ data class TextOverlayStyle(
     val alignment: TextAlignment = TextAlignment.CENTER,
     val letterSpacingEm: Float = DEFAULT_LETTER_SPACING_EM,
     val customFontPath: String? = null,
+    val rangeAnimator: TextRangeAnimatorConfig? = null,
 ) {
     val fontSizeSp: Float
         get() {
@@ -60,6 +61,7 @@ data class TextOverlayStyle(
                 '\u0000' !in path &&
                 !path.split('/', '\\').any { it == ".." }
         },
+        rangeAnimator = rangeAnimator?.sanitized()?.takeIf { it.isActive },
     )
 
     companion object {

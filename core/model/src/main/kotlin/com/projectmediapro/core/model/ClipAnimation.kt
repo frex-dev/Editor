@@ -49,6 +49,8 @@ enum class ClipLoopAnimation {
     KEN_BURNS,
     HEARTBEAT,
     ORBIT,
+    WIGGLE,
+    CAMERA_SHAKE,
 }
 
 /**
@@ -405,6 +407,7 @@ object ClipAnimationEvaluator {
         speed: Float,
         intensity: Float,
     ): ClipAnimationTransform {
+        val timeSec = posMs.toDouble() / 1_000.0
         val cycles = (posMs.toDouble() / BASE_LOOP_PERIOD_MS) * speed.toDouble()
         val angle = cycles * TWO_PI
         return when (preset) {
@@ -459,6 +462,35 @@ object ClipAnimationEvaluator {
                 translationYFraction = (sin(angle) * 0.024 * intensity).toFloat(),
                 rotationDegrees = (sin(angle) * 3.5 * intensity).toFloat(),
             )
+            ClipLoopAnimation.WIGGLE -> {
+                val freq = 1.6 * speed.toDouble()
+                val nx = MotionCurves.wiggleNoise(timeSec, freq, seed = 101, octaves = 2)
+                val ny = MotionCurves.wiggleNoise(timeSec, freq * 1.07, seed = 211, octaves = 2)
+                val nr = MotionCurves.wiggleNoise(timeSec, freq * 0.85, seed = 307, octaves = 2)
+                val ns = MotionCurves.wiggleNoise(timeSec, freq * 0.65, seed = 409, octaves = 1)
+                ClipAnimationTransform(
+                    scale = (1f + ns * 0.022f * intensity).coerceIn(0.92f, 1.12f),
+                    translationXFraction = nx * 0.032f * intensity,
+                    translationYFraction = ny * 0.026f * intensity,
+                    rotationDegrees = nr * 3.8f * intensity,
+                )
+            }
+            ClipLoopAnimation.CAMERA_SHAKE -> {
+                // Handheld cinema trauma shake: slow operator drift + higher-frequency micro-jitter.
+                // Auto-zooms slightly (`1 + 0.055 * intensity`) so rotated/shifted video edges stay covered.
+                val baseFreq = 2.8 * speed.toDouble()
+                val driftX = MotionCurves.wiggleNoise(timeSec, baseFreq * 0.45, seed = 521, octaves = 1)
+                val driftY = MotionCurves.wiggleNoise(timeSec, baseFreq * 0.42, seed = 613, octaves = 1)
+                val jitterX = MotionCurves.wiggleNoise(timeSec, baseFreq * 1.9, seed = 719, octaves = 3)
+                val jitterY = MotionCurves.wiggleNoise(timeSec, baseFreq * 2.05, seed = 827, octaves = 3)
+                val roll = MotionCurves.wiggleNoise(timeSec, baseFreq * 1.25, seed = 937, octaves = 2)
+                ClipAnimationTransform(
+                    scale = (1f + 0.055f * intensity).coerceIn(1f, 1.12f),
+                    translationXFraction = (driftX * 0.014f + jitterX * 0.016f) * intensity,
+                    translationYFraction = (driftY * 0.012f + jitterY * 0.014f) * intensity,
+                    rotationDegrees = roll * 2.6f * intensity,
+                )
+            }
         }
     }
 

@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -80,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
+import com.projectmediapro.core.model.EasyEasePresets
 import com.projectmediapro.core.model.KeyframeEasing
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayBlendMode
@@ -88,7 +90,11 @@ import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.RationalTime
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextFontFamily
+import com.projectmediapro.core.model.TextAnimatorOrder
+import com.projectmediapro.core.model.TextAnimatorPreset
+import com.projectmediapro.core.model.TextAnimatorUnit
 import com.projectmediapro.core.model.TextOverlayStyle
+import com.projectmediapro.core.model.TextRangeAnimatorConfig
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.feature.captions.CaptionCanvasRenderer
@@ -617,6 +623,15 @@ internal fun TextEditSheet(
     var isBold by remember(existing?.id) { mutableStateOf(initStyle.isBold) }
     var isItalic by remember(existing?.id) { mutableStateOf(initStyle.isItalic) }
     var hasBackground by remember(existing?.id) { mutableStateOf(initStyle.hasBackground) }
+    val initAnimator = remember(existing?.id, initStyle.rangeAnimator) {
+        (initStyle.rangeAnimator ?: TextRangeAnimatorConfig()).sanitized()
+    }
+    var rangePreset by remember(existing?.id, initStyle.rangeAnimator) { mutableStateOf(initAnimator.preset) }
+    var rangeUnit by remember(existing?.id, initStyle.rangeAnimator) { mutableStateOf(initAnimator.unit) }
+    var rangeOrder by remember(existing?.id, initStyle.rangeAnimator) { mutableStateOf(initAnimator.order) }
+    var rangeStaggerMs by remember(existing?.id, initStyle.rangeAnimator) { mutableFloatStateOf(initAnimator.staggerMs.toFloat()) }
+    var rangeDurationMs by remember(existing?.id, initStyle.rangeAnimator) { mutableFloatStateOf(initAnimator.elementDurationMs.toFloat()) }
+    var rangeEasing by remember(existing?.id, initStyle.rangeAnimator) { mutableStateOf(initAnimator.easing) }
 
     Column(
         modifier = Modifier
@@ -704,8 +719,117 @@ internal fun TextEditSheet(
                 )
             }
         }
+        Text(
+            text = "Text Range Animator",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = TextAnimatorPreset.entries, key = { "txt_anim_${it.name}" }) { preset ->
+                val presetLabel = when (preset) {
+                    TextAnimatorPreset.NONE -> "None"
+                    TextAnimatorPreset.FADE_UP -> "Fade Up"
+                    TextAnimatorPreset.POP_SCALE -> "Pop Scale"
+                    TextAnimatorPreset.SLIDE_LEFT -> "Slide Left"
+                    TextAnimatorPreset.TYPEWRITER -> "Typewriter"
+                    TextAnimatorPreset.WAVE_BOUNCE -> "Wave"
+                    TextAnimatorPreset.TRACKING_EXPAND -> "Tracking"
+                    TextAnimatorPreset.DROP_IN -> "Drop In"
+                }
+                FilterChip(
+                    selected = rangePreset == preset,
+                    onClick = { rangePreset = preset },
+                    label = { Text(presetLabel) },
+                )
+            }
+        }
+        if (rangePreset != TextAnimatorPreset.NONE) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Unit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FilterChip(
+                    selected = rangeUnit == TextAnimatorUnit.WORD,
+                    onClick = { rangeUnit = TextAnimatorUnit.WORD },
+                    label = { Text("Word") },
+                )
+                FilterChip(
+                    selected = rangeUnit == TextAnimatorUnit.CHARACTER,
+                    onClick = { rangeUnit = TextAnimatorUnit.CHARACTER },
+                    label = { Text("Character") },
+                )
+            }
+            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = TextAnimatorOrder.entries, key = { "txt_ord_${it.name}" }) { ord ->
+                    val ordLabel = when (ord) {
+                        TextAnimatorOrder.FORWARD -> "Forward"
+                        TextAnimatorOrder.REVERSE -> "Reverse"
+                        TextAnimatorOrder.CENTER_OUT -> "Center Out"
+                    }
+                    FilterChip(
+                        selected = rangeOrder == ord,
+                        onClick = { rangeOrder = ord },
+                        label = { Text(ordLabel) },
+                    )
+                }
+            }
+            PrecisionSliderRow(
+                label = "Stagger",
+                valueText = "${rangeStaggerMs.roundToInt()} ms",
+                value = rangeStaggerMs,
+                defaultValue = TextRangeAnimatorConfig.DEFAULT_STAGGER_MS.toFloat(),
+                range = TextRangeAnimatorConfig.MIN_STAGGER_MS.toFloat()..TextRangeAnimatorConfig.MAX_STAGGER_MS.toFloat(),
+                displayMultiplier = 1f,
+                valueUnitSuffix = "ms",
+                onValueChange = { rangeStaggerMs = it },
+            )
+            PrecisionSliderRow(
+                label = "Element Duration",
+                valueText = "${rangeDurationMs.roundToInt()} ms",
+                value = rangeDurationMs,
+                defaultValue = TextRangeAnimatorConfig.DEFAULT_ELEMENT_DURATION_MS.toFloat(),
+                range = TextRangeAnimatorConfig.MIN_ELEMENT_DURATION_MS.toFloat()..TextRangeAnimatorConfig.MAX_ELEMENT_DURATION_MS.toFloat(),
+                displayMultiplier = 1f,
+                valueUnitSuffix = "ms",
+                onValueChange = { rangeDurationMs = it },
+            )
+            if (rangePreset != TextAnimatorPreset.TYPEWRITER) {
+                val rangeEasingModes = remember {
+                    listOf(
+                        KeyframeEasing.EASE_OUT to "Ease Out",
+                        KeyframeEasing.EASE_IN_OUT to "Smooth",
+                        KeyframeEasing.EASE_IN to "Ease In",
+                        KeyframeEasing.LINEAR to "Linear",
+                        KeyframeEasing.HOLD to "Hold",
+                    )
+                }
+                LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = rangeEasingModes, key = { "txt_ease_${it.first.name}" }) { (mode, lbl) ->
+                        FilterChip(
+                            selected = rangeEasing == mode,
+                            onClick = { rangeEasing = mode },
+                            label = { Text(lbl) },
+                        )
+                    }
+                }
+            }
+        }
         Button(
             onClick = {
+                val resolvedAnimator = if (rangePreset == TextAnimatorPreset.NONE) {
+                    null
+                } else {
+                    TextRangeAnimatorConfig(
+                        preset = rangePreset,
+                        unit = rangeUnit,
+                        order = rangeOrder,
+                        staggerMs = rangeStaggerMs.roundToLong(),
+                        elementDurationMs = rangeDurationMs.roundToLong(),
+                        easing = rangeEasing,
+                    ).sanitized()
+                }
                 val updatedStyle = initStyle.copy(
                     fontFamily = fontFamily,
                     customFontPath = customFontPath,
@@ -717,6 +841,7 @@ internal fun TextEditSheet(
                     isBold = isBold,
                     isItalic = isItalic,
                     hasBackground = hasBackground,
+                    rangeAnimator = resolvedAnimator,
                 )
                 onEvent(EditorEvent.ApplyText(text.trim(), updatedStyle, clipId = existing?.id))
             },
@@ -960,7 +1085,39 @@ internal fun KeyframesSheet(
         ) { rotationDegrees = it }
         LabeledSlider("Opacity", "${(opacity * 100).roundToInt()}%", opacity, 0f..1f) { opacity = it }
 
-        Text("Easing Curve", style = MaterialTheme.typography.labelMedium)
+        var showSpeedGraph by remember(clip.id) { mutableStateOf(true) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Motion Graph & Easing", style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = showSpeedGraph,
+                    onClick = { showSpeedGraph = !showSpeedGraph },
+                    label = { Text("Speed Graph") },
+                )
+                if (normalizedExisting.size >= 2) {
+                    TextButton(
+                        onClick = {
+                            val updatedAll = normalizedExisting.map { kf ->
+                                kf.copy(
+                                    easing = easing,
+                                    bezierX1 = bezierX1,
+                                    bezierY1 = bezierY1,
+                                    bezierX2 = bezierX2,
+                                    bezierY2 = bezierY2,
+                                )
+                            }
+                            onEvent(EditorEvent.ApplyKeyframes(updatedAll))
+                        },
+                    ) {
+                        Text("Apply All")
+                    }
+                }
+            }
+        }
         LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = KeyframeEasing.entries, key = { it.name }) { mode ->
                 val label = when (mode) {
@@ -969,6 +1126,7 @@ internal fun KeyframesSheet(
                     KeyframeEasing.EASE_OUT -> "Ease Out"
                     KeyframeEasing.EASE_IN_OUT -> "Smooth"
                     KeyframeEasing.CUBIC_BEZIER -> "Custom Bezier"
+                    KeyframeEasing.HOLD -> "Hold"
                 }
                 FilterChip(
                     selected = easing == mode,
@@ -977,11 +1135,50 @@ internal fun KeyframesSheet(
                 )
             }
         }
+        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = EasyEasePresets.ALL, key = { "ee_${it.id}" }) { preset ->
+                val isSelected = if (preset.easing == KeyframeEasing.HOLD) {
+                    easing == KeyframeEasing.HOLD
+                } else {
+                    easing == KeyframeEasing.CUBIC_BEZIER &&
+                        kotlin.math.abs(bezierX1 - preset.x1) < 0.02f &&
+                        kotlin.math.abs(bezierY1 - preset.y1) < 0.02f &&
+                        kotlin.math.abs(bezierX2 - preset.x2) < 0.02f &&
+                        kotlin.math.abs(bezierY2 - preset.y2) < 0.02f
+                }
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        easing = preset.easing
+                        if (preset.easing == KeyframeEasing.CUBIC_BEZIER) {
+                            bezierX1 = preset.x1
+                            bezierY1 = preset.y1
+                            bezierX2 = preset.x2
+                            bezierY2 = preset.y2
+                        }
+                    },
+                    label = { Text(preset.label) },
+                )
+            }
+        }
 
         val curveColor = MaterialTheme.colorScheme.primary
+        val speedColor = MaterialTheme.colorScheme.secondary
         val handleColor = MaterialTheme.colorScheme.tertiary
         val gridColor = MaterialTheme.colorScheme.outlineVariant
         val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        val segmentProgress: Float? = remember(liveLocalOffsetMs, normalizedExisting, safeSelectedIndex, activeOffsetMs) {
+            val prevOffsetMs = when {
+                safeSelectedIndex != null && safeSelectedIndex > 0 -> normalizedExisting[safeSelectedIndex - 1].timeOffsetMs
+                safeSelectedIndex == null -> normalizedExisting.lastOrNull { it.timeOffsetMs < activeOffsetMs }?.timeOffsetMs
+                else -> null
+            }
+            if (prevOffsetMs != null && activeOffsetMs > prevOffsetMs && liveLocalOffsetMs in prevOffsetMs..activeOffsetMs) {
+                ((liveLocalOffsetMs - prevOffsetMs).toFloat() / (activeOffsetMs - prevOffsetMs).toFloat()).coerceIn(0f, 1f)
+            } else {
+                null
+            }
+        }
         var draggingHandle by remember(clip.id, safeSelectedIndex, activeOffsetMs) { mutableIntStateOf(0) } // 0 = none, 1 = P1, 2 = P2
         val latestX1 by rememberUpdatedState(bezierX1)
         val latestY1 by rememberUpdatedState(bezierY1)
@@ -992,6 +1189,10 @@ internal fun KeyframesSheet(
         val curvePadXPx = with(curveDensity) { 14.dp.toPx() }
         val curvePadYPx = with(curveDensity) { 12.dp.toPx() }
         val curveHitRadiusPx = with(curveDensity) { 28.dp.toPx() }
+        val curvePath = remember { Path() }
+        val speedPath = remember { Path() }
+        val speedSamples = remember { FloatArray(49) }
+        val speedDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f) }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1078,18 +1279,51 @@ internal fun KeyframesSheet(
             drawLine(gridColor.copy(alpha = 0.6f), toScreen(0f, 0f), toScreen(1f, 1f), strokeWidth = 1.5f)
 
             val steps = 48
-            val path = Path()
+            curvePath.reset()
             for (i in 0..steps) {
                 val t = i.toFloat() / steps.toFloat()
                 val y = KeyframeInterpolator.applyEasing(t, previewCurveFrame)
                 val pt = toScreen(t, y)
-                if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                if (i == 0) curvePath.moveTo(pt.x, pt.y) else curvePath.lineTo(pt.x, pt.y)
             }
+            if (showSpeedGraph) {
+                var maxSpeed = 1f
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps.toFloat()
+                    val spd = KeyframeInterpolator.evaluateSpeed(t, previewCurveFrame)
+                    speedSamples[i] = spd
+                    if (spd > maxSpeed) maxSpeed = spd
+                }
+                speedPath.reset()
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps.toFloat()
+                    val normSpd = (speedSamples[i] / maxSpeed).coerceIn(0f, 1f)
+                    val pt = toScreen(t, normSpd)
+                    if (i == 0) speedPath.moveTo(pt.x, pt.y) else speedPath.lineTo(pt.x, pt.y)
+                }
+                drawPath(
+                    path = speedPath,
+                    color = speedColor.copy(alpha = 0.72f),
+                    style = Stroke(
+                        width = 2.5f,
+                        cap = StrokeCap.Round,
+                        pathEffect = speedDashEffect,
+                    ),
+                )
+            }
+
             drawPath(
-                path = path,
+                path = curvePath,
                 color = curveColor,
                 style = Stroke(width = 4.5f, cap = StrokeCap.Round),
             )
+
+            if (segmentProgress != null) {
+                val liveY = KeyframeInterpolator.applyEasing(segmentProgress, previewCurveFrame)
+                val livePt = toScreen(segmentProgress, liveY)
+                drawCircle(curveColor.copy(alpha = 0.25f), radius = 13f, center = livePt)
+                drawCircle(Color.White, radius = 5.5f, center = livePt)
+            }
 
             val p0 = toScreen(0f, 0f)
             val p3 = toScreen(1f, 1f)
@@ -1119,37 +1353,9 @@ internal fun KeyframesSheet(
                     "Drag P1 (%.2f, %.2f) or P2 (%.2f, %.2f) on the curve",
                     bezierX1, bezierY1, bezierX2, bezierY2,
                 ),
-                style = MaterialTheme.typography.bodySmall,
+                style = MediaProTimecodeStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val bezierPresets = remember {
-                listOf(
-                    "Reset" to floatArrayOf(0.25f, 0.1f, 0.25f, 1.0f),
-                    "Snappy" to floatArrayOf(0.16f, 1.0f, 0.30f, 1.0f),
-                    "Pop" to floatArrayOf(0.34f, 1.45f, 0.64f, 1.0f),
-                    "Anticipate" to floatArrayOf(0.36f, -0.45f, 0.66f, 1.0f),
-                    "Whip" to floatArrayOf(0.85f, 0.0f, 0.15f, 1.0f),
-                    "Expo Out" to floatArrayOf(0.16f, 1.0f, 0.22f, 1.0f),
-                    "Slow-Mo" to floatArrayOf(0.70f, 0.0f, 0.30f, 1.0f),
-                )
-            }
-            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(items = bezierPresets, key = { it.first }) { (label, pts) ->
-                    FilterChip(
-                        selected = kotlin.math.abs(bezierX1 - pts[0]) < 0.02f &&
-                            kotlin.math.abs(bezierY1 - pts[1]) < 0.02f &&
-                            kotlin.math.abs(bezierX2 - pts[2]) < 0.02f &&
-                            kotlin.math.abs(bezierY2 - pts[3]) < 0.02f,
-                        onClick = {
-                            bezierX1 = pts[0]
-                            bezierY1 = pts[1]
-                            bezierX2 = pts[2]
-                            bezierY2 = pts[3]
-                        },
-                        label = { Text(label) },
-                    )
-                }
-            }
             LabeledSlider("P1 X", String.format(Locale.US, "%.2f", bezierX1), bezierX1, 0f..1f) { bezierX1 = it }
             LabeledSlider("P1 Y", String.format(Locale.US, "%.2f", bezierY1), bezierY1, -1.5f..1.5f) { bezierY1 = it }
             LabeledSlider("P2 X", String.format(Locale.US, "%.2f", bezierX2), bezierX2, 0f..1f) { bezierX2 = it }
