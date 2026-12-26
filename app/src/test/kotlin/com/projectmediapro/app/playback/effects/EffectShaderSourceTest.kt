@@ -231,4 +231,30 @@ class EffectShaderSourceTest {
         assertTrue("must feather quad edges", src.contains("uEdgeFeather"))
         assertTrue("must output premultiplied alpha", src.contains("vec4(tex.rgb * mask, tex.a * mask)"))
     }
+
+    @Test
+    fun `track matte shader is GLES2 safe with uniform parity and premultiplied alpha`() {
+        assertGles2Safe(
+            TrackMatteGlEffect.FRAGMENT_SHADER,
+            TrackMatteGlEffect.FRAGMENT_UNIFORMS,
+            "TrackMatte",
+        )
+        val src = TrackMatteGlEffect.FRAGMENT_SHADER
+        assertTrue("must use Rec. 709 luma weights", src.contains("vec3(0.2126, 0.7152, 0.0722)"))
+        assertTrue("must smoothstep feather matte edge", src.contains("smoothstep(edge0, edge1, shaped)"))
+        assertTrue("must output premultiplied alpha", src.contains("vec4(straightRgb * outAlpha, outAlpha)"))
+    }
+
+    @Test
+    fun `layer style shader is GLES2 safe with uniform parity smoothstep feathering and premultiplied over`() {
+        assertGles2Safe(
+            LayerStyleGlEffect.FRAGMENT_SHADER,
+            LayerStyleGlEffect.FRAGMENT_UNIFORMS,
+            "LayerStyle",
+        )
+        val src = LayerStyleGlEffect.FRAGMENT_SHADER
+        assertTrue("must clamp out-of-bounds alpha to 0", src.contains("if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 0.0;"))
+        assertTrue("must composite with premultiplied source-over", src.contains("vec4 over(vec4 top, vec4 bot)"))
+        assertTrue("must support stroke outer glow shadow and bevel in single pass", src.contains("strokeLayer") && src.contains("glowLayer") && src.contains("shadowLayer") && src.contains("uBevelLightDir"))
+    }
 }

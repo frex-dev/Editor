@@ -40,8 +40,12 @@ import com.projectmediapro.app.playback.effects.AutoCutoutGlEffect
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurGlEffect
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.LayerStyleGlEffect
+import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
+import com.projectmediapro.app.playback.effects.TrackMatteGlEffect
+import com.projectmediapro.app.playback.effects.TrackMatteParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -81,6 +85,8 @@ class StudioPlaybackEngine(
     private val cornerPinEffect = CornerPinGlEffect()
     private val autoCutoutEffect = AutoCutoutGlEffect(runSynchronously = false)
     private val maskEffect = ShapeMaskGlEffect()
+    private val trackMatteEffect = TrackMatteGlEffect()
+    private val layerStyleEffect = LayerStyleGlEffect()
 
 
     /**
@@ -254,6 +260,8 @@ class StudioPlaybackEngine(
     private var mountedDepthBlur = false
     private var mountedAutoCutout = false
     private var mountedMask = false
+    private var mountedTrackMatte = false
+    private var mountedLayerStyle = false
     private var morphCutSpans: List<MorphCutClipSpan> = emptyList()
     private var hasEverMountedEffects = false
 
@@ -275,6 +283,8 @@ class StudioPlaybackEngine(
     private var lastAppliedDepthBlur: DepthBlurParams? = null
     private var lastAppliedAutoCutout: AutoCutoutParams? = null
     private var lastAppliedMask: ShapeMaskParams? = null
+    private var lastAppliedTrackMatte: TrackMatteParams? = null
+    private var lastAppliedLayerStyle: LayerStyleParams? = null
     private var lastAppliedBeatFx: BeatFxSnapshot? = null
     private val activePipIdsScratch = HashSet<String>(4)
     private var lastVideoSpeed = 1f
@@ -458,7 +468,9 @@ class StudioPlaybackEngine(
                 activeAtPreserve.glow != lastAppliedGlow ||
                 activeAtPreserve.cornerPin != lastAppliedCornerPin ||
                 activeAtPreserve.autoCutout != lastAppliedAutoCutout ||
-                activeAtPreserve.mask != lastAppliedMask
+                activeAtPreserve.mask != lastAppliedMask ||
+                activeAtPreserve.trackMatte != lastAppliedTrackMatte ||
+                activeAtPreserve.layerStyle != lastAppliedLayerStyle
             )
         if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
             gradeEffect.update(resolvedGradeAtPreserve)
@@ -469,6 +481,8 @@ class StudioPlaybackEngine(
             cornerPinEffect.update(activeAtPreserve.cornerPin)
             autoCutoutEffect.update(activeAtPreserve.autoCutout)
             maskEffect.update(activeAtPreserve.mask)
+            trackMatteEffect.update(activeAtPreserve.trackMatte)
+            layerStyleEffect.update(activeAtPreserve.layerStyle)
             lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedLut = activeAtPreserve.lut
             lastAppliedDepthBlur = activeAtPreserve.depthBlur
@@ -477,6 +491,8 @@ class StudioPlaybackEngine(
             lastAppliedCornerPin = activeAtPreserve.cornerPin
             lastAppliedAutoCutout = activeAtPreserve.autoCutout
             lastAppliedMask = activeAtPreserve.mask
+            lastAppliedTrackMatte = activeAtPreserve.trackMatte
+            lastAppliedLayerStyle = activeAtPreserve.layerStyle
         }
         val clampedPreserve = preserveMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
         if (videoChanged || (effectsChanged && clock.playableCount > 0)) {
@@ -921,6 +937,8 @@ class StudioPlaybackEngine(
         // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask
         // applied to any video or still clip must mount ShapeMaskGlEffect in preview exactly as in export.
         val anyMask = timeline.videoSegments.any { it.mask.enabled }
+        val anyTrackMatte = timeline.videoSegments.any { it.trackMatte.isActive }
+        val anyLayerStyle = timeline.videoSegments.any { it.layerStyle.isActive }
         val requestedNames = buildList {
             if (anyMorphCut) add("MorphCut")
             if (anyGrade) add("Grade")
@@ -931,6 +949,8 @@ class StudioPlaybackEngine(
             if (anyCornerPin) add("CornerPin")
             if (anyAutoCutout) add("AutoCutout")
             if (anyMask) add("Mask")
+            if (anyTrackMatte) add("TrackMatte")
+            if (anyLayerStyle) add("LayerStyle")
         }
         val candidateNames = requestedNames.filter { it !in failedSingleEffects }
         // shortcut: bypass the full stack when a previously failed multi-effect signature is a
@@ -952,6 +972,8 @@ class StudioPlaybackEngine(
         val wantCornerPin = "CornerPin" in effectiveNames
         val wantAutoCutout = "AutoCutout" in effectiveNames
         val wantMask = "Mask" in effectiveNames
+        val wantTrackMatte = "TrackMatte" in effectiveNames
+        val wantLayerStyle = "LayerStyle" in effectiveNames
         if (!force &&
             wantMorphCut == mountedMorphCut &&
             wantGrade == mountedGrade &&
@@ -961,7 +983,9 @@ class StudioPlaybackEngine(
             wantGlow == mountedGlow &&
             wantCornerPin == mountedCornerPin &&
             wantAutoCutout == mountedAutoCutout &&
-            wantMask == mountedMask
+            wantMask == mountedMask &&
+            wantTrackMatte == mountedTrackMatte &&
+            wantLayerStyle == mountedLayerStyle
         ) {
             if (_bypassedPreviewEffects.value != bypassed) {
                 _bypassedPreviewEffects.value = bypassed
@@ -978,6 +1002,8 @@ class StudioPlaybackEngine(
             if (wantCornerPin) add(cornerPinEffect)
             if (wantAutoCutout) add(autoCutoutEffect)
             if (wantMask) add(maskEffect)
+            if (wantTrackMatte) add(trackMatteEffect)
+            if (wantLayerStyle) add(layerStyleEffect)
         }
         if (effects.isNotEmpty() || hasEverMountedEffects) {
             val canApplyInPlace = !hasEverMountedEffects &&
@@ -1050,6 +1076,16 @@ class StudioPlaybackEngine(
             maskEffect.update(ShapeMaskParams.DISABLED)
             lastAppliedMask = null
         }
+        mountedTrackMatte = wantTrackMatte
+        if (!wantTrackMatte) {
+            trackMatteEffect.update(TrackMatteParams.DISABLED)
+            lastAppliedTrackMatte = null
+        }
+        mountedLayerStyle = wantLayerStyle
+        if (!wantLayerStyle) {
+            layerStyleEffect.update(LayerStyleParams.DISABLED)
+            lastAppliedLayerStyle = null
+        }
         return true
     }
 
@@ -1110,6 +1146,8 @@ class StudioPlaybackEngine(
         lastAppliedCornerPin = null
         lastAppliedAutoCutout = null
         lastAppliedMask = null
+        lastAppliedTrackMatte = null
+        lastAppliedLayerStyle = null
         if (!deferPrepare && clock.playableCount > 0) {
             rebuildVideoItems(resumeAt)
             if (resumePlaying) {
@@ -1152,6 +1190,8 @@ class StudioPlaybackEngine(
         if (mountedCornerPin) add(cornerPinEffect)
         if (mountedAutoCutout) add(autoCutoutEffect)
         if (mountedMask) add(maskEffect)
+        if (mountedTrackMatte) add(trackMatteEffect)
+        if (mountedLayerStyle) add(layerStyleEffect)
     }
 
     private fun mountedEffectNames(): List<String> = buildList {
@@ -1164,6 +1204,8 @@ class StudioPlaybackEngine(
         if (mountedCornerPin) add("CornerPin")
         if (mountedAutoCutout) add("AutoCutout")
         if (mountedMask) add("Mask")
+        if (mountedTrackMatte) add("TrackMatte")
+        if (mountedLayerStyle) add("LayerStyle")
     }
 
 
@@ -1360,6 +1402,14 @@ class StudioPlaybackEngine(
         if (segment.mask != lastAppliedMask) {
             maskEffect.update(segment.mask)
             lastAppliedMask = segment.mask
+        }
+        if (segment.trackMatte != lastAppliedTrackMatte) {
+            trackMatteEffect.update(segment.trackMatte)
+            lastAppliedTrackMatte = segment.trackMatte
+        }
+        if (segment.layerStyle != lastAppliedLayerStyle) {
+            layerStyleEffect.update(segment.layerStyle)
+            lastAppliedLayerStyle = segment.layerStyle
         }
     }
 

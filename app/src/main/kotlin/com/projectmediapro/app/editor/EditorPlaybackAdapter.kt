@@ -25,7 +25,9 @@ import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
+import com.projectmediapro.app.playback.effects.TrackMatteParams
 import com.projectmediapro.app.playback.effects.StudioLook
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.AudioEnhanceConfig
@@ -115,6 +117,8 @@ object EditorPlaybackMapper {
                 depthBlur = DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur),
                 autoCutout = AutoCutoutParams.fromConfig(clip.visualEffects?.autoCutout),
                 mask = ShapeMaskParams.fromStack(clip.mask),
+                trackMatte = TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte),
+                layerStyle = LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle),
                 glow = toGlowParams(clip.visualEffects?.glow),
                 lut = toCubeLutParams(clip.visualEffects?.customLut),
                 cornerPin = CornerPinParams.fromConfig(clip.visualEffects?.cornerPin),

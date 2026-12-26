@@ -77,6 +77,9 @@ import com.projectmediapro.core.model.CornerPinConfig
 import com.projectmediapro.core.model.CustomLutConfig
 import com.projectmediapro.core.model.DepthBlurConfig
 import com.projectmediapro.core.model.GlowConfig
+import com.projectmediapro.core.model.LayerStyleConfig
+import com.projectmediapro.core.model.TrackMatteConfig
+import com.projectmediapro.core.model.TrackMatteMode
 import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.RainBlurType
 import com.projectmediapro.core.model.RainGlassConfig
@@ -120,6 +123,8 @@ internal fun ClipEffectsSheet(
     val initGlow = init.glow ?: GlowConfig()
     val initCornerPin = (init.cornerPin ?: CornerPinConfig()).sanitized()
     val initDepthBlur = (init.depthBlur ?: DepthBlurConfig()).sanitized()
+    val initLayerStyle = (init.layerStyle ?: LayerStyleConfig()).sanitized()
+    val initTrackMatte = (init.trackMatte ?: TrackMatteConfig()).sanitized()
     val depthModelReady by DepthBlurRegistry.isModelAvailableFlow.collectAsStateWithLifecycle()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
     val initLut = init.customLut ?: CustomLutConfig()
@@ -228,6 +233,29 @@ internal fun ClipEffectsSheet(
     var depthParallaxSpeed by remember(clip.id) { mutableFloatStateOf(initDepthBlur.parallaxSpeed) }
     var depthInvertFocus by remember(clip.id) { mutableStateOf(initDepthBlur.invertFocus) }
 
+    var layerStyleEnabled by remember(clip.id) { mutableStateOf(initLayerStyle.enabled) }
+    var lsStrokeWidth by remember(clip.id) { mutableFloatStateOf(initLayerStyle.strokeWidthPx) }
+    var lsStrokeOpacity by remember(clip.id) { mutableFloatStateOf(initLayerStyle.strokeOpacity) }
+    var lsStrokeFeather by remember(clip.id) { mutableFloatStateOf(initLayerStyle.strokeFeather) }
+    var lsStrokeColor by remember(clip.id) { mutableIntStateOf(initLayerStyle.strokeColorArgb) }
+    var lsGlowRadius by remember(clip.id) { mutableFloatStateOf(initLayerStyle.outerGlowRadiusPx) }
+    var lsGlowIntensity by remember(clip.id) { mutableFloatStateOf(initLayerStyle.outerGlowIntensity) }
+    var lsGlowColor by remember(clip.id) { mutableIntStateOf(initLayerStyle.outerGlowColorArgb) }
+    var lsShadowDistance by remember(clip.id) { mutableFloatStateOf(initLayerStyle.shadowDistancePx) }
+    var lsShadowAngle by remember(clip.id) { mutableFloatStateOf(initLayerStyle.shadowAngleDeg) }
+    var lsShadowBlur by remember(clip.id) { mutableFloatStateOf(initLayerStyle.shadowBlurPx) }
+    var lsShadowOpacity by remember(clip.id) { mutableFloatStateOf(initLayerStyle.shadowOpacity) }
+    var lsShadowColor by remember(clip.id) { mutableIntStateOf(initLayerStyle.shadowColorArgb) }
+    var lsBevelSize by remember(clip.id) { mutableFloatStateOf(initLayerStyle.bevelSizePx) }
+    var lsBevelAngle by remember(clip.id) { mutableFloatStateOf(initLayerStyle.bevelAngleDeg) }
+    var lsBevelStrength by remember(clip.id) { mutableFloatStateOf(initLayerStyle.bevelStrength) }
+
+    var tmMode by remember(clip.id) { mutableStateOf(initTrackMatte.mode) }
+    var tmThreshold by remember(clip.id) { mutableFloatStateOf(initTrackMatte.threshold) }
+    var tmFeather by remember(clip.id) { mutableFloatStateOf(initTrackMatte.feather) }
+    var tmChoke by remember(clip.id) { mutableFloatStateOf(initTrackMatte.choke) }
+    var tmContrast by remember(clip.id) { mutableFloatStateOf(initTrackMatte.contrast) }
+
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
     var transitionIn by remember(clip.id) { mutableStateOf(init.transitionIn) }
     var fadeInMs by remember(clip.id) { mutableFloatStateOf(init.fadeInMs.toFloat()) }
@@ -322,12 +350,40 @@ internal fun ClipEffectsSheet(
             parallaxSpeed = depthParallaxSpeed,
             invertFocus = depthInvertFocus,
         ).sanitized().takeUnless { it.isIdentity },
+        layerStyle = LayerStyleConfig(
+            enabled = layerStyleEnabled,
+            strokeWidthPx = lsStrokeWidth,
+            strokeOpacity = lsStrokeOpacity,
+            strokeFeather = lsStrokeFeather,
+            strokeColorArgb = lsStrokeColor,
+            outerGlowRadiusPx = lsGlowRadius,
+            outerGlowIntensity = lsGlowIntensity,
+            outerGlowColorArgb = lsGlowColor,
+            shadowDistancePx = lsShadowDistance,
+            shadowAngleDeg = lsShadowAngle,
+            shadowBlurPx = lsShadowBlur,
+            shadowOpacity = lsShadowOpacity,
+            shadowColorArgb = lsShadowColor,
+            bevelSizePx = lsBevelSize,
+            bevelAngleDeg = lsBevelAngle,
+            bevelStrength = lsBevelStrength,
+        ).sanitized().takeUnless { it.isIdentity },
+        trackMatte = TrackMatteConfig(
+            mode = tmMode,
+            threshold = tmThreshold,
+            feather = tmFeather,
+            choke = tmChoke,
+            contrast = tmContrast,
+        ).sanitized().takeUnless { it.isIdentity },
     )
 
 
     var activeTab by remember(clip.id) { mutableStateOf(ClipEffectsTab.FILTERS) }
     var showAdvancedEffects by remember(clip.id) {
-        mutableStateOf(depthBlurEnabled || rainEnabled || glowEnabled || cpEnabled)
+        mutableStateOf(
+            depthBlurEnabled || rainEnabled || glowEnabled || cpEnabled ||
+                layerStyleEnabled || tmMode != TrackMatteMode.NONE,
+        )
     }
 
     fun emitLiveEffects() {
@@ -1206,6 +1262,333 @@ internal fun ClipEffectsSheet(
             ) { cpFeather = it }
         }
 
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = layerStyleEnabled,
+                        role = Role.Switch,
+                        onValueChange = { enabled ->
+                            layerStyleEnabled = enabled
+                            if (enabled && lsStrokeWidth <= 0.01f && lsGlowIntensity <= 0.001f &&
+                                lsShadowOpacity <= 0.001f && lsBevelStrength <= 0.001f
+                            ) {
+                                val starter = LayerStyleConfig.STICKER_WHITE
+                                lsStrokeWidth = starter.strokeWidthPx
+                                lsStrokeOpacity = starter.strokeOpacity
+                                lsStrokeFeather = starter.strokeFeather
+                                lsStrokeColor = starter.strokeColorArgb
+                                lsShadowDistance = starter.shadowDistancePx
+                                lsShadowAngle = starter.shadowAngleDeg
+                                lsShadowBlur = starter.shadowBlurPx
+                                lsShadowOpacity = starter.shadowOpacity
+                                lsShadowColor = starter.shadowColorArgb
+                            }
+                            emitLiveEffects()
+                        },
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_layer_style_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.editor_layer_style_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = layerStyleEnabled,
+                    onCheckedChange = null,
+                )
+            }
+            if (layerStyleEnabled) {
+                val stylePresets = remember {
+                    listOf(
+                        "Sticker" to LayerStyleConfig.STICKER_WHITE,
+                        "Neon Halo" to LayerStyleConfig.NEON_HALO,
+                        "Drop Card" to LayerStyleConfig.DROP_CARD,
+                        "3D Emboss" to LayerStyleConfig.EMBOSS_3D,
+                    )
+                }
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(items = stylePresets, key = { it.first }) { (label, preset) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(lsStrokeWidth - preset.strokeWidthPx) < 0.5f &&
+                                kotlin.math.abs(lsGlowIntensity - preset.outerGlowIntensity) < 0.05f &&
+                                kotlin.math.abs(lsShadowOpacity - preset.shadowOpacity) < 0.05f &&
+                                kotlin.math.abs(lsBevelStrength - preset.bevelStrength) < 0.05f,
+                            onClick = {
+                                lsStrokeWidth = preset.strokeWidthPx
+                                lsStrokeOpacity = preset.strokeOpacity
+                                lsStrokeFeather = preset.strokeFeather
+                                lsStrokeColor = preset.strokeColorArgb
+                                lsGlowRadius = preset.outerGlowRadiusPx
+                                lsGlowIntensity = preset.outerGlowIntensity
+                                lsGlowColor = preset.outerGlowColorArgb
+                                lsShadowDistance = preset.shadowDistancePx
+                                lsShadowAngle = preset.shadowAngleDeg
+                                lsShadowBlur = preset.shadowBlurPx
+                                lsShadowOpacity = preset.shadowOpacity
+                                lsShadowColor = preset.shadowColorArgb
+                                lsBevelSize = preset.bevelSizePx
+                                lsBevelAngle = preset.bevelAngleDeg
+                                lsBevelStrength = preset.bevelStrength
+                                emitLiveEffects()
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                val styleSwatches = remember {
+                    listOf(
+                        "White" to 0xFFFFFFFF.toInt(),
+                        "Cyan" to 0xFF38BDF8.toInt(),
+                        "Gold" to 0xFFFBBF24.toInt(),
+                        "Pink" to 0xFFF472B6.toInt(),
+                        "Violet" to 0xFFA78BFA.toInt(),
+                        "Black" to 0xFF000000.toInt(),
+                    )
+                }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_layer_style_stroke_width),
+                    valueText = "${lsStrokeWidth.roundToInt()} px",
+                    value = lsStrokeWidth,
+                    range = 0f..LayerStyleConfig.MAX_STROKE_WIDTH_PX,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { lsStrokeWidth = it }
+                if (lsStrokeWidth > 0.01f) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(items = styleSwatches, key = { "stroke_${it.first}" }) { (label, argb) ->
+                            FilterChip(
+                                selected = lsStrokeColor == argb,
+                                onClick = {
+                                    lsStrokeColor = argb
+                                    emitLiveEffects()
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_stroke_opacity),
+                        valueText = "${(lsStrokeOpacity * 100f).roundToInt()}%",
+                        value = lsStrokeOpacity,
+                        range = 0f..1f,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsStrokeOpacity = it }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_stroke_feather),
+                        valueText = "${(lsStrokeFeather * 100f).roundToInt()}%",
+                        value = lsStrokeFeather,
+                        range = LayerStyleConfig.MIN_STROKE_FEATHER..1f,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsStrokeFeather = it }
+                }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_layer_style_glow_radius),
+                    valueText = "${lsGlowRadius.roundToInt()} px",
+                    value = lsGlowRadius,
+                    range = 0f..LayerStyleConfig.MAX_OUTER_GLOW_RADIUS_PX,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { newRadius ->
+                    if (newRadius > 0.01f && lsGlowIntensity <= 0.001f) {
+                        lsGlowIntensity = 1.0f
+                    }
+                    lsGlowRadius = newRadius
+                }
+                if (lsGlowRadius > 0.01f) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(items = styleSwatches, key = { "glow_${it.first}" }) { (label, argb) ->
+                            FilterChip(
+                                selected = lsGlowColor == argb,
+                                onClick = {
+                                    lsGlowColor = argb
+                                    emitLiveEffects()
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_glow_intensity),
+                        valueText = "${(lsGlowIntensity * 100f).roundToInt()}%",
+                        value = lsGlowIntensity,
+                        range = 0f..LayerStyleConfig.MAX_OUTER_GLOW_INTENSITY,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsGlowIntensity = it }
+                }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_layer_style_shadow_opacity),
+                    valueText = "${(lsShadowOpacity * 100f).roundToInt()}%",
+                    value = lsShadowOpacity,
+                    range = 0f..1f,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { lsShadowOpacity = it }
+                if (lsShadowOpacity > 0.01f) {
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_shadow_distance),
+                        valueText = "${lsShadowDistance.roundToInt()} px",
+                        value = lsShadowDistance,
+                        range = 0f..LayerStyleConfig.MAX_SHADOW_DISTANCE_PX,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsShadowDistance = it }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_shadow_blur),
+                        valueText = "${lsShadowBlur.roundToInt()} px",
+                        value = lsShadowBlur,
+                        range = 0f..LayerStyleConfig.MAX_SHADOW_BLUR_PX,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsShadowBlur = it }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_shadow_angle),
+                        valueText = "${lsShadowAngle.roundToInt()}°",
+                        value = lsShadowAngle,
+                        range = 0f..360f,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsShadowAngle = it }
+                }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_layer_style_bevel_strength),
+                    valueText = "${(lsBevelStrength * 100f).roundToInt()}%",
+                    value = lsBevelStrength,
+                    range = 0f..1f,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { newStrength ->
+                    if (newStrength > 0.001f && lsBevelSize <= 0.01f) {
+                        lsBevelSize = 6f
+                    }
+                    lsBevelStrength = newStrength
+                }
+                if (lsBevelStrength > 0.01f) {
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_bevel_size),
+                        valueText = "${lsBevelSize.roundToInt()} px",
+                        value = lsBevelSize,
+                        range = 0f..LayerStyleConfig.MAX_BEVEL_SIZE_PX,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsBevelSize = it }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_layer_style_bevel_angle),
+                        valueText = "${lsBevelAngle.roundToInt()}°",
+                        value = lsBevelAngle,
+                        range = 0f..360f,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { lsBevelAngle = it }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.editor_track_matte_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = stringResource(R.string.editor_track_matte_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val matteModes = listOf(
+                TrackMatteMode.NONE to stringResource(R.string.editor_track_matte_mode_off),
+                TrackMatteMode.ALPHA to stringResource(R.string.editor_track_matte_mode_alpha),
+                TrackMatteMode.ALPHA_INVERTED to stringResource(R.string.editor_track_matte_mode_alpha_inv),
+                TrackMatteMode.LUMA to stringResource(R.string.editor_track_matte_mode_luma),
+                TrackMatteMode.LUMA_INVERTED to stringResource(R.string.editor_track_matte_mode_luma_inv),
+            )
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items = matteModes, key = { it.first.name }) { (modeOption, label) ->
+                    FilterChip(
+                        selected = tmMode == modeOption,
+                        onClick = {
+                            tmMode = modeOption
+                            emitLiveEffects()
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (tmMode != TrackMatteMode.NONE) {
+                LabeledSlider(
+                    label = stringResource(R.string.editor_track_matte_threshold),
+                    valueText = "${(tmThreshold * 100f).roundToInt()}%",
+                    value = tmThreshold,
+                    range = 0f..1f,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { tmThreshold = it }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_track_matte_feather),
+                    valueText = "${(tmFeather * 100f).roundToInt()}%",
+                    value = tmFeather,
+                    range = TrackMatteConfig.MIN_FEATHER..TrackMatteConfig.MAX_FEATHER,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { tmFeather = it }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_track_matte_choke),
+                    valueText = "${(tmChoke * 100f).roundToInt()}%",
+                    value = tmChoke,
+                    range = TrackMatteConfig.MIN_CHOKE..TrackMatteConfig.MAX_CHOKE,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { tmChoke = it }
+                LabeledSlider(
+                    label = stringResource(R.string.editor_track_matte_contrast),
+                    valueText = String.format(Locale.US, "%.2fx", tmContrast),
+                    value = tmContrast,
+                    range = TrackMatteConfig.MIN_CONTRAST..TrackMatteConfig.MAX_CONTRAST,
+                    onValueChangeFinished = { emitLiveEffects() },
+                ) { tmContrast = it }
+            }
+        }
+
                     }
                 }
                 ClipEffectsTab.TRANSITIONS -> {
@@ -1388,6 +1771,29 @@ internal fun ClipEffectsSheet(
                     depthParallaxStrength = defaultDepth.parallaxStrength
                     depthParallaxSpeed = defaultDepth.parallaxSpeed
                     depthInvertFocus = defaultDepth.invertFocus
+                    val defaultLayerStyle = LayerStyleConfig()
+                    layerStyleEnabled = defaultLayerStyle.enabled
+                    lsStrokeWidth = defaultLayerStyle.strokeWidthPx
+                    lsStrokeOpacity = defaultLayerStyle.strokeOpacity
+                    lsStrokeFeather = defaultLayerStyle.strokeFeather
+                    lsStrokeColor = defaultLayerStyle.strokeColorArgb
+                    lsGlowRadius = defaultLayerStyle.outerGlowRadiusPx
+                    lsGlowIntensity = defaultLayerStyle.outerGlowIntensity
+                    lsGlowColor = defaultLayerStyle.outerGlowColorArgb
+                    lsShadowDistance = defaultLayerStyle.shadowDistancePx
+                    lsShadowAngle = defaultLayerStyle.shadowAngleDeg
+                    lsShadowBlur = defaultLayerStyle.shadowBlurPx
+                    lsShadowOpacity = defaultLayerStyle.shadowOpacity
+                    lsShadowColor = defaultLayerStyle.shadowColorArgb
+                    lsBevelSize = defaultLayerStyle.bevelSizePx
+                    lsBevelAngle = defaultLayerStyle.bevelAngleDeg
+                    lsBevelStrength = defaultLayerStyle.bevelStrength
+                    val defaultTrackMatte = TrackMatteConfig()
+                    tmMode = defaultTrackMatte.mode
+                    tmThreshold = defaultTrackMatte.threshold
+                    tmFeather = defaultTrackMatte.feather
+                    tmChoke = defaultTrackMatte.choke
+                    tmContrast = defaultTrackMatte.contrast
                     emitLiveEffects()
                 },
             ) {

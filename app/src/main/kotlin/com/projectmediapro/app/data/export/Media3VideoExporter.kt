@@ -55,8 +55,12 @@ import com.projectmediapro.app.playback.effects.AutoCutoutGlEffect
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurGlEffect
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.LayerStyleGlEffect
+import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
+import com.projectmediapro.app.playback.effects.TrackMatteGlEffect
+import com.projectmediapro.app.playback.effects.TrackMatteParams
 import com.projectmediapro.core.model.AudioDuckingEnvelope
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.SpeechWindowMs
@@ -225,8 +229,11 @@ class Media3VideoExporter(
         val hasAnyAutoCutout = resolvedVideoEntries.any { it.first.visualEffects?.hasAutoCutout == true }
         val hasAnyDepthBlur = resolvedVideoEntries.any { it.first.visualEffects?.hasDepthBlur == true }
         val hasAnyMask = resolvedVideoEntries.any { it.first.hasActiveMask }
+        val hasAnyTrackMatte = resolvedVideoEntries.any { it.first.visualEffects?.hasTrackMatte == true }
+        val hasAnyLayerStyle = resolvedVideoEntries.any { it.first.visualEffects?.hasLayerStyle == true }
         val hasCompositionCanvasBg =
-            (hasAnyMask || hasAnyCornerPin || hasAnyAutoCutout) && project.canvasBackground != CanvasBackground.BLACK
+            (hasAnyMask || hasAnyCornerPin || hasAnyAutoCutout || hasAnyTrackMatte || hasAnyLayerStyle) &&
+                project.canvasBackground != CanvasBackground.BLACK
 
         val videoItems = mutableListOf<EditedMediaItem>()
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
@@ -349,7 +356,7 @@ class Media3VideoExporter(
         val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
         val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
         // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
-        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyDepthBlur || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || project.videoClips().any { clip ->
+        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyDepthBlur || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -486,6 +493,30 @@ class Media3VideoExporter(
                 ShapeMaskGlEffect(
                     paramsProvider = { ptsUs ->
                         resolveIntervalParam(maskIntervals, ptsUs / 1_000L, ShapeMaskParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyTrackMatte) {
+            val matteIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte))
+            }
+            compositionVideoEffects.add(
+                TrackMatteGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(matteIntervals, ptsUs / 1_000L, TrackMatteParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyLayerStyle) {
+            val layerStyleIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle))
+            }
+            compositionVideoEffects.add(
+                LayerStyleGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(layerStyleIntervals, ptsUs / 1_000L, LayerStyleParams.DISABLED)
                     },
                 ),
             )

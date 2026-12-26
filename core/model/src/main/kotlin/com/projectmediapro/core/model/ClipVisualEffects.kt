@@ -384,6 +384,8 @@ data class ClipVisualEffects(
     val cornerPin: CornerPinConfig? = null,
     val autoCutout: AutoCutoutConfig? = null,
     val depthBlur: DepthBlurConfig? = null,
+    val layerStyle: LayerStyleConfig? = null,
+    val trackMatte: TrackMatteConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -419,6 +421,12 @@ data class ClipVisualEffects(
     val hasDepthBlur: Boolean
         get() = depthBlur != null && !depthBlur.sanitized().isIdentity
 
+    val hasLayerStyle: Boolean
+        get() = layerStyle != null && !layerStyle.sanitized().isIdentity
+
+    val hasTrackMatte: Boolean
+        get() = trackMatte != null && !trackMatte.sanitized().isIdentity
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -445,7 +453,9 @@ data class ClipVisualEffects(
             !hasCustomLut &&
             !hasCornerPin &&
             !hasAutoCutout &&
-            !hasDepthBlur
+            !hasDepthBlur &&
+            !hasLayerStyle &&
+            !hasTrackMatte
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -470,6 +480,8 @@ data class ClipVisualEffects(
         val cleanCornerPin = cornerPin?.sanitized()?.takeUnless { it.isIdentity }
         val cleanAutoCutout = autoCutout?.sanitized()?.takeUnless { it.isIdentity }
         val cleanDepthBlur = depthBlur?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanLayerStyle = layerStyle?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanTrackMatte = trackMatte?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -508,6 +520,8 @@ data class ClipVisualEffects(
             cornerPin = cleanCornerPin,
             autoCutout = cleanAutoCutout,
             depthBlur = cleanDepthBlur,
+            layerStyle = cleanLayerStyle,
+            trackMatte = cleanTrackMatte,
         )
     }
 
@@ -934,6 +948,199 @@ data class DepthBlurConfig(
             parallaxSpeed = 0.45f,
             invertFocus = false,
         )
+
+        private fun cleanFinite(value: Float, fallback: Float): Float =
+            if (value.isNaN() || value.isInfinite()) fallback else value
+    }
+}
+
+/**
+ * Single-pass GLES 2.0 Layer Styles (Stroke, Outer Glow, Drop Shadow, and Bevel/Emboss)
+ * operating on the clip's premultiplied alpha silhouette (including U-2-Netp AutoCutout,
+ * ShapeMask, and TrackMatte alpha). All fields have schema-v1 safe defaults.
+ */
+@Serializable
+data class LayerStyleConfig(
+    val enabled: Boolean = false,
+    val strokeWidthPx: Float = 0f,
+    val strokeOpacity: Float = 1f,
+    val strokeFeather: Float = DEFAULT_STROKE_FEATHER,
+    val strokeColorArgb: Int = DEFAULT_STROKE_COLOR_ARGB,
+    val outerGlowRadiusPx: Float = 0f,
+    val outerGlowIntensity: Float = 0f,
+    val outerGlowColorArgb: Int = DEFAULT_OUTER_GLOW_COLOR_ARGB,
+    val shadowDistancePx: Float = 0f,
+    val shadowAngleDeg: Float = DEFAULT_SHADOW_ANGLE_DEG,
+    val shadowBlurPx: Float = DEFAULT_SHADOW_BLUR_PX,
+    val shadowOpacity: Float = 0f,
+    val shadowColorArgb: Int = DEFAULT_SHADOW_COLOR_ARGB,
+    val bevelSizePx: Float = 0f,
+    val bevelAngleDeg: Float = DEFAULT_BEVEL_ANGLE_DEG,
+    val bevelStrength: Float = 0f,
+    val bevelHighlightColorArgb: Int = DEFAULT_BEVEL_HIGHLIGHT_ARGB,
+    val bevelShadowColorArgb: Int = DEFAULT_BEVEL_SHADOW_ARGB,
+) {
+    val hasStroke: Boolean
+        get() = strokeWidthPx > 0.01f && strokeOpacity > 0.001f
+
+    val hasOuterGlow: Boolean
+        get() = outerGlowRadiusPx > 0.01f && outerGlowIntensity > 0.001f
+
+    val hasDropShadow: Boolean
+        get() = shadowOpacity > 0.001f && (shadowDistancePx > 0.01f || shadowBlurPx > 0.01f)
+
+    val hasBevel: Boolean
+        get() = bevelSizePx > 0.01f && bevelStrength > 0.001f
+
+    val isIdentity: Boolean
+        get() = !enabled || (!hasStroke && !hasOuterGlow && !hasDropShadow && !hasBevel)
+
+    fun sanitized(): LayerStyleConfig = LayerStyleConfig(
+        enabled = enabled,
+        strokeWidthPx = cleanFinite(strokeWidthPx, 0f).coerceIn(0f, MAX_STROKE_WIDTH_PX),
+        strokeOpacity = cleanFinite(strokeOpacity, 1f).coerceIn(0f, 1f),
+        strokeFeather = cleanFinite(strokeFeather, DEFAULT_STROKE_FEATHER).coerceIn(MIN_STROKE_FEATHER, 1f),
+        strokeColorArgb = strokeColorArgb,
+        outerGlowRadiusPx = cleanFinite(outerGlowRadiusPx, 0f).coerceIn(0f, MAX_OUTER_GLOW_RADIUS_PX),
+        outerGlowIntensity = cleanFinite(outerGlowIntensity, 0f).coerceIn(0f, MAX_OUTER_GLOW_INTENSITY),
+        outerGlowColorArgb = outerGlowColorArgb,
+        shadowDistancePx = cleanFinite(shadowDistancePx, 0f).coerceIn(0f, MAX_SHADOW_DISTANCE_PX),
+        shadowAngleDeg = normalizeAngle(shadowAngleDeg, DEFAULT_SHADOW_ANGLE_DEG),
+        shadowBlurPx = cleanFinite(shadowBlurPx, DEFAULT_SHADOW_BLUR_PX).coerceIn(0f, MAX_SHADOW_BLUR_PX),
+        shadowOpacity = cleanFinite(shadowOpacity, 0f).coerceIn(0f, 1f),
+        shadowColorArgb = shadowColorArgb,
+        bevelSizePx = cleanFinite(bevelSizePx, 0f).coerceIn(0f, MAX_BEVEL_SIZE_PX),
+        bevelAngleDeg = normalizeAngle(bevelAngleDeg, DEFAULT_BEVEL_ANGLE_DEG),
+        bevelStrength = cleanFinite(bevelStrength, 0f).coerceIn(0f, 1f),
+        bevelHighlightColorArgb = bevelHighlightColorArgb,
+        bevelShadowColorArgb = bevelShadowColorArgb,
+    )
+
+    companion object {
+        const val MAX_STROKE_WIDTH_PX: Float = 36f
+        const val MIN_STROKE_FEATHER: Float = 0.02f
+        const val DEFAULT_STROKE_FEATHER: Float = 0.15f
+        const val DEFAULT_STROKE_COLOR_ARGB: Int = 0xFFFFFFFF.toInt()
+        const val MAX_OUTER_GLOW_RADIUS_PX: Float = 48f
+        const val MAX_OUTER_GLOW_INTENSITY: Float = 2.0f
+        const val DEFAULT_OUTER_GLOW_COLOR_ARGB: Int = 0xFF38BDF8.toInt()
+        const val MAX_SHADOW_DISTANCE_PX: Float = 48f
+        const val DEFAULT_SHADOW_ANGLE_DEG: Float = 135f
+        const val DEFAULT_SHADOW_BLUR_PX: Float = 10f
+        const val MAX_SHADOW_BLUR_PX: Float = 40f
+        const val DEFAULT_SHADOW_COLOR_ARGB: Int = 0xFF000000.toInt()
+        const val MAX_BEVEL_SIZE_PX: Float = 24f
+        const val DEFAULT_BEVEL_ANGLE_DEG: Float = 135f
+        const val DEFAULT_BEVEL_HIGHLIGHT_ARGB: Int = 0xFFFFFFFF.toInt()
+        const val DEFAULT_BEVEL_SHADOW_ARGB: Int = 0xFF000000.toInt()
+
+        val DISABLED = LayerStyleConfig(enabled = false)
+
+        val STICKER_WHITE = LayerStyleConfig(
+            enabled = true,
+            strokeWidthPx = 10f,
+            strokeOpacity = 1f,
+            strokeFeather = 0.12f,
+            strokeColorArgb = DEFAULT_STROKE_COLOR_ARGB,
+            shadowDistancePx = 12f,
+            shadowAngleDeg = 135f,
+            shadowBlurPx = 14f,
+            shadowOpacity = 0.55f,
+            shadowColorArgb = DEFAULT_SHADOW_COLOR_ARGB,
+        )
+
+        val NEON_HALO = LayerStyleConfig(
+            enabled = true,
+            strokeWidthPx = 4f,
+            strokeOpacity = 0.95f,
+            strokeFeather = 0.18f,
+            strokeColorArgb = 0xFFE0F2FE.toInt(),
+            outerGlowRadiusPx = 22f,
+            outerGlowIntensity = 1.25f,
+            outerGlowColorArgb = DEFAULT_OUTER_GLOW_COLOR_ARGB,
+        )
+
+        val DROP_CARD = LayerStyleConfig(
+            enabled = true,
+            shadowDistancePx = 18f,
+            shadowAngleDeg = 120f,
+            shadowBlurPx = 20f,
+            shadowOpacity = 0.70f,
+            shadowColorArgb = DEFAULT_SHADOW_COLOR_ARGB,
+        )
+
+        val EMBOSS_3D = LayerStyleConfig(
+            enabled = true,
+            bevelSizePx = 8f,
+            bevelAngleDeg = 135f,
+            bevelStrength = 0.72f,
+            bevelHighlightColorArgb = DEFAULT_BEVEL_HIGHLIGHT_ARGB,
+            bevelShadowColorArgb = DEFAULT_BEVEL_SHADOW_ARGB,
+            shadowDistancePx = 10f,
+            shadowAngleDeg = 135f,
+            shadowBlurPx = 12f,
+            shadowOpacity = 0.45f,
+            shadowColorArgb = DEFAULT_SHADOW_COLOR_ARGB,
+        )
+
+        private fun cleanFinite(value: Float, fallback: Float): Float =
+            if (value.isNaN() || value.isInfinite()) fallback else value
+
+        private fun normalizeAngle(value: Float, fallback: Float): Float {
+            if (!value.isFinite()) return fallback
+            return ((value % 360f) + 360f) % 360f
+        }
+    }
+}
+
+/**
+ * Track Matte compositing modes shared 1:1 between live preview and Media3 export.
+ */
+@Serializable
+enum class TrackMatteMode {
+    NONE,
+    ALPHA,
+    ALPHA_INVERTED,
+    LUMA,
+    LUMA_INVERTED,
+}
+
+/**
+ * Single-pass GLES 2.0 Track Matte configuration (Alpha Matte, Alpha Inverted, Luma Matte,
+ * Luma Inverted) with smoothstep feathering, choke, and contrast shaping.
+ * All fields have schema-v1 safe defaults.
+ */
+@Serializable
+data class TrackMatteConfig(
+    val mode: TrackMatteMode = TrackMatteMode.NONE,
+    val threshold: Float = DEFAULT_THRESHOLD,
+    val feather: Float = DEFAULT_FEATHER,
+    val choke: Float = 0f,
+    val contrast: Float = DEFAULT_CONTRAST,
+) {
+    val isIdentity: Boolean
+        get() = mode == TrackMatteMode.NONE
+
+    fun sanitized(): TrackMatteConfig = TrackMatteConfig(
+        mode = mode,
+        threshold = cleanFinite(threshold, DEFAULT_THRESHOLD).coerceIn(0f, 1f),
+        feather = cleanFinite(feather, DEFAULT_FEATHER).coerceIn(MIN_FEATHER, MAX_FEATHER),
+        choke = cleanFinite(choke, 0f).coerceIn(MIN_CHOKE, MAX_CHOKE),
+        contrast = cleanFinite(contrast, DEFAULT_CONTRAST).coerceIn(MIN_CONTRAST, MAX_CONTRAST),
+    )
+
+    companion object {
+        const val DEFAULT_THRESHOLD: Float = 0.50f
+        const val DEFAULT_FEATHER: Float = 0.12f
+        const val MIN_FEATHER: Float = 0.005f
+        const val MAX_FEATHER: Float = 0.50f
+        const val MIN_CHOKE: Float = -0.35f
+        const val MAX_CHOKE: Float = 0.35f
+        const val DEFAULT_CONTRAST: Float = 1.0f
+        const val MIN_CONTRAST: Float = 0.25f
+        const val MAX_CONTRAST: Float = 3.0f
+
+        val DISABLED = TrackMatteConfig(mode = TrackMatteMode.NONE)
 
         private fun cleanFinite(value: Float, fallback: Float): Float =
             if (value.isNaN() || value.isInfinite()) fallback else value
