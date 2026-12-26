@@ -73,6 +73,7 @@ class EditorViewModel(
     private var captionJob: Job? = null
     private var silenceRecomputeJob: Job? = null
     private var beatDetectJob: Job? = null
+    private var faceScanJob: Job? = null
     private var unregisterCacheTrimmer: (() -> Unit)? = null
     val effects: Flow<EditorEffect> = effectChannel.receiveAsFlow()
     private val serialEvents = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -386,6 +387,19 @@ class EditorViewModel(
             }
             is EditorEvent.ApplyClipMaskAndAutoCutout -> launchSerial {
                 timelineCoordinator.applyClipMaskAndAutoCutout(event.mask, event.autoCutout)
+            }
+            is EditorEvent.ScanClipFaceTrack -> {
+                faceScanJob?.cancel()
+                faceScanJob = viewModelScope.launch {
+                    mediaCoordinator.scanSelectedClipFaceTrack { clipId, samples ->
+                        launchSerial {
+                            mediaCoordinator.applyScannedFaceTrack(clipId, samples)
+                        }
+                    }
+                }
+            }
+            is EditorEvent.ApplyOverlayParentLink -> launchSerial {
+                timelineCoordinator.applyOverlayParentLink(event.parentLink)
             }
             is EditorEvent.ApplyCanvas -> launchSerial {
                 timelineCoordinator.applyCanvas(event.aspect, event.background, event.customColorArgb)

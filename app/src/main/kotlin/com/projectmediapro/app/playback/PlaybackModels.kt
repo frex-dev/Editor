@@ -10,6 +10,7 @@ import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.FaceBlurParams
 import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.TrackMatteParams
@@ -77,6 +78,7 @@ data class PlaybackVideoSegment(
     val visualEffects: ClipVisualEffects? = null,
     val animation: ClipAnimationConfig? = null,
     val depthBlur: DepthBlurParams = DepthBlurParams.DISABLED,
+    val faceBlur: FaceBlurParams = FaceBlurParams.DISABLED,
     val autoCutout: AutoCutoutParams = AutoCutoutParams.DISABLED,
     val mask: ShapeMaskParams = ShapeMaskParams.DISABLED,
     val trackMatte: TrackMatteParams = TrackMatteParams.DISABLED,

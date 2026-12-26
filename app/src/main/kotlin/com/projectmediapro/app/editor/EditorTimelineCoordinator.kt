@@ -11,6 +11,7 @@ import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.AutoCutoutConfig
+import com.projectmediapro.core.model.LayerParentLink
 import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
@@ -319,6 +320,17 @@ class EditorTimelineCoordinator(
         if (selected.trackType == TrackType.AUDIO) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             val updated = ClipTransformEngine.setAnimation(project, selected.clip.id, animation)
+            updated.takeIf { it != project }
+        }
+    }
+
+    suspend fun applyOverlayParentLink(parentLink: LayerParentLink?): EditorEditOutcome {
+        val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
+        if (selected.trackType != TrackType.OVERLAY && selected.trackType != TrackType.TEXT) {
+            return EditorEditOutcome.NO_CHANGE
+        }
+        return store.transition(undoable = true) { project ->
+            val updated = ClipTransformEngine.setParentLink(project, selected.clip.id, parentLink)
             updated.takeIf { it != project }
         }
     }

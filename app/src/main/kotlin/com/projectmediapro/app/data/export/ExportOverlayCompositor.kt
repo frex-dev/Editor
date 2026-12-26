@@ -28,6 +28,7 @@ import com.projectmediapro.app.playback.CaptionFrameSource
 import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipAnimationEvaluator
+import com.projectmediapro.core.model.FaceTrackEvaluator
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
@@ -496,9 +497,15 @@ class ExportOverlayCompositor(
             elapsedTime = elapsedMs,
             totalDuration = durationMs,
         )
-        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+        val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
             base = baseResolved,
             anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
+        )
+        val resolved = FaceTrackEvaluator.applyParentLink(
+            project = project,
+            overlayClip = clip,
+            timelineMs = clip.startTimeMs.coerceAtLeast(0L) + elapsedMs,
+            base = animatedResolved,
         )
         val style = clip.overlayStyle?.sanitized()
         val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
@@ -570,9 +577,15 @@ class ExportOverlayCompositor(
             elapsedTime = elapsedMs,
             totalDuration = durationMs,
         )
-        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+        val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
             base = baseResolved,
             anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
+        )
+        val resolved = FaceTrackEvaluator.applyParentLink(
+            project = project,
+            overlayClip = clip,
+            timelineMs = clip.startTimeMs.coerceAtLeast(0L) + elapsedMs,
+            base = animatedResolved,
         )
         val style = clip.overlayStyle?.sanitized()
         val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
@@ -663,9 +676,15 @@ class ExportOverlayCompositor(
             elapsedTime = elapsedMs,
             totalDuration = durationMs,
         )
-        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+        val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
             base = baseResolved,
             anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
+        )
+        val resolved = FaceTrackEvaluator.applyParentLink(
+            project = project,
+            overlayClip = clip,
+            timelineMs = clip.startTimeMs.coerceAtLeast(0L) + elapsedMs,
+            base = animatedResolved,
         )
         val style = clip.overlayStyle?.sanitized()
         val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
@@ -773,9 +792,15 @@ class ExportOverlayCompositor(
             elapsedTime = elapsedMs,
             totalDuration = durationMs,
         )
-        val resolved = ClipAnimationEvaluator.combineWithOverlay(
+        val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
             base = baseResolved,
             anim = ClipAnimationEvaluator.evaluate(clip.animation, elapsedMs, durationMs),
+        )
+        val resolved = FaceTrackEvaluator.applyParentLink(
+            project = project,
+            overlayClip = clip,
+            timelineMs = clip.startTimeMs.coerceAtLeast(0L) + elapsedMs,
+            base = animatedResolved,
         )
         if (resolved.opacity <= 0.005f) return
 

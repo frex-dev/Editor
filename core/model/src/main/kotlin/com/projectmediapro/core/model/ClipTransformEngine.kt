@@ -74,6 +74,18 @@ object ClipTransformEngine {
             clips.toMutableList().apply { set(clipIndex, clip.copy(animation = normalized)) }
         }
 
+    fun setParentLink(project: Project, clipId: String, parentLink: LayerParentLink?): Project =
+        TrackMutations.modifyClipTrack(
+            project = project,
+            clipId = clipId,
+            trackFilter = { it == TrackType.OVERLAY || it == TrackType.TEXT },
+        ) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            val normalized = parentLink?.sanitized()?.takeIf { it.isActive }
+            if (clip.parentLink == normalized) return@modifyClipTrack null
+            clips.toMutableList().apply { set(clipIndex, clip.copy(parentLink = normalized)) }
+        }
+
     fun setMask(project: Project, clipId: String, mask: ClipMaskStack?): Project =
         TrackMutations.modifyClipTrack(
             project = project,

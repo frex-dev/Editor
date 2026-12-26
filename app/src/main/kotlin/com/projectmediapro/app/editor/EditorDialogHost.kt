@@ -320,6 +320,7 @@ private fun EditorDialogContent(
                 clip = requireNotNull(resolvedClip),
                 onEvent = onEvent,
                 onDismiss = dismiss,
+                trackedVideoClips = loaded.project.videoClips().filter { it.visualEffects?.hasFaceTrack == true },
             )
             is EditorDialog.OverlayTiming -> OverlayTimingSheet(
                 clip = requireNotNull(resolvedClip),

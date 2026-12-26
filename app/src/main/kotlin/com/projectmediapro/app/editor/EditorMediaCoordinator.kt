@@ -19,7 +19,10 @@ import com.projectmediapro.core.model.AudioTrackEngine
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.OverlayTrackEngine
 import com.projectmediapro.core.model.ClipTransition
+import com.projectmediapro.app.playback.effects.FaceTrackScanner
+import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.FaceTrackConfig
 import com.projectmediapro.core.model.SilenceCutEngine
 import com.projectmediapro.core.model.SilenceDetectionConfig
 import com.projectmediapro.core.model.SilenceDetectionMode
@@ -897,6 +900,46 @@ class EditorMediaCoordinator(
 
     private companion object {
         const val MAX_SNAPSHOT_LONG_EDGE: Int = 4096
+    }
+
+    suspend fun scanSelectedClipFaceTrack(
+        commitSamples: (clipId: String, samples: List<com.projectmediapro.core.model.FaceTrackSample>) -> Unit,
+    ) {
+        val loaded = store.loadedOrNull ?: return
+        val selected = loaded.selectedLocation() ?: return
+        if (selected.trackType != TrackType.VIDEO || selected.clip.isStillImage) return
+        val mediaFile = mediaStorage.resolve(selected.clip.mediaUri) ?: run {
+            emitEffect(EditorEffect.ShowMessage("Clip media file not found for face scan."))
+            return
+        }
+        emitEffect(EditorEffect.ShowMessage("Scanning clip for faces offline…"))
+        val samples = FaceTrackScanner.scanClip(
+            clip = selected.clip,
+            mediaFile = mediaFile,
+            dispatcher = ioDispatcher,
+        )
+        if (samples.isEmpty()) {
+            emitEffect(EditorEffect.ShowMessage("No clear face detected in this clip."))
+            return
+        }
+        commitSamples(selected.clip.id, samples)
+        emitEffect(EditorEffect.ShowMessage("Face locked (${samples.size} keyframes saved)."))
+    }
+
+    suspend fun applyScannedFaceTrack(
+        clipId: String,
+        samples: List<com.projectmediapro.core.model.FaceTrackSample>,
+    ) {
+        if (samples.isEmpty()) return
+        store.transition(undoable = true) { project ->
+            val currentClip = project.findClipLocation(clipId)?.clip ?: return@transition null
+            val existingFx = currentClip.visualEffects ?: ClipVisualEffects()
+            val existingFace = existingFx.faceTrack ?: FaceTrackConfig()
+            val nextFace = existingFace.copy(samples = samples).sanitized()
+            val nextFx = existingFx.copy(faceTrack = nextFace).sanitized()
+            val updated = ClipTransformEngine.setVisualEffects(project, clipId, nextFx)
+            updated.takeIf { it != project }
+        }
     }
 }
 

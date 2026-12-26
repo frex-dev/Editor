@@ -76,6 +76,8 @@ import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.CornerPinConfig
 import com.projectmediapro.core.model.CustomLutConfig
 import com.projectmediapro.core.model.DepthBlurConfig
+import com.projectmediapro.core.model.FaceBlurStyle
+import com.projectmediapro.core.model.FaceTrackConfig
 import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.LayerStyleConfig
 import com.projectmediapro.core.model.TrackMatteConfig
@@ -125,6 +127,7 @@ internal fun ClipEffectsSheet(
     val initDepthBlur = (init.depthBlur ?: DepthBlurConfig()).sanitized()
     val initLayerStyle = (init.layerStyle ?: LayerStyleConfig()).sanitized()
     val initTrackMatte = (init.trackMatte ?: TrackMatteConfig()).sanitized()
+    val initFaceTrack = (init.faceTrack ?: FaceTrackConfig()).sanitized()
     val depthModelReady by DepthBlurRegistry.isModelAvailableFlow.collectAsStateWithLifecycle()
     val initBlur = init.motionBlur ?: MotionBlurConfig()
     val initLut = init.customLut ?: CustomLutConfig()
@@ -256,6 +259,13 @@ internal fun ClipEffectsSheet(
     var tmChoke by remember(clip.id) { mutableFloatStateOf(initTrackMatte.choke) }
     var tmContrast by remember(clip.id) { mutableFloatStateOf(initTrackMatte.contrast) }
 
+    var faceBlurEnabled by remember(clip.id, initFaceTrack) { mutableStateOf(initFaceTrack.autoBlurEnabled) }
+    var faceBlurStyle by remember(clip.id) { mutableStateOf(initFaceTrack.blurStyle) }
+    var faceBlurStrength by remember(clip.id) { mutableFloatStateOf(initFaceTrack.blurStrength) }
+    var faceBlurFeather by remember(clip.id) { mutableFloatStateOf(initFaceTrack.blurFeather) }
+    var faceBlurScale by remember(clip.id) { mutableFloatStateOf(initFaceTrack.blurScale) }
+    var faceTrackCleared by remember(clip.id, initFaceTrack) { mutableStateOf(false) }
+
     var blurIntensity by remember(clip.id) { mutableFloatStateOf(initBlur.intensity) }
     var transitionIn by remember(clip.id) { mutableStateOf(init.transitionIn) }
     var fadeInMs by remember(clip.id) { mutableFloatStateOf(init.fadeInMs.toFloat()) }
@@ -375,6 +385,18 @@ internal fun ClipEffectsSheet(
             choke = tmChoke,
             contrast = tmContrast,
         ).sanitized().takeUnless { it.isIdentity },
+        faceTrack = if (faceTrackCleared || initFaceTrack.samples.isEmpty()) {
+            null
+        } else {
+            FaceTrackConfig(
+                samples = initFaceTrack.samples,
+                autoBlurEnabled = faceBlurEnabled,
+                blurStyle = faceBlurStyle,
+                blurStrength = faceBlurStrength,
+                blurFeather = faceBlurFeather,
+                blurScale = faceBlurScale,
+            ).sanitized().takeUnless { it.isIdentity }
+        },
     )
 
 
@@ -382,7 +404,7 @@ internal fun ClipEffectsSheet(
     var showAdvancedEffects by remember(clip.id) {
         mutableStateOf(
             depthBlurEnabled || rainEnabled || glowEnabled || cpEnabled ||
-                layerStyleEnabled || tmMode != TrackMatteMode.NONE,
+                layerStyleEnabled || tmMode != TrackMatteMode.NONE || initFaceTrack.hasSamples,
         )
     }
 
@@ -1589,6 +1611,141 @@ internal fun ClipEffectsSheet(
             }
         }
 
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val activeSampleCount = if (faceTrackCleared) 0 else initFaceTrack.samples.size
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.editor_face_track_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = if (activeSampleCount > 0) {
+                        stringResource(R.string.editor_face_track_subtitle_ready, activeSampleCount)
+                    } else {
+                        stringResource(R.string.editor_face_track_subtitle_empty)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (activeSampleCount > 0) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        faceTrackCleared = false
+                        onEvent(EditorEvent.ScanClipFaceTrack)
+                    },
+                    enabled = !clip.isStillImage,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (activeSampleCount > 0) R.string.editor_face_track_rescan
+                            else R.string.editor_face_track_scan,
+                        ),
+                    )
+                }
+                if (activeSampleCount > 0) {
+                    TextButton(
+                        onClick = {
+                            faceTrackCleared = true
+                            faceBlurEnabled = false
+                            emitLiveEffects()
+                        },
+                    ) {
+                        Text(stringResource(R.string.editor_face_track_clear))
+                    }
+                }
+            }
+            if (activeSampleCount > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = faceBlurEnabled,
+                            role = Role.Switch,
+                            onValueChange = { enabled ->
+                                faceBlurEnabled = enabled
+                                emitLiveEffects()
+                            },
+                        ),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_face_blur_toggle),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Switch(
+                        checked = faceBlurEnabled,
+                        onCheckedChange = null,
+                    )
+                }
+                if (faceBlurEnabled) {
+                    val blurStyles = listOf(
+                        FaceBlurStyle.GAUSSIAN to stringResource(R.string.editor_face_blur_style_gaussian),
+                        FaceBlurStyle.PIXELATE to stringResource(R.string.editor_face_blur_style_pixelate),
+                        FaceBlurStyle.DARKEN to stringResource(R.string.editor_face_blur_style_darken),
+                    )
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(items = blurStyles, key = { it.first.name }) { (styleOption, label) ->
+                            FilterChip(
+                                selected = faceBlurStyle == styleOption,
+                                onClick = {
+                                    faceBlurStyle = styleOption
+                                    emitLiveEffects()
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_face_blur_strength),
+                        valueText = "${(faceBlurStrength * 100f).roundToInt()}%",
+                        value = faceBlurStrength,
+                        range = 0f..1f,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { faceBlurStrength = it }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_face_blur_scale),
+                        valueText = "${(faceBlurScale * 100f).roundToInt()}%",
+                        value = faceBlurScale,
+                        range = FaceTrackConfig.MIN_BLUR_SCALE..FaceTrackConfig.MAX_BLUR_SCALE,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { faceBlurScale = it }
+                    LabeledSlider(
+                        label = stringResource(R.string.editor_face_blur_feather),
+                        valueText = "${(faceBlurFeather * 100f).roundToInt()}%",
+                        value = faceBlurFeather,
+                        range = FaceTrackConfig.MIN_BLUR_FEATHER..FaceTrackConfig.MAX_BLUR_FEATHER,
+                        onValueChangeFinished = { emitLiveEffects() },
+                    ) { faceBlurFeather = it }
+                }
+            }
+        }
+
                     }
                 }
                 ClipEffectsTab.TRANSITIONS -> {
@@ -1794,6 +1951,12 @@ internal fun ClipEffectsSheet(
                     tmFeather = defaultTrackMatte.feather
                     tmChoke = defaultTrackMatte.choke
                     tmContrast = defaultTrackMatte.contrast
+                    val defaultFace = FaceTrackConfig()
+                    faceBlurEnabled = defaultFace.autoBlurEnabled
+                    faceBlurStyle = defaultFace.blurStyle
+                    faceBlurStrength = defaultFace.blurStrength
+                    faceBlurFeather = defaultFace.blurFeather
+                    faceBlurScale = defaultFace.blurScale
                     emitLiveEffects()
                 },
             ) {

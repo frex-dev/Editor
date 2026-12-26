@@ -13,6 +13,7 @@ import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.AutoCutoutConfig
+import com.projectmediapro.core.model.LayerParentLink
 import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipVisualEffects
@@ -156,6 +157,8 @@ sealed interface EditorEvent {
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
     data class ApplyClipMaskAndAutoCutout(val mask: ClipMaskStack?, val autoCutout: AutoCutoutConfig?) : EditorEvent
+    data object ScanClipFaceTrack : EditorEvent
+    data class ApplyOverlayParentLink(val parentLink: LayerParentLink?) : EditorEvent
     data class ApplyCanvas(val aspect: CanvasAspect, val background: CanvasBackground, val customColorArgb: Long? = null) : EditorEvent
     data class ApplyChromaKey(val config: ChromaKeyConfig, val keepDialogOpen: Boolean = false) : EditorEvent
 

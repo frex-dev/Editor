@@ -202,4 +202,20 @@
     <string name="editor_track_matte_feather">Matte Feather</string>
     <string name="editor_track_matte_choke">Matte Choke</string>
     <string name="editor_track_matte_contrast">Matte Contrast</string>
+    <string name="editor_face_track_title">Smart Face-Lock &amp; Auto Face Blur</string>
+    <string name="editor_face_track_subtitle_empty">Offline scan saves face keyframes for Face-Lock &amp; Privacy Blur</string>
+    <string name="editor_face_track_subtitle_ready">%1$d tracked frames · Ready for Face-Lock &amp; Blur</string>
+    <string name="editor_face_track_scan">Scan Face Track</string>
+    <string name="editor_face_track_rescan">Rescan Face</string>
+    <string name="editor_face_track_clear">Clear Track</string>
+    <string name="editor_face_blur_toggle">Auto Face Blur</string>
+    <string name="editor_face_blur_style_gaussian">Gaussian</string>
+    <string name="editor_face_blur_style_pixelate">Pixelate</string>
+    <string name="editor_face_blur_style_darken">Blackout</string>
+    <string name="editor_face_blur_strength">Blur Strength</string>
+    <string name="editor_face_blur_scale">Matte Size</string>
+    <string name="editor_face_blur_feather">Edge Feather</string>
+    <string name="editor_face_lock_parent_title">Face-Lock Parenting</string>
+    <string name="editor_face_lock_parent_off">Off</string>
+    <string name="editor_face_lock_parent_hint">Scan a video clip in Effects → Smart Face-Lock to pin this overlay to a moving face.</string>
 </resources>

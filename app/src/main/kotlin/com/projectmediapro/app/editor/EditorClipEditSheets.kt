@@ -86,7 +86,9 @@ import com.projectmediapro.core.model.KeyframeEasing
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayKeyframe
+import com.projectmediapro.core.model.LayerParentLink
 import com.projectmediapro.core.model.OverlayVisualStyle
+import com.projectmediapro.core.model.ParentLinkMode
 import com.projectmediapro.core.model.RationalTime
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextFontFamily
@@ -489,6 +491,7 @@ internal fun OverlayPositionSheet(
     clip: Clip,
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
+    trackedVideoClips: List<Clip> = emptyList(),
 ) {
     val initStyle = clip.overlayStyle ?: OverlayVisualStyle()
     var cx by remember(clip.id, clip.overlayCenterX) { mutableFloatStateOf(clip.overlayCenterX) }
@@ -535,6 +538,51 @@ internal fun OverlayPositionSheet(
                     onClick = { blendMode = mode },
                     label = { Text(mode.name) },
                 )
+            }
+        }
+        Text(
+            text = stringResource(R.string.editor_face_lock_parent_title),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (trackedVideoClips.isEmpty()) {
+            Text(
+                text = stringResource(R.string.editor_face_lock_parent_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            val activeParentId = clip.parentLink?.sanitized()?.takeIf { it.isActive }?.parentClipId
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                item(key = "parent_off") {
+                    FilterChip(
+                        selected = activeParentId == null,
+                        onClick = { onEvent(EditorEvent.ApplyOverlayParentLink(null)) },
+                        label = { Text(stringResource(R.string.editor_face_lock_parent_off)) },
+                    )
+                }
+                items(items = trackedVideoClips, key = { "parent_${it.id}" }) { parentClip ->
+                    val label = parentClip.displayName.ifBlank { "Face Clip" }
+                    FilterChip(
+                        selected = activeParentId == parentClip.id,
+                        onClick = {
+                            onEvent(
+                                EditorEvent.ApplyOverlayParentLink(
+                                    LayerParentLink(
+                                        parentClipId = parentClip.id,
+                                        mode = ParentLinkMode.FACE_LOCK,
+                                        followPosition = true,
+                                        followScale = true,
+                                        anchorTimeMs = clip.startTimeMs.coerceAtLeast(0L),
+                                    ),
+                                ),
+                            )
+                        },
+                        label = { Text(label) },
+                    )
+                }
             }
         }
         Button(

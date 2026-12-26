@@ -257,4 +257,17 @@ class EffectShaderSourceTest {
         assertTrue("must composite with premultiplied source-over", src.contains("vec4 over(vec4 top, vec4 bot)"))
         assertTrue("must support stroke outer glow shadow and bevel in single pass", src.contains("strokeLayer") && src.contains("glowLayer") && src.contains("shadowLayer") && src.contains("uBevelLightDir"))
     }
+
+    @Test
+    fun `face blur shader is GLES2 safe with uniform parity and elliptical feathering`() {
+        assertGles2Safe(
+            FaceBlurGlEffect.FRAGMENT_SHADER,
+            FaceBlurGlEffect.FRAGMENT_UNIFORMS,
+            "FaceBlur",
+        )
+        val src = FaceBlurGlEffect.FRAGMENT_SHADER
+        assertTrue("must flip screen Y for Canvas parity", src.contains("vec2(uv.x, 1.0 - uv.y)"))
+        assertTrue("must smoothstep feather elliptical matte", src.contains("smoothstep(edge0, edge1, dist)"))
+        assertTrue("must preserve alpha", src.contains("vec4(outRgb, baseTex.a)"))
+    }
 }

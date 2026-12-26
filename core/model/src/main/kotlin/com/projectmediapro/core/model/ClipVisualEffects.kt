@@ -386,6 +386,7 @@ data class ClipVisualEffects(
     val depthBlur: DepthBlurConfig? = null,
     val layerStyle: LayerStyleConfig? = null,
     val trackMatte: TrackMatteConfig? = null,
+    val faceTrack: FaceTrackConfig? = null,
 ) {
     val hasFades: Boolean
         get() = (transitionIn != ClipTransition.NONE && fadeInMs > 0L) ||
@@ -427,6 +428,12 @@ data class ClipVisualEffects(
     val hasTrackMatte: Boolean
         get() = trackMatte != null && !trackMatte.sanitized().isIdentity
 
+    val hasFaceTrack: Boolean
+        get() = faceTrack != null && !faceTrack.sanitized().isIdentity
+
+    val hasActiveFaceBlur: Boolean
+        get() = faceTrack?.sanitized()?.hasActiveBlur == true
+
     val isIdentity: Boolean
         get() = (filter == VideoFilterPreset.NONE || lookIntensity <= 0.001f) &&
             brightness == 0f &&
@@ -455,7 +462,8 @@ data class ClipVisualEffects(
             !hasAutoCutout &&
             !hasDepthBlur &&
             !hasLayerStyle &&
-            !hasTrackMatte
+            !hasTrackMatte &&
+            !hasFaceTrack
 
     fun sanitized(maxClipDurationMs: Long? = null): ClipVisualEffects {
         val maxFadeMs = if (maxClipDurationMs != null && maxClipDurationMs > 0L) {
@@ -482,6 +490,7 @@ data class ClipVisualEffects(
         val cleanDepthBlur = depthBlur?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLayerStyle = layerStyle?.sanitized()?.takeUnless { it.isIdentity }
         val cleanTrackMatte = trackMatte?.sanitized()?.takeUnless { it.isIdentity }
+        val cleanFaceTrack = faceTrack?.sanitized()?.takeUnless { it.isIdentity }
         val cleanLookIntensity = clampFloat(lookIntensity, 0f, 1f, fallback = 1f)
         val cleanFilter = if (cleanLookIntensity <= 0.001f) VideoFilterPreset.NONE else filter
         return copy(
@@ -522,6 +531,7 @@ data class ClipVisualEffects(
             depthBlur = cleanDepthBlur,
             layerStyle = cleanLayerStyle,
             trackMatte = cleanTrackMatte,
+            faceTrack = cleanFaceTrack,
         )
     }
 

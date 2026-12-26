@@ -102,6 +102,7 @@ import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.ClipAnimationEvaluator
+import com.projectmediapro.core.model.FaceTrackEvaluator
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.MainTrackTimeline
 import com.projectmediapro.core.model.OverlayBlendMode
@@ -478,9 +479,15 @@ private fun PreviewDynamicLayers(
                     elapsedTime = localOffsetMs,
                     totalDuration = durMs,
                 )
-                val resolved = ClipAnimationEvaluator.combineWithOverlay(
+                val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
                     base = baseResolved,
                     anim = ClipAnimationEvaluator.evaluate(overlay.animation, localOffsetMs, durMs),
+                )
+                val resolved = FaceTrackEvaluator.applyParentLink(
+                    project = project,
+                    overlayClip = overlay,
+                    timelineMs = playheadMs,
+                    base = animatedResolved,
                 )
                 val activeOverlayOverride = liveOverride?.takeIf {
                     it.target == CanvasTransformTarget.OverlayClip(overlay.id)
@@ -690,9 +697,15 @@ private fun PreviewDynamicLayers(
                     elapsedTime = localOffsetMs,
                     totalDuration = durMs,
                 )
-                val resolved = ClipAnimationEvaluator.combineWithOverlay(
+                val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
                     base = baseResolved,
                     anim = ClipAnimationEvaluator.evaluate(textClip.animation, localOffsetMs, durMs),
+                )
+                val resolved = FaceTrackEvaluator.applyParentLink(
+                    project = project,
+                    overlayClip = textClip,
+                    timelineMs = playheadMs,
+                    base = animatedResolved,
                 )
                 if (resolved.opacity > 0.005f) {
                     val activeTextOverride = liveOverride?.takeIf {

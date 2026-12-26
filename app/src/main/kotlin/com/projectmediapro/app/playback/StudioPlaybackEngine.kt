@@ -40,6 +40,8 @@ import com.projectmediapro.app.playback.effects.AutoCutoutGlEffect
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurGlEffect
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.FaceBlurGlEffect
+import com.projectmediapro.app.playback.effects.FaceBlurParams
 import com.projectmediapro.app.playback.effects.LayerStyleGlEffect
 import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
@@ -80,6 +82,7 @@ class StudioPlaybackEngine(
     private val gradeEffect = LiveColorGradeGlEffect()
     private val cubeLutEffect = CubeLutGlEffect(appContext)
     private val depthBlurEffect = DepthBlurGlEffect(runSynchronously = false)
+    private val faceBlurEffect = FaceBlurGlEffect()
     private val rainEffect = RainGlassGlEffect()
     private val glowEffect = GlowGlEffect()
     private val cornerPinEffect = CornerPinGlEffect()
@@ -258,6 +261,7 @@ class StudioPlaybackEngine(
     private var mountedGlow = false
     private var mountedCornerPin = false
     private var mountedDepthBlur = false
+    private var mountedFaceBlur = false
     private var mountedAutoCutout = false
     private var mountedMask = false
     private var mountedTrackMatte = false
@@ -281,6 +285,7 @@ class StudioPlaybackEngine(
     private var lastAppliedGlow: GlowParams? = null
     private var lastAppliedCornerPin: CornerPinParams? = null
     private var lastAppliedDepthBlur: DepthBlurParams? = null
+    private var lastAppliedFaceBlur: FaceBlurParams? = null
     private var lastAppliedAutoCutout: AutoCutoutParams? = null
     private var lastAppliedMask: ShapeMaskParams? = null
     private var lastAppliedTrackMatte: TrackMatteParams? = null
@@ -464,6 +469,7 @@ class StudioPlaybackEngine(
             resolvedGradeAtPreserve != lastAppliedGrade ||
                 activeAtPreserve.lut != lastAppliedLut ||
                 activeAtPreserve.depthBlur != lastAppliedDepthBlur ||
+                activeAtPreserve.faceBlur != lastAppliedFaceBlur ||
                 activeAtPreserve.rain != lastAppliedRain ||
                 activeAtPreserve.glow != lastAppliedGlow ||
                 activeAtPreserve.cornerPin != lastAppliedCornerPin ||
@@ -476,6 +482,8 @@ class StudioPlaybackEngine(
             gradeEffect.update(resolvedGradeAtPreserve)
             cubeLutEffect.update(activeAtPreserve.lut)
             depthBlurEffect.update(activeAtPreserve.depthBlur)
+            faceBlurEffect.update(activeAtPreserve.faceBlur)
+            faceBlurEffect.updateLivePositionMs((preserveMs - activeEntryAtPreserve.timelineStartMs).coerceAtLeast(0L))
             rainEffect.update(activeAtPreserve.rain)
             glowEffect.update(activeAtPreserve.glow)
             cornerPinEffect.update(activeAtPreserve.cornerPin)
@@ -486,6 +494,7 @@ class StudioPlaybackEngine(
             lastAppliedGrade = resolvedGradeAtPreserve
             lastAppliedLut = activeAtPreserve.lut
             lastAppliedDepthBlur = activeAtPreserve.depthBlur
+            lastAppliedFaceBlur = activeAtPreserve.faceBlur
             lastAppliedRain = activeAtPreserve.rain
             lastAppliedGlow = activeAtPreserve.glow
             lastAppliedCornerPin = activeAtPreserve.cornerPin
@@ -930,6 +939,7 @@ class StudioPlaybackEngine(
         val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
         val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyDepthBlur = timeline.videoSegments.any { it.depthBlur.isActive }
+        val anyFaceBlur = timeline.videoSegments.any { it.faceBlur.isActive }
         val anyRain = timeline.videoSegments.any { it.rain.enabled }
         val anyGlow = timeline.videoSegments.any { it.glow.isActive }
         val anyCornerPin = timeline.videoSegments.any { it.cornerPin.isActive }
@@ -944,6 +954,7 @@ class StudioPlaybackEngine(
             if (anyGrade) add("Grade")
             if (anyLut) add("Lut")
             if (anyDepthBlur) add("DepthBlur")
+            if (anyFaceBlur) add("FaceBlur")
             if (anyRain) add("Rain")
             if (anyGlow) add("Glow")
             if (anyCornerPin) add("CornerPin")
@@ -967,6 +978,7 @@ class StudioPlaybackEngine(
         val wantGrade = "Grade" in effectiveNames
         val wantLut = "Lut" in effectiveNames
         val wantDepthBlur = "DepthBlur" in effectiveNames
+        val wantFaceBlur = "FaceBlur" in effectiveNames
         val wantRain = "Rain" in effectiveNames
         val wantGlow = "Glow" in effectiveNames
         val wantCornerPin = "CornerPin" in effectiveNames
@@ -979,6 +991,7 @@ class StudioPlaybackEngine(
             wantGrade == mountedGrade &&
             wantLut == mountedLut &&
             wantDepthBlur == mountedDepthBlur &&
+            wantFaceBlur == mountedFaceBlur &&
             wantRain == mountedRain &&
             wantGlow == mountedGlow &&
             wantCornerPin == mountedCornerPin &&
@@ -997,6 +1010,7 @@ class StudioPlaybackEngine(
             if (wantGrade) add(gradeEffect)
             if (wantLut) add(cubeLutEffect)
             if (wantDepthBlur) add(depthBlurEffect)
+            if (wantFaceBlur) add(faceBlurEffect)
             if (wantRain) add(rainEffect)
             if (wantGlow) add(glowEffect)
             if (wantCornerPin) add(cornerPinEffect)
@@ -1065,6 +1079,11 @@ class StudioPlaybackEngine(
         if (!wantDepthBlur) {
             depthBlurEffect.update(DepthBlurParams.DISABLED)
             lastAppliedDepthBlur = null
+        }
+        mountedFaceBlur = wantFaceBlur
+        if (!wantFaceBlur) {
+            faceBlurEffect.update(FaceBlurParams.DISABLED)
+            lastAppliedFaceBlur = null
         }
         mountedAutoCutout = wantAutoCutout
         if (!wantAutoCutout) {
@@ -1141,6 +1160,7 @@ class StudioPlaybackEngine(
         lastAppliedBeatFx = null
         lastAppliedLut = null
         lastAppliedDepthBlur = null
+        lastAppliedFaceBlur = null
         lastAppliedRain = null
         lastAppliedGlow = null
         lastAppliedCornerPin = null
@@ -1185,6 +1205,7 @@ class StudioPlaybackEngine(
         if (mountedGrade) add(gradeEffect)
         if (mountedLut) add(cubeLutEffect)
         if (mountedDepthBlur) add(depthBlurEffect)
+        if (mountedFaceBlur) add(faceBlurEffect)
         if (mountedRain) add(rainEffect)
         if (mountedGlow) add(glowEffect)
         if (mountedCornerPin) add(cornerPinEffect)
@@ -1199,6 +1220,7 @@ class StudioPlaybackEngine(
         if (mountedGrade) add("Grade")
         if (mountedLut) add("Lut")
         if (mountedDepthBlur) add("DepthBlur")
+        if (mountedFaceBlur) add("FaceBlur")
         if (mountedRain) add("Rain")
         if (mountedGlow) add("Glow")
         if (mountedCornerPin) add("CornerPin")
@@ -1382,6 +1404,13 @@ class StudioPlaybackEngine(
         if (segment.depthBlur != lastAppliedDepthBlur) {
             depthBlurEffect.update(segment.depthBlur)
             lastAppliedDepthBlur = segment.depthBlur
+        }
+        if (mountedFaceBlur) {
+            faceBlurEffect.updateLivePositionMs(posInClip)
+            if (segment.faceBlur != lastAppliedFaceBlur) {
+                faceBlurEffect.update(segment.faceBlur)
+                lastAppliedFaceBlur = segment.faceBlur
+            }
         }
         if (segment.rain != lastAppliedRain) {
             rainEffect.update(segment.rain)

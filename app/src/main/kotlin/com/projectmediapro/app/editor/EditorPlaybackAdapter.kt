@@ -25,6 +25,7 @@ import com.projectmediapro.app.playback.effects.GlowParams
 import com.projectmediapro.app.playback.effects.RainGlassParams
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.FaceBlurParams
 import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.TrackMatteParams
@@ -115,6 +116,7 @@ object EditorPlaybackMapper {
                 visualEffects = clip.visualEffects,
                 animation = clip.animation,
                 depthBlur = DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur),
+                faceBlur = FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack),
                 autoCutout = AutoCutoutParams.fromConfig(clip.visualEffects?.autoCutout),
                 mask = ShapeMaskParams.fromStack(clip.mask),
                 trackMatte = TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte),

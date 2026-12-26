@@ -55,6 +55,8 @@ import com.projectmediapro.app.playback.effects.AutoCutoutGlEffect
 import com.projectmediapro.app.playback.effects.AutoCutoutParams
 import com.projectmediapro.app.playback.effects.DepthBlurGlEffect
 import com.projectmediapro.app.playback.effects.DepthBlurParams
+import com.projectmediapro.app.playback.effects.FaceBlurGlEffect
+import com.projectmediapro.app.playback.effects.FaceBlurParams
 import com.projectmediapro.app.playback.effects.LayerStyleGlEffect
 import com.projectmediapro.app.playback.effects.LayerStyleParams
 import com.projectmediapro.app.playback.effects.ShapeMaskGlEffect
@@ -228,6 +230,7 @@ class Media3VideoExporter(
         val hasAnyCornerPin = resolvedVideoEntries.any { it.first.visualEffects?.hasCornerPin == true }
         val hasAnyAutoCutout = resolvedVideoEntries.any { it.first.visualEffects?.hasAutoCutout == true }
         val hasAnyDepthBlur = resolvedVideoEntries.any { it.first.visualEffects?.hasDepthBlur == true }
+        val hasAnyFaceBlur = resolvedVideoEntries.any { it.first.visualEffects?.hasActiveFaceBlur == true }
         val hasAnyMask = resolvedVideoEntries.any { it.first.hasActiveMask }
         val hasAnyTrackMatte = resolvedVideoEntries.any { it.first.visualEffects?.hasTrackMatte == true }
         val hasAnyLayerStyle = resolvedVideoEntries.any { it.first.visualEffects?.hasLayerStyle == true }
@@ -356,7 +359,7 @@ class Media3VideoExporter(
         val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
         val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
         // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
-        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyDepthBlur || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
+        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -433,6 +436,18 @@ class Media3VideoExporter(
                         resolveIntervalParam(depthBlurIntervals, ptsUs / 1_000L, DepthBlurParams.DISABLED)
                     },
                     runSynchronously = true,
+                ),
+            )
+        }
+        if (hasAnyFaceBlur) {
+            val faceBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack, clipStartMs = start))
+            }
+            compositionVideoEffects.add(
+                FaceBlurGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(faceBlurIntervals, ptsUs / 1_000L, FaceBlurParams.DISABLED)
+                    },
                 ),
             )
         }
