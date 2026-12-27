@@ -224,16 +224,17 @@ object RotoMatteEngine {
             }
             if (argb !== nonNullRaw && !nonNullRaw.isRecycled) nonNullRaw.recycle()
             rawBmp = argb
-            scaled = if (argb.width == SIZE && argb.height == SIZE) {
+            val nonNullScaled: Bitmap = if (argb.width == SIZE && argb.height == SIZE) {
                 argb
             } else {
                 val s = Bitmap.createScaledBitmap(argb, SIZE, SIZE, true)
                 if (s !== argb && !argb.isRecycled) argb.recycle()
                 s
             }
+            scaled = nonNullScaled
             val rgba = ByteArray(AutoCutoutMath.RGBA_BYTE_COUNT)
-            scaled.copyPixelsToBuffer(ByteBuffer.wrap(rgba))
-            scaled to rgba
+            nonNullScaled.copyPixelsToBuffer(ByteBuffer.wrap(rgba))
+            nonNullScaled to rgba
         } catch (_: RuntimeException) {
             if (scaled != null && !scaled.isRecycled) scaled.recycle()
             if (rawBmp != null && rawBmp !== scaled && !rawBmp.isRecycled) rawBmp.recycle()
