@@ -58,6 +58,7 @@ import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.tracksOf
 import com.projectmediapro.core.model.videoClips
 import com.projectmediapro.feature.captions.CaptionDocument
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,6 +76,7 @@ object EditorPlaybackMapper {
         clipFilePaths: Map<String, String>,
         overlayFilePaths: Map<String, String>,
         captionDocument: CaptionDocument?,
+        frozenMatteResolver: (String) -> File? = { null },
     ): PlaybackTimeline {
         val rawVideoClips = project.videoClips()
         val videoSpans = ArrayList<MorphCutClipSpan>(rawVideoClips.size)
@@ -117,7 +119,14 @@ object EditorPlaybackMapper {
                 animation = clip.animation,
                 depthBlur = DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur),
                 faceBlur = FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack),
-                autoCutout = AutoCutoutParams.fromConfig(clip.visualEffects?.autoCutout),
+                autoCutout = clip.visualEffects?.autoCutout.let { cfg ->
+                    val frozenFile = cfg?.frozenMatteUri?.let(frozenMatteResolver)
+                    AutoCutoutParams.fromConfig(
+                        config = cfg,
+                        frozenMattePath = frozenFile?.absolutePath,
+                        frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
+                    )
+                },
                 mask = ShapeMaskParams.fromStack(clip.mask),
                 trackMatte = TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte),
                 layerStyle = LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle),
@@ -405,7 +414,9 @@ object EditorPlaybackMapper {
  * write back into [EditorUiState.Loaded].
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-class EditorPlaybackCoordinator {
+class EditorPlaybackCoordinator(
+    private val resolveMediaFile: (String) -> File? = { null },
+) {
 
     @Volatile
     private var engine: StudioPlaybackEngine? = null
@@ -458,6 +469,7 @@ class EditorPlaybackCoordinator {
             clipFilePaths = loaded.clipFilePaths,
             overlayFilePaths = loaded.overlayFilePaths,
             captionDocument = loaded.captionDocument,
+            frozenMatteResolver = resolveMediaFile,
         )
         val projectSnapshot = loaded.project
         activeEngine.setHasActiveBeatFx(

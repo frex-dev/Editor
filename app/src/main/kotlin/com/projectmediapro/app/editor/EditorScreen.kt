@@ -169,6 +169,7 @@ fun EditorScreen(
                     clipFilePaths = loadedState.clipFilePaths,
                     overlayFilePaths = loadedState.overlayFilePaths,
                     captionDocument = loadedState.captionDocument,
+                    frozenMatteResolver = { uri -> mediaStorage.resolve(uri) },
                 ),
             )
         }

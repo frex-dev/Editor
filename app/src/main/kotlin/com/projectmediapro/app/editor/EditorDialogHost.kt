@@ -378,12 +378,17 @@ private fun EditorDialogContent(
                 onEvent = onEvent,
                 onDismiss = dismiss,
             )
-            is EditorDialog.ClipMask -> ClipMaskSheet(
-                clip = requireNotNull(resolvedClip),
-                showAutoCutout = loaded.selectedLocation()?.trackType == TrackType.VIDEO,
-                onEvent = onEvent,
-                onDismiss = dismiss,
-            )
+            is EditorDialog.ClipMask -> {
+                val targetClip = requireNotNull(resolvedClip)
+                ClipMaskSheet(
+                    clip = targetClip,
+                    showAutoCutout = loaded.selectedLocation()?.trackType == TrackType.VIDEO,
+                    mediaFile = mediaStorage.resolve(targetClip.mediaUri),
+                    playheadMs = playheadFlow.value,
+                    onEvent = onEvent,
+                    onDismiss = dismiss,
+                )
+            }
             EditorDialog.Captions -> CaptionsSheet(
                 loaded = loaded,
                 onEvent = onEvent,

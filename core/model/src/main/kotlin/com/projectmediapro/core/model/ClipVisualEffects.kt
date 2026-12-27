@@ -417,7 +417,7 @@ data class ClipVisualEffects(
         get() = cornerPin != null && !cornerPin.sanitized().isIdentity
 
     val hasAutoCutout: Boolean
-        get() = autoCutout != null && !autoCutout.sanitized().isIdentity
+        get() = autoCutout?.sanitized()?.enabled == true
 
     val hasDepthBlur: Boolean
         get() = depthBlur != null && !depthBlur.sanitized().isIdentity
@@ -849,21 +849,47 @@ data class CornerPinConfig(
  * Offline neural salient-subject background removal (U-2-Netp ONNX + GLES 2.0 alpha matte)
  * shared 1:1 between preview and export. All fields have schema-v1 safe defaults.
  */
+/**
+ * Normalized tap seed point for Tap-to-Select Roto object masking.
+ * `x` in `[0..1]` left-to-right, `y` in `[0..1]` top-to-bottom.
+ */
+@Serializable
+data class RotoSeedPoint(
+    val x: Float = 0.5f,
+    val y: Float = 0.5f,
+    val foreground: Boolean = true,
+) {
+    fun sanitized(): RotoSeedPoint = RotoSeedPoint(
+        x = if (x.isFinite()) x.coerceIn(0f, 1f) else 0.5f,
+        y = if (y.isFinite()) y.coerceIn(0f, 1f) else 0.5f,
+        foreground = foreground,
+    )
+}
+
 @Serializable
 data class AutoCutoutConfig(
     val enabled: Boolean = false,
     val edgeFeather: Float = DEFAULT_EDGE_FEATHER,
     val edgeChoke: Float = 0f,
     val inverted: Boolean = false,
+    val frozenMatteUri: String? = null,
+    val frozenMatteRevision: Long = 0L,
+    val rotoSeeds: List<RotoSeedPoint> = emptyList(),
 ) {
+    val hasFrozenMatte: Boolean
+        get() = !frozenMatteUri.isNullOrBlank()
+
     val isIdentity: Boolean
-        get() = !enabled
+        get() = !enabled && frozenMatteUri.isNullOrBlank() && rotoSeeds.isEmpty()
 
     fun sanitized(): AutoCutoutConfig = AutoCutoutConfig(
         enabled = enabled,
         edgeFeather = cleanFinite(edgeFeather, DEFAULT_EDGE_FEATHER).coerceIn(0f, MAX_EDGE_FEATHER),
         edgeChoke = cleanFinite(edgeChoke, 0f).coerceIn(MIN_EDGE_CHOKE, MAX_EDGE_CHOKE),
         inverted = inverted,
+        frozenMatteUri = frozenMatteUri?.trim()?.takeIf { it.isNotEmpty() && !it.contains("..") && !it.startsWith("/") },
+        frozenMatteRevision = frozenMatteRevision.coerceAtLeast(0L),
+        rotoSeeds = rotoSeeds.take(MAX_ROTO_SEEDS).map { it.sanitized() },
     )
 
     companion object {
@@ -871,6 +897,7 @@ data class AutoCutoutConfig(
         const val MAX_EDGE_FEATHER: Float = 0.45f
         const val MIN_EDGE_CHOKE: Float = -0.35f
         const val MAX_EDGE_CHOKE: Float = 0.35f
+        const val MAX_ROTO_SEEDS: Int = 32
 
         val DISABLED = AutoCutoutConfig(enabled = false)
 

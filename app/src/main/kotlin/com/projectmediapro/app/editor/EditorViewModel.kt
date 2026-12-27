@@ -74,6 +74,7 @@ class EditorViewModel(
     private var silenceRecomputeJob: Job? = null
     private var beatDetectJob: Job? = null
     private var faceScanJob: Job? = null
+    private var rotoFreezeJob: Job? = null
     private var unregisterCacheTrimmer: (() -> Unit)? = null
     val effects: Flow<EditorEffect> = effectChannel.receiveAsFlow()
     private val serialEvents = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -387,6 +388,29 @@ class EditorViewModel(
             }
             is EditorEvent.ApplyClipMaskAndAutoCutout -> launchSerial {
                 timelineCoordinator.applyClipMaskAndAutoCutout(event.mask, event.autoCutout)
+            }
+            is EditorEvent.FreezeRotoMatte -> {
+                rotoFreezeJob?.cancel()
+                rotoFreezeJob = viewModelScope.launch {
+                    mediaCoordinator.freezeSelectedClipRotoMatte(
+                        seeds = event.seeds,
+                        frameTimeMs = event.frameTimeMs,
+                    ) { clipId, frozenUri, cleanSeeds ->
+                        launchSerial {
+                            mediaCoordinator.applyFrozenRotoMatte(
+                                clipId = clipId,
+                                frozenUri = frozenUri,
+                                cleanSeeds = cleanSeeds,
+                                edgeFeather = event.edgeFeather,
+                                edgeChoke = event.edgeChoke,
+                                inverted = event.inverted,
+                            )
+                        }
+                    }
+                }
+            }
+            EditorEvent.ClearFrozenMatte -> launchSerial {
+                mediaCoordinator.clearSelectedClipFrozenMatte()
             }
             is EditorEvent.ScanClipFaceTrack -> {
                 faceScanJob?.cancel()
@@ -941,6 +965,7 @@ class EditorViewModel(
                 return EditorViewModel(
                     projectId = projectId,
                     store = store,
+                    playback = EditorPlaybackCoordinator(resolveMediaFile = { uri -> mediaStorage.resolve(uri) }),
                     timelineCoordinator = timelineCoordinator,
                     mediaCoordinator = mediaCoordinator,
                     captionsAndBeatsCoordinator = captionsAndBeatsCoordinator,

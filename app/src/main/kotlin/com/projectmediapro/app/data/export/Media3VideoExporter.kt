@@ -489,7 +489,17 @@ class Media3VideoExporter(
         }
         if (hasAnyAutoCutout) {
             val autoCutoutIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, AutoCutoutParams.fromConfig(clip.visualEffects?.autoCutout))
+                val cfg = clip.visualEffects?.autoCutout
+                val frozenFile = cfg?.frozenMatteUri?.let { mediaStorage.resolve(it) }
+                Triple(
+                    start,
+                    end,
+                    AutoCutoutParams.fromConfig(
+                        config = cfg,
+                        frozenMattePath = frozenFile?.absolutePath,
+                        frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
+                    ),
+                )
             }
             compositionVideoEffects.add(
                 AutoCutoutGlEffect(

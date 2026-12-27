@@ -20,6 +20,12 @@ import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.OverlayTrackEngine
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.app.playback.effects.FaceTrackScanner
+import com.projectmediapro.core.model.RotoSeedPoint
+import com.projectmediapro.core.model.AutoCutoutConfig
+import com.projectmediapro.app.playback.effects.RotoMatteEngine
+import com.projectmediapro.app.playback.effects.FrozenMatteStore
+import com.projectmediapro.app.playback.effects.AutoCutoutRegistry
+import com.projectmediapro.app.playback.effects.AutoCutoutEngine
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.FaceTrackConfig
@@ -940,6 +946,105 @@ class EditorMediaCoordinator(
             val updated = ClipTransformEngine.setVisualEffects(project, clipId, nextFx)
             updated.takeIf { it != project }
         }
+    }
+    suspend fun freezeSelectedClipRotoMatte(
+        seeds: List<RotoSeedPoint>,
+        frameTimeMs: Long,
+        commitMatte: (clipId: String, frozenUri: String, cleanSeeds: List<RotoSeedPoint>) -> Unit,
+    ) {
+        val loaded = store.loadedOrNull ?: return
+        val selected = loaded.selectedLocation() ?: return
+        if (selected.trackType != TrackType.VIDEO) return
+        val cleanSeeds = seeds.take(AutoCutoutConfig.MAX_ROTO_SEEDS).map { it.sanitized() }
+        val mediaFile = mediaStorage.resolve(selected.clip.mediaUri) ?: run {
+            emitEffect(EditorEffect.ShowMessage("Clip media file not found for roto matte."))
+            return
+        }
+        val projectId = loaded.project.id
+        val clip = selected.clip
+        emitEffect(EditorEffect.ShowMessage("Freezing object matte offline…"))
+        val frozenUri = withContext(ioDispatcher) {
+            val trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
+            val sourceTimeUs = ((trimStartMs + frameTimeMs.coerceAtLeast(0L)) * 1_000L).coerceAtLeast(0L)
+            val extracted = RotoMatteEngine.extractFrameRgba320(
+                mediaFile = mediaFile,
+                timeUs = sourceTimeUs,
+                isStillImage = clip.isStillImage,
+            ) ?: return@withContext null
+            val (bmp, rgba) = extracted
+            try {
+                val u2netPrior = if (AutoCutoutRegistry.currentModelFile() != null) {
+                    val tempEngine = AutoCutoutEngine()
+                    try {
+                        tempEngine.segmentRgba320(rgba)
+                    } finally {
+                        tempEngine.release()
+                    }
+                } else {
+                    null
+                }
+                val matte = if (cleanSeeds.any { it.foreground }) {
+                    RotoMatteEngine.segmentFromRgba320(rgba, cleanSeeds, u2netPrior)
+                } else {
+                    u2netPrior ?: return@withContext null
+                }
+                FrozenMatteStore.saveMatte(mediaStorage, projectId, clip.id, matte)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+        if (frozenUri == null) {
+            emitEffect(EditorEffect.ShowMessage("Tap an object or install Auto Cutout before freezing."))
+            return
+        }
+        commitMatte(clip.id, frozenUri, cleanSeeds)
+        emitEffect(EditorEffect.ShowMessage("Object matte frozen to disk (0 MB live AI RAM)."))
+    }
+
+    suspend fun applyFrozenRotoMatte(
+        clipId: String,
+        frozenUri: String,
+        cleanSeeds: List<RotoSeedPoint>,
+        edgeFeather: Float = AutoCutoutConfig.DEFAULT_EDGE_FEATHER,
+        edgeChoke: Float = 0f,
+        inverted: Boolean = false,
+    ) {
+        store.transition(undoable = true) { project ->
+            val currentClip = project.findClipLocation(clipId)?.clip ?: return@transition null
+            val existingFx = currentClip.visualEffects ?: ClipVisualEffects()
+            val existingCutout = existingFx.autoCutout ?: AutoCutoutConfig()
+            val nextCutout = existingCutout.copy(
+                enabled = true,
+                edgeFeather = edgeFeather,
+                edgeChoke = edgeChoke,
+                inverted = inverted,
+                frozenMatteUri = frozenUri,
+                frozenMatteRevision = existingCutout.frozenMatteRevision + 1L,
+                rotoSeeds = cleanSeeds,
+            ).sanitized()
+            val nextFx = existingFx.copy(autoCutout = nextCutout).sanitized()
+            val updated = ClipTransformEngine.setVisualEffects(project, clipId, nextFx)
+            updated.takeIf { it != project }
+        }
+    }
+
+    suspend fun clearSelectedClipFrozenMatte() {
+        val loaded = store.loadedOrNull ?: return
+        val selected = loaded.selectedLocation() ?: return
+        if (selected.trackType != TrackType.VIDEO) return
+        store.transition(undoable = true) { project ->
+            val currentClip = project.findClipLocation(selected.clip.id)?.clip ?: return@transition null
+            val existingFx = currentClip.visualEffects ?: return@transition null
+            val existingCutout = existingFx.autoCutout ?: return@transition null
+            val nextCutout = existingCutout.copy(
+                frozenMatteUri = null,
+                rotoSeeds = emptyList(),
+            ).sanitized().takeUnless { it.isIdentity }
+            val nextFx = existingFx.copy(autoCutout = nextCutout).sanitized()
+            val updated = ClipTransformEngine.setVisualEffects(project, selected.clip.id, nextFx)
+            updated.takeIf { it != project }
+        }
+        emitEffect(EditorEffect.ShowMessage("Frozen object matte cleared."))
     }
 }
 

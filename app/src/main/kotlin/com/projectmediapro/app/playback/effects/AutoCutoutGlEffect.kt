@@ -26,9 +26,14 @@ data class AutoCutoutParams(
     val edgeFeather: Float = AutoCutoutConfig.DEFAULT_EDGE_FEATHER,
     val edgeChoke: Float = 0f,
     val inverted: Boolean = false,
+    val frozenMattePath: String? = null,
+    val frozenMatteStamp: Long = 0L,
 ) {
     val isActive: Boolean
         get() = enabled
+
+    val usesFrozenMatte: Boolean
+        get() = enabled && !frozenMattePath.isNullOrBlank()
 
     fun sanitized(): AutoCutoutParams = AutoCutoutParams(
         enabled = enabled,
@@ -43,20 +48,28 @@ data class AutoCutoutParams(
             0f
         },
         inverted = inverted,
+        frozenMattePath = frozenMattePath?.trim()?.takeIf { it.isNotEmpty() },
+        frozenMatteStamp = frozenMatteStamp.coerceAtLeast(0L),
     )
 
     companion object {
         val DISABLED = AutoCutoutParams(enabled = false)
 
-        fun fromConfig(config: AutoCutoutConfig?): AutoCutoutParams {
-            if (config == null || config.isIdentity) return DISABLED
+        fun fromConfig(
+            config: AutoCutoutConfig?,
+            frozenMattePath: String? = null,
+            frozenMatteStamp: Long = 0L,
+        ): AutoCutoutParams {
+            if (config == null || !config.enabled) return DISABLED
             val safe = config.sanitized()
-            if (safe.isIdentity) return DISABLED
+            if (!safe.enabled) return DISABLED
             return AutoCutoutParams(
                 enabled = true,
                 edgeFeather = safe.edgeFeather,
                 edgeChoke = safe.edgeChoke,
                 inverted = safe.inverted,
+                frozenMattePath = frozenMattePath?.trim()?.takeIf { it.isNotEmpty() },
+                frozenMatteStamp = frozenMatteStamp.coerceAtLeast(0L),
             )
         }
     }
@@ -153,6 +166,9 @@ class AutoCutoutGlEffect(
         private val latestMaskVersion = AtomicLong(0L)
         private var uploadedMaskVersion: Long = 0L
         private var lastDispatchNs: Long = 0L
+        private var loadedFrozenPath: String? = null
+        private var loadedFrozenStamp: Long = -1L
+        private var hasFrozenMask: Boolean = false
         private val released = AtomicBoolean(false)
 
         init {
@@ -239,34 +255,63 @@ class AutoCutoutGlEffect(
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
             val p = (paramsProvider?.invoke(presentationTimeUs) ?: params).sanitized()
-            val modelReady = AutoCutoutRegistry.isModelAvailableFlow.value
+            val frozenPath = p.frozenMattePath
+            val usingFrozen = p.enabled && !frozenPath.isNullOrBlank()
+            val modelReady = !usingFrozen && AutoCutoutRegistry.isModelAvailableFlow.value
             try {
-                if (p.enabled && modelReady && fboReady) {
-                    if (runSynchronously) {
-                        readbackDownsample320(inputTexId, rgbaCopy)
-                        val mask = engine.segmentRgba320(rgbaCopy)
-                        if (mask != null) {
-                            uploadMaskTexture(mask)
+                if (usingFrozen && frozenPath != null) {
+                    if (loadedFrozenPath != frozenPath || loadedFrozenStamp != p.frozenMatteStamp) {
+                        val matteBytes = FrozenMatteStore.loadMatte(frozenPath)
+                        loadedFrozenPath = frozenPath
+                        loadedFrozenStamp = p.frozenMatteStamp
+                        if (matteBytes != null) {
+                            uploadMaskTexture(matteBytes)
+                            hasFrozenMask = true
                             hasValidMask = true
+                        } else {
+                            hasFrozenMask = false
+                            hasValidMask = false
                         }
                     } else {
-                        val ver = latestMaskVersion.get()
-                        if (ver != uploadedMaskVersion) {
-                            val readyMask = latestMaskRef.get()
-                            if (readyMask != null && readyMask.size == AutoCutoutMath.PIXEL_COUNT) {
-                                uploadMaskTexture(readyMask)
-                                uploadedMaskVersion = ver
-                                hasValidMask = true
-                            }
-                        }
-                        maybeDispatchAsyncSegmentation(inputTexId)
+                        hasValidMask = hasFrozenMask
                     }
                 } else {
-                    if (hasValidMask || latestMaskRef.get() != null) {
+                    if (loadedFrozenPath != null) {
+                        loadedFrozenPath = null
+                        loadedFrozenStamp = -1L
+                        hasFrozenMask = false
                         hasValidMask = false
                         lastDispatchNs = 0L
                         latestMaskRef.set(null)
                         uploadedMaskVersion = latestMaskVersion.get()
+                    }
+                    if (p.enabled && modelReady && fboReady) {
+                        if (runSynchronously) {
+                            readbackDownsample320(inputTexId, rgbaCopy)
+                            val mask = engine.segmentRgba320(rgbaCopy)
+                            if (mask != null) {
+                                uploadMaskTexture(mask)
+                                hasValidMask = true
+                            }
+                        } else {
+                            val ver = latestMaskVersion.get()
+                            if (ver != uploadedMaskVersion) {
+                                val readyMask = latestMaskRef.get()
+                                if (readyMask != null && readyMask.size == AutoCutoutMath.PIXEL_COUNT) {
+                                    uploadMaskTexture(readyMask)
+                                    uploadedMaskVersion = ver
+                                    hasValidMask = true
+                                }
+                            }
+                            maybeDispatchAsyncSegmentation(inputTexId)
+                        }
+                    } else {
+                        if (hasValidMask || latestMaskRef.get() != null) {
+                            hasValidMask = false
+                            lastDispatchNs = 0L
+                            latestMaskRef.set(null)
+                            uploadedMaskVersion = latestMaskVersion.get()
+                        }
                     }
                 }
 
@@ -275,7 +320,7 @@ class AutoCutoutGlEffect(
                 compositeProgram.setSamplerTexIdUniform("uMaskSampler", maskTexId, 1)
                 compositeProgram.setFloatUniform(
                     "uCutoutEnabled",
-                    if (p.enabled && modelReady && hasValidMask) 1f else 0f,
+                    if (p.enabled && hasValidMask && (usingFrozen || modelReady)) 1f else 0f,
                 )
                 compositeProgram.setFloatUniform("uEdgeChoke", p.edgeChoke)
                 compositeProgram.setFloatUniform("uEdgeFeather", p.edgeFeather)

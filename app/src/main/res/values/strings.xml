@@ -218,4 +218,15 @@
     <string name="editor_face_lock_parent_title">Face-Lock Parenting</string>
     <string name="editor_face_lock_parent_off">Off</string>
     <string name="editor_face_lock_parent_hint">Scan a video clip in Effects → Smart Face-Lock to pin this overlay to a moving face.</string>
+    <!-- Pass D: Tap-to-Select Roto & Frozen Object Mattes -->
+    <string name="editor_roto_title">Tap-to-Select Roto (Frozen Matte)</string>
+    <string name="editor_roto_status_frozen">Frozen matte active (0 MB live AI RAM)</string>
+    <string name="editor_roto_status_ready">Tap object to isolate — 100% offline, 0 MB download</string>
+    <string name="editor_roto_mode_include">+ Include</string>
+    <string name="editor_roto_mode_exclude">- Exclude</string>
+    <string name="editor_roto_undo_tap">Undo Tap</string>
+    <string name="editor_roto_clear_seeds">Clear Taps</string>
+    <string name="editor_roto_freeze_matte">Freeze Matte</string>
+    <string name="editor_roto_unfreeze">Unfreeze</string>
+    <string name="editor_roto_tap_hint">Tap the object you want to keep; switch to Exclude to remove background.</string>
 </resources>

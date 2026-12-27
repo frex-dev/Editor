@@ -13,6 +13,7 @@ import com.projectmediapro.core.model.ChromaKeyConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.AutoCutoutConfig
+import com.projectmediapro.core.model.RotoSeedPoint
 import com.projectmediapro.core.model.LayerParentLink
 import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
@@ -157,6 +158,14 @@ sealed interface EditorEvent {
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
     data class ApplyClipMaskAndAutoCutout(val mask: ClipMaskStack?, val autoCutout: AutoCutoutConfig?) : EditorEvent
+    data class FreezeRotoMatte(
+        val seeds: List<RotoSeedPoint>,
+        val frameTimeMs: Long,
+        val edgeFeather: Float = AutoCutoutConfig.DEFAULT_EDGE_FEATHER,
+        val edgeChoke: Float = 0f,
+        val inverted: Boolean = false,
+    ) : EditorEvent
+    data object ClearFrozenMatte : EditorEvent
     data object ScanClipFaceTrack : EditorEvent
     data class ApplyOverlayParentLink(val parentLink: LayerParentLink?) : EditorEvent
     data class ApplyCanvas(val aspect: CanvasAspect, val background: CanvasBackground, val customColorArgb: Long? = null) : EditorEvent
