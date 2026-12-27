@@ -1,5 +1,7 @@
 package com.projectmediapro.app.editor
 
+import androidx.compose.ui.res.stringResource
+import com.projectmediapro.app.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.rememberUpdatedState
