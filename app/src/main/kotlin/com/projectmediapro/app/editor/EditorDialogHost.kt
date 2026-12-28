@@ -380,11 +380,12 @@ private fun EditorDialogContent(
             )
             is EditorDialog.ClipMask -> {
                 val targetClip = requireNotNull(resolvedClip)
+                val currentPlayheadMs by playheadFlow.collectAsStateWithLifecycle()
                 ClipMaskSheet(
                     clip = targetClip,
                     showAutoCutout = loaded.selectedLocation()?.trackType == TrackType.VIDEO,
                     mediaFile = mediaStorage.resolve(targetClip.mediaUri),
-                    playheadMs = playheadFlow.value,
+                    playheadMs = currentPlayheadMs,
                     onEvent = onEvent,
                     onDismiss = dismiss,
                 )
