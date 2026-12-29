@@ -1,10 +1,8 @@
 package com.projectmediapro.app.editor
 
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.delay
-import kotlin.math.ceil
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,11 +32,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
@@ -49,8 +49,7 @@ import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,32 +69,46 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.core.model.videoClips
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -102,19 +116,19 @@ private enum class TimelineTrackFilter(val label: String) {
     ALL("All"),
     VIDEO("Video"),
     AUDIO("Audio"),
-    OVERLAY("Overlay"),
+    OVERLAY("Layer"),
     TEXT("Text"),
     CAPTIONS("Captions"),
     NEWS("News"),
 }
 
 /**
- * Accessible multi-track timeline built for one-glance mobile editing:
- * - Track Filter / Jump pills (`All`, `Video`, `Audio`, `Overlay`, `Text`, `Captions`) + Zoom.
- * - CapCut-style fixed center playhead: scrolling the timeline horizontally scrubs the video
- *   continuously under your finger, and playback smoothly glides the timeline under the playhead.
- * - Compact lane heights so Video, Audio, Overlay, Text, and Captions are visible together.
- * - Tapping empty lane space or tapping an already-selected clip clears selection cleanly.
+ * KineMaster-inspired multi-track timeline built for smooth landscape editing:
+ * - Compact dark charcoal utility strip with track filters, quick Split at Playhead, and Zoom.
+ * - Fixed center red playhead with pointed ruler cap; horizontal scroll/fling scrubs continuously.
+ * - Tiled video/still filmstrip thumbnails and decoded audio waveform bars cached off the main thread.
+ * - Golden-yellow selection borders with thick tactile left/right trim handles.
+ * - Preserves all track types, 2-finger pinch-to-zoom, long-press drag move/reorder, and edge trimming.
  */
 @Composable
 fun EditorMultiTrackTimeline(
@@ -130,6 +144,7 @@ fun EditorMultiTrackTimeline(
     val captionLines = loaded.captionDocument?.lines.orEmpty()
     val newsOverlays = project.newsOverlays
     val captionOffsetUs = loaded.captionDocument?.globalOffsetUs ?: 0L
+    val selectedLocation = loaded.selectedLocation()
 
     val videoDurationMs = remember(project) {
         TimelineSanitizer.videoDurationMs(project)
@@ -144,7 +159,7 @@ fun EditorMultiTrackTimeline(
     }
 
     var filter by rememberSaveable { mutableStateOf(TimelineTrackFilter.ALL) }
-    var dpPerSecond by rememberSaveable { mutableFloatStateOf(44f) }
+    var dpPerSecond by rememberSaveable { mutableFloatStateOf(48f) }
 
     val density = LocalDensity.current
     val totalSec = (totalDurationMs.toFloat() / 1_000f).coerceAtLeast(1f)
@@ -154,19 +169,18 @@ fun EditorMultiTrackTimeline(
     val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
-    val headerWidth = 48.dp
+    val headerWidth = EditorStudioTokens.TimelineHeaderWidth
     val contentWidthDp = (totalSec * effectiveDpPerSecond).dp
     val latestOnEvent by rememberUpdatedState(onEvent)
 
     val isProgrammaticScroll = remember { booleanArrayOf(false) }
     val lastProgrammaticPx = remember { intArrayOf(-1) }
     val userScrollingState = remember { booleanArrayOf(false) }
-    // Suppress stale pre-seek playheadFlow emissions for 350 ms after a user scrub so the timeline never snaps back.
     val lastUserSeekWallMs = remember { longArrayOf(-1_000L) }
     val isTimelineDragged by horizontalScroll.interactionSource.collectIsDraggedAsState()
     val latestIsDragged by rememberUpdatedState(isTimelineDragged)
 
-    // 1. User horizontal drag/fling -> continuously scrubs playhead & video (never fires on programmatic glides)
+    // 1. User horizontal drag/fling -> continuously scrubs playhead & video
     LaunchedEffect(horizontalScroll, pxPerMs, totalDurationMs) {
         snapshotFlow { Triple(horizontalScroll.value, horizontalScroll.isScrollInProgress, latestIsDragged) }
             .collect { (scrollPx, isScrolling, isDragged) ->
@@ -190,7 +204,6 @@ fun EditorMultiTrackTimeline(
 
     // 2. External playhead updates (playback, zoom, caption tap, beat tap) -> smoothly glide timeline
     LaunchedEffect(playheadFlow, horizontalScroll, pxPerMs, totalDurationMs) {
-        // Reset settle guard on zoom/duration change and wait one frame so horizontalScroll.maxValue reflects new layout.
         lastUserSeekWallMs[0] = -1_000L
         withFrameNanos { }
         playheadFlow.collectLatest { ms ->
@@ -226,23 +239,30 @@ fun EditorMultiTrackTimeline(
         }
     }
 
+    val canQuickSplit = selectedLocation != null && !loaded.isBusy && (
+        (selectedLocation.trackType == TrackType.VIDEO && !selectedLocation.clip.isStillImage) ||
+            selectedLocation.trackType == TrackType.AUDIO
+        )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0E16)),
+            .background(EditorStudioTokens.TimelineBackground),
     ) {
-        // Track Filter / Jump Pills + Zoom Controls
+        // Slim Studio Timeline Utility Strip (Filters + Quick Split + Zoom)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .background(MaterialTheme.colorScheme.surface)
+                .height(EditorStudioTokens.TimelineToolbarHeight)
+                .background(EditorStudioTokens.ChromeBar)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LazyRow(
-                modifier = Modifier.weight(1f).horizontalEdgeFade(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalEdgeFade(edgeWidth = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -250,50 +270,149 @@ fun EditorMultiTrackTimeline(
                     items = TimelineTrackFilter.entries,
                     key = { it.name },
                 ) { item ->
-                    val countSuffix = when (item) {
-                        TimelineTrackFilter.ALL -> ""
-                        TimelineTrackFilter.VIDEO -> if (videoClips.isNotEmpty()) " (${videoClips.size})" else ""
-                        TimelineTrackFilter.AUDIO -> if (audioClips.isNotEmpty()) " (${audioClips.size})" else ""
-                        TimelineTrackFilter.OVERLAY -> if (overlayClips.isNotEmpty()) " (${overlayClips.size})" else ""
-                        TimelineTrackFilter.TEXT -> if (textClips.isNotEmpty()) " (${textClips.size})" else ""
-                        TimelineTrackFilter.CAPTIONS -> if (captionLines.isNotEmpty()) " (${captionLines.size})" else ""
-                        TimelineTrackFilter.NEWS -> if (newsOverlays.isNotEmpty()) " (${newsOverlays.size})" else ""
+                    val count = when (item) {
+                        TimelineTrackFilter.ALL -> 0
+                        TimelineTrackFilter.VIDEO -> videoClips.size
+                        TimelineTrackFilter.AUDIO -> audioClips.size
+                        TimelineTrackFilter.OVERLAY -> overlayClips.size
+                        TimelineTrackFilter.TEXT -> textClips.size
+                        TimelineTrackFilter.CAPTIONS -> captionLines.size
+                        TimelineTrackFilter.NEWS -> newsOverlays.size
                     }
-                    FilterChip(
-                        selected = filter == item,
-                        onClick = { filter = item },
-                        label = {
-                            Text(
-                                text = "${item.label}$countSuffix",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
+                    val isSelected = filter == item
+                    val accent = when (item) {
+                        TimelineTrackFilter.ALL -> EditorStudioTokens.TextPrimary
+                        TimelineTrackFilter.VIDEO -> EditorStudioTokens.TrackVideo
+                        TimelineTrackFilter.AUDIO -> EditorStudioTokens.TrackAudio
+                        TimelineTrackFilter.OVERLAY -> EditorStudioTokens.TrackOverlay
+                        TimelineTrackFilter.TEXT -> EditorStudioTokens.TrackText
+                        TimelineTrackFilter.CAPTIONS -> EditorStudioTokens.TrackCaptions
+                        TimelineTrackFilter.NEWS -> EditorStudioTokens.TrackNews
+                    }
+                    Row(
+                        modifier = Modifier
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                if (isSelected) accent.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated,
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) accent.copy(alpha = 0.8f) else EditorStudioTokens.Hairline,
+                                shape = RoundedCornerShape(4.dp),
+                            )
+                            .clickable(role = Role.Tab) { filter = item }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = item.label,
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        if (count > 0) {
+                            Text(
+                                text = count.toString(),
+                                fontSize = 9.sp,
+                                style = MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                                color = if (isSelected) accent else EditorStudioTokens.TextMuted,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Quick Split at Playhead
+            Box(
+                modifier = Modifier
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(
+                        if (canQuickSplit) EditorStudioTokens.SelectionGold.copy(alpha = 0.16f) else Color.Transparent,
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (canQuickSplit) EditorStudioTokens.SelectionGold.copy(alpha = 0.6f) else EditorStudioTokens.Hairline,
+                        shape = RoundedCornerShape(4.dp),
+                    )
+                    .alpha(if (canQuickSplit) 1f else 0.35f)
+                    .clickable(enabled = canQuickSplit, role = Role.Button) {
+                        val ms = playheadFlow.value
+                        if (selectedLocation?.trackType == TrackType.AUDIO) {
+                            onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(ms))
+                        } else {
+                            onEvent(EditorEvent.SplitAtPlayhead(ms))
+                        }
+                    }
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCut,
+                        contentDescription = "Split at playhead",
+                        tint = if (canQuickSplit) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextMuted,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "Split",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (canQuickSplit) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextMuted,
+                        maxLines = 1,
                     )
                 }
             }
 
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Zoom Controls
             IconButton(
                 onClick = { dpPerSecond = (effectiveDpPerSecond * 0.78f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
                 enabled = effectiveDpPerSecond > minDpPerSecond + 0.05f,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(30.dp),
             ) {
-                Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out timeline", modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Rounded.ZoomOut,
+                    contentDescription = "Zoom out timeline",
+                    tint = EditorStudioTokens.TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
             }
+            Text(
+                text = String.format(Locale.US, "%.1fx", effectiveDpPerSecond / 48f),
+                style = MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                color = EditorStudioTokens.TextMuted,
+                maxLines = 1,
+                softWrap = false,
+            )
             IconButton(
                 onClick = { dpPerSecond = (effectiveDpPerSecond * 1.28f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
                 enabled = effectiveDpPerSecond < maxSafeDpPerSecond - 0.05f,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(30.dp),
             ) {
-                Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in timeline", modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Rounded.ZoomIn,
+                    contentDescription = "Zoom in timeline",
+                    tint = EditorStudioTokens.TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
+        HorizontalDivider(color = EditorStudioTokens.Hairline)
 
-        // Multi-Track Canvas with Fixed Center Playhead Overlay + 2-finger pinch-to-zoom (P1-F)
+        // Multi-Track Canvas with Fixed Center Playhead Beam + 2-finger pinch-to-zoom
         val latestDpPerSec by rememberUpdatedState(effectiveDpPerSecond)
         BoxWithConstraints(
             modifier = Modifier
@@ -308,7 +427,7 @@ fun EditorMultiTrackTimeline(
                             val pressedCount = event.changes.count { it.pressed }
                             if (pressedCount >= 2) {
                                 val zoomChange = event.calculateZoom()
-                                if (kotlin.math.abs(zoomChange - 1f) > 0.01f) {
+                                if (abs(zoomChange - 1f) > 0.01f) {
                                     dpPerSecond = (latestDpPerSec * zoomChange)
                                         .coerceIn(minDpPerSecond, maxSafeDpPerSecond)
                                     event.changes.forEach { it.consume() }
@@ -334,94 +453,80 @@ fun EditorMultiTrackTimeline(
                     .fillMaxSize()
                     .verticalScroll(verticalScroll),
             ) {
-                // Fixed left lane icon headers (aligned 1:1 with scrollable track lanes on the right)
-                Column(modifier = Modifier.width(headerWidth)) {
+                // Fixed left lane icon headers
+                Column(
+                    modifier = Modifier
+                        .width(headerWidth)
+                        .background(EditorStudioTokens.TimelineHeaderBg),
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(30.dp)
-                            .background(Color(0xFF0E1420))
+                            .height(EditorStudioTokens.TimelineRulerHeight)
+                            .background(EditorStudioTokens.TimelineRulerBg)
                             .clickable { onEvent(EditorEvent.OpenBeats) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = "Beats",
-                            tint = Color(0xFFFACC15),
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "Beat markers",
+                            tint = EditorStudioTokens.SelectionGold,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                     if (showVideoLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.Videocam,
-                            laneColor = Color(0xFF38BDF8),
-                            laneHeight = 44.dp,
-                            contentDescription = "Video",
+                            laneColor = EditorStudioTokens.TrackVideo,
+                            laneHeight = 46.dp,
+                            contentDescription = "Video track",
                         )
                     }
                     if (showAudioLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.MusicNote,
-                            laneColor = Color(0xFF34D399),
-                            laneHeight = 34.dp,
-                            contentDescription = "Audio",
+                            laneColor = EditorStudioTokens.TrackAudio,
+                            laneHeight = 32.dp,
+                            contentDescription = "Audio track",
                         )
                     }
                     if (showOverlayLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.Layers,
-                            laneColor = Color(0xFF818CF8),
-                            laneHeight = 30.dp,
-                            contentDescription = "Overlays",
+                            laneColor = EditorStudioTokens.TrackOverlay,
+                            laneHeight = 26.dp,
+                            contentDescription = "Layer track",
                         )
                     }
                     if (showTextLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.Title,
-                            laneColor = Color(0xFFFACC15),
-                            laneHeight = 30.dp,
-                            contentDescription = "Text",
+                            laneColor = EditorStudioTokens.TrackText,
+                            laneHeight = 26.dp,
+                            contentDescription = "Text track",
                         )
                     }
                     if (showCaptionsLane) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .padding(vertical = 1.dp)
-                                .background(Color(0xFF111724))
-                                .clickable { onEvent(EditorEvent.OpenCaptions) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Subtitles,
-                                contentDescription = "Captions",
-                                tint = Color(0xFFF472B6),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                        TimelineLaneHeader(
+                            icon = Icons.Rounded.Subtitles,
+                            laneColor = EditorStudioTokens.TrackCaptions,
+                            laneHeight = 24.dp,
+                            contentDescription = "Captions track",
+                            onClick = { onEvent(EditorEvent.OpenCaptions) },
+                        )
                     }
                     if (showNewsLane) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .padding(vertical = 1.dp)
-                                .background(Color(0xFF111724))
-                                .clickable { onEvent(EditorEvent.OpenNewsStudio) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Newspaper,
-                                contentDescription = "News Graphics",
-                                tint = Color(0xFFEF4444),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                        TimelineLaneHeader(
+                            icon = Icons.Rounded.Newspaper,
+                            laneColor = EditorStudioTokens.TrackNews,
+                            laneHeight = 24.dp,
+                            contentDescription = "News graphics track",
+                            onClick = { onEvent(EditorEvent.OpenNewsStudio) },
+                        )
                     }
                 }
 
-                // Single shared horizontalScroll container for ruler + all lanes (eliminates ScrollState fighting)
+                // Shared horizontal scroll container for ruler + all track lanes
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -430,8 +535,8 @@ fun EditorMultiTrackTimeline(
                     // 1. Time Ruler + Beat Marker Diamonds
                     Row(
                         modifier = Modifier
-                            .height(30.dp)
-                            .background(Color(0xFF0E1420)),
+                            .height(EditorStudioTokens.TimelineRulerHeight)
+                            .background(EditorStudioTokens.TimelineRulerBg),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spacer(modifier = Modifier.width(halfViewportDp))
@@ -461,20 +566,25 @@ fun EditorMultiTrackTimeline(
                         Spacer(modifier = Modifier.width(halfViewportDp))
                     }
 
-                    // 2. Video Lane
+                    // 2. Primary Video Lane (with filmstrip thumbnails + subtle bottom waveform)
                     if (showVideoLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFF38BDF8),
-                            laneHeight = 44.dp,
+                            laneColor = EditorStudioTokens.TrackVideo,
+                            laneBackground = EditorStudioTokens.TimelineLaneBg,
+                            laneHeight = 46.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
                             clips = videoClips,
+                            clipFilePaths = loaded.clipFilePaths,
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
                             isFreeTimedLane = false,
+                            showFilmstrip = true,
+                            showWaveform = true,
+                            isVideoWaveform = true,
                             maxTimedEndMs = null,
-                            emptyHint = "Tap + Media below",
+                            emptyHint = "Tap Media on the wheel to add video or photos",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = null,
@@ -492,20 +602,25 @@ fun EditorMultiTrackTimeline(
                         )
                     }
 
-                    // 3. Audio Lane
+                    // 3. Audio Lane (with decoded waveform peaks)
                     if (showAudioLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFF34D399),
-                            laneHeight = 34.dp,
+                            laneColor = EditorStudioTokens.TrackAudio,
+                            laneBackground = EditorStudioTokens.TimelineLaneAltBg,
+                            laneHeight = 32.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
                             clips = audioClips,
+                            clipFilePaths = loaded.clipFilePaths,
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
                             isFreeTimedLane = true,
+                            showFilmstrip = false,
+                            showWaveform = true,
+                            isVideoWaveform = false,
                             maxTimedEndMs = null,
-                            emptyHint = "Audio / Voiceover",
+                            emptyHint = "Audio / Music / Voiceover",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = { clipId, newStartMs, durMs ->
@@ -515,20 +630,25 @@ fun EditorMultiTrackTimeline(
                         )
                     }
 
-                    // 4. Overlay / PiP Lane
+                    // 4. Overlay / Layer Lane
                     if (showOverlayLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFF818CF8),
-                            laneHeight = 30.dp,
+                            laneColor = EditorStudioTokens.TrackOverlay,
+                            laneBackground = EditorStudioTokens.TimelineLaneBg,
+                            laneHeight = 26.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
                             clips = overlayClips,
+                            clipFilePaths = loaded.overlayFilePaths,
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
                             isFreeTimedLane = true,
+                            showFilmstrip = false,
+                            showWaveform = false,
+                            isVideoWaveform = false,
                             maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
-                            emptyHint = "PiP / Overlays",
+                            emptyHint = "Overlays / Stickers / Drawing",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = { clipId, newStartMs, durMs ->
@@ -542,17 +662,22 @@ fun EditorMultiTrackTimeline(
                     // 5. Text Lane
                     if (showTextLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFFFACC15),
-                            laneHeight = 30.dp,
+                            laneColor = EditorStudioTokens.TrackText,
+                            laneBackground = EditorStudioTokens.TimelineLaneAltBg,
+                            laneHeight = 26.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
                             clips = textClips,
+                            clipFilePaths = emptyMap(),
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
                             isFreeTimedLane = true,
+                            showFilmstrip = false,
+                            showWaveform = false,
+                            isVideoWaveform = false,
                             maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
-                            emptyHint = "Text",
+                            emptyHint = "Text layers",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = { clipId, newStartMs, durMs ->
@@ -567,9 +692,8 @@ fun EditorMultiTrackTimeline(
                     if (showCaptionsLane) {
                         Row(
                             modifier = Modifier
-                                .height(28.dp)
-                                .padding(vertical = 1.dp)
-                                .background(Color(0xFF0D121D)),
+                                .height(24.dp)
+                                .background(EditorStudioTokens.TimelineLaneBg),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Spacer(modifier = Modifier.width(halfViewportDp))
@@ -582,8 +706,8 @@ fun EditorMultiTrackTimeline(
                                 if (captionLines.isEmpty()) {
                                     Text(
                                         text = "Tap Captions to generate or import",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF94A3B8),
+                                        fontSize = 10.sp,
+                                        color = EditorStudioTokens.TextMuted,
                                         modifier = Modifier
                                             .clickable { onEvent(EditorEvent.OpenCaptions) }
                                             .padding(start = 10.dp),
@@ -597,34 +721,37 @@ fun EditorMultiTrackTimeline(
                                             val durDp = ((durUs / 1_000_000f) * effectiveDpPerSecond).dp
                                             val isCapSelected = loaded.isCaptionsSelected
                                             Box(
-                                            modifier = Modifier
-                                                .offset(x = startDp)
-                                                .width(durDp.coerceAtLeast(28.dp))
-                                                .fillMaxHeight()
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(if (isCapSelected) Color(0xFF831843) else Color(0xFF4A1936))
-                                                .border(
-                                                    width = if (isCapSelected) 2.dp else 1.dp,
-                                                    color = if (isCapSelected) Color(0xFFF9A8D4) else Color(0xFFF472B6).copy(alpha = 0.6f),
-                                                    shape = RoundedCornerShape(4.dp),
-                                                )
-                                                .clickable {
-                                                    if (isCapSelected) {
-                                                        onEvent(EditorEvent.OpenCaptions)
-                                                    } else {
-                                                        onEvent(EditorEvent.SelectCaptions)
+                                                modifier = Modifier
+                                                    .offset(x = startDp)
+                                                    .width(durDp.coerceAtLeast(28.dp))
+                                                    .fillMaxHeight()
+                                                    .padding(vertical = 2.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(
+                                                        if (isCapSelected) Color(0xFF701A43) else Color(0xFF3E182B),
+                                                    )
+                                                    .border(
+                                                        width = if (isCapSelected) 1.5.dp else 1.dp,
+                                                        color = if (isCapSelected) EditorStudioTokens.SelectionGold else EditorStudioTokens.TrackCaptions.copy(alpha = 0.6f),
+                                                        shape = RoundedCornerShape(3.dp),
+                                                    )
+                                                    .clickable {
+                                                        if (isCapSelected) {
+                                                            onEvent(EditorEvent.OpenCaptions)
+                                                        } else {
+                                                            onEvent(EditorEvent.SelectCaptions)
+                                                        }
                                                     }
-                                                }
-                                                .padding(horizontal = 4.dp),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            Text(
-                                                text = line.text,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFFFCE7F3),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                                    .padding(horizontal = 4.dp),
+                                                contentAlignment = Alignment.CenterStart,
+                                            ) {
+                                                Text(
+                                                    text = line.text,
+                                                    fontSize = 9.sp,
+                                                    color = Color(0xFFFCE7F3),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
                                         }
                                     }
@@ -638,9 +765,8 @@ fun EditorMultiTrackTimeline(
                     if (showNewsLane) {
                         Row(
                             modifier = Modifier
-                                .height(28.dp)
-                                .padding(vertical = 1.dp)
-                                .background(Color(0xFF0D121D)),
+                                .height(24.dp)
+                                .background(EditorStudioTokens.TimelineLaneAltBg),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Spacer(modifier = Modifier.width(halfViewportDp))
@@ -652,9 +778,9 @@ fun EditorMultiTrackTimeline(
                             ) {
                                 if (newsOverlays.isEmpty()) {
                                     Text(
-                                        text = "Tap News below to add broadcast graphics",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF94A3B8),
+                                        text = "Tap News to add broadcast graphics",
+                                        fontSize = 10.sp,
+                                        color = EditorStudioTokens.TextMuted,
                                         modifier = Modifier
                                             .clickable { onEvent(EditorEvent.OpenNewsStudio) }
                                             .padding(start = 10.dp),
@@ -670,12 +796,15 @@ fun EditorMultiTrackTimeline(
                                                     .offset(x = startDp)
                                                     .width(durDp.coerceAtLeast(32.dp))
                                                     .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(if (isNewsSelected) Color(0xFF7F1D1D) else Color(0xFF4C141E))
+                                                    .padding(vertical = 2.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(
+                                                        if (isNewsSelected) Color(0xFF7F1D1D) else Color(0xFF471618),
+                                                    )
                                                     .border(
-                                                        width = if (isNewsSelected) 2.dp else 1.dp,
-                                                        color = if (isNewsSelected) Color(0xFFFCA5A5) else Color(0xFFEF4444).copy(alpha = 0.75f),
-                                                        shape = RoundedCornerShape(4.dp),
+                                                        width = if (isNewsSelected) 1.5.dp else 1.dp,
+                                                        color = if (isNewsSelected) EditorStudioTokens.SelectionGold else EditorStudioTokens.TrackNews.copy(alpha = 0.7f),
+                                                        shape = RoundedCornerShape(3.dp),
                                                     )
                                                     .clickable {
                                                         if (isNewsSelected) {
@@ -689,7 +818,7 @@ fun EditorMultiTrackTimeline(
                                             ) {
                                                 Text(
                                                     text = item.headline.ifBlank { item.badgeLabel.ifBlank { "NEWS" } },
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.sp,
                                                     color = Color(0xFFFEE2E2),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -705,7 +834,7 @@ fun EditorMultiTrackTimeline(
                 }
             }
 
-            // Fixed Center Playhead Line Overlay (tracks stay interactive underneath)
+            // Fixed Center Playhead Line Overlay (KineMaster-style crisp vertical red beam)
             CenterFixedPlayheadBeam(headerWidth = headerWidth)
         }
     }
@@ -722,30 +851,30 @@ private fun CenterFixedPlayheadBeam(headerWidth: Dp) {
         val capPath = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val x = size.width / 2f
-            val capHeight = 16.dp.toPx()
-            val capHalfW = 7.5.dp.toPx()
-            val beamColor = Color(0xFF38BDF8)
+            val capHeight = 13.dp.toPx()
+            val capHalfW = 6.dp.toPx()
+            val red = EditorStudioTokens.PlayheadRed
 
             drawLine(
-                color = beamColor.copy(alpha = 0.28f),
+                color = Color.Black.copy(alpha = 0.55f),
                 start = Offset(x, capHeight),
                 end = Offset(x, size.height),
-                strokeWidth = 5.dp.toPx(),
+                strokeWidth = 4.dp.toPx(),
             )
             drawLine(
-                color = Color.White,
+                color = red,
                 start = Offset(x, capHeight),
                 end = Offset(x, size.height),
-                strokeWidth = 2.dp.toPx(),
+                strokeWidth = 1.75.dp.toPx(),
             )
             capPath.rewind()
-            capPath.moveTo(x - capHalfW, 1.dp.toPx())
-            capPath.lineTo(x + capHalfW, 1.dp.toPx())
-            capPath.lineTo(x + capHalfW, capHeight * 0.62f)
+            capPath.moveTo(x - capHalfW, 0.5.dp.toPx())
+            capPath.lineTo(x + capHalfW, 0.5.dp.toPx())
+            capPath.lineTo(x + capHalfW, capHeight * 0.58f)
             capPath.lineTo(x, capHeight)
-            capPath.lineTo(x - capHalfW, capHeight * 0.62f)
+            capPath.lineTo(x - capHalfW, capHeight * 0.58f)
             capPath.close()
-            drawPath(path = capPath, color = beamColor)
+            drawPath(path = capPath, color = red)
         }
     }
 }
@@ -766,11 +895,11 @@ private fun TimeRulerBar(
         dpPerSecond >= 5f -> 15
         else -> 30
     }
-    // Guarantee at least 72 dp between consecutive major timecode labels so digits never overlap at any zoom level.
-    val minStepForLabelWidth = ceil(72f / dpPerSecond.coerceAtLeast(0.5f)).toInt().coerceAtLeast(1)
+    val minStepForLabelWidth = ceil(64f / dpPerSecond.coerceAtLeast(0.5f)).toInt().coerceAtLeast(1)
     val minStepForCap = maxOf(baseStepSec, minStepForLabelWidth, (totalSeconds / 120).coerceAtLeast(1))
     val cleanSteps = intArrayOf(1, 2, 5, 10, 15, 30, 60, 120, 300, 600)
     val tickStepSec = cleanSteps.firstOrNull { it >= minStepForCap } ?: 600
+
     Box(
         modifier = Modifier
             .width(widthDp)
@@ -778,24 +907,30 @@ private fun TimeRulerBar(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val pxPerSec = dpPerSecond.dp.toPx()
-            val tickColor = Color(0xFF475569)
             val minorStepSec = if (pxPerSec < 8f) tickStepSec else (tickStepSec / 5).coerceAtLeast(1)
             for (sec in 0..totalSeconds step minorStepSec) {
                 val x = sec * pxPerSec
                 val major = sec % tickStepSec == 0
                 drawLine(
-                    color = if (major) Color(0xFF94A3B8) else tickColor,
-                    start = Offset(x, if (major) size.height * 0.45f else size.height * 0.72f),
+                    color = if (major) EditorStudioTokens.TextSecondary.copy(alpha = 0.7f) else EditorStudioTokens.BorderSubtle,
+                    start = Offset(x, if (major) size.height * 0.42f else size.height * 0.72f),
                     end = Offset(x, size.height),
-                    strokeWidth = if (major) 1.5f else 1f,
+                    strokeWidth = if (major) 1.25f else 1f,
                 )
             }
+            // Baseline separator
+            drawLine(
+                color = EditorStudioTokens.Hairline,
+                start = Offset(0f, size.height - 0.5f),
+                end = Offset(size.width, size.height - 0.5f),
+                strokeWidth = 1f,
+            )
         }
         for (sec in 0..totalSeconds step tickStepSec) {
             Text(
                 text = TimeFormat.standard(sec * 1_000L),
-                style = MediaProTimecodeStyle,
-                color = Color(0xFF94A3B8),
+                style = MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                color = EditorStudioTokens.TextMuted,
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.offset(x = (sec * dpPerSecond + 3f).dp, y = 2.dp),
@@ -803,23 +938,23 @@ private fun TimeRulerBar(
         }
         for (marker in beatMarkers) {
             val pinColor = when (marker.effect) {
-                BeatEffectKind.FLASH -> Color(0xFFFACC15)
-                BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> Color(0xFF38BDF8)
-                BeatEffectKind.GLITCH -> Color(0xFFF472B6)
+                BeatEffectKind.FLASH -> EditorStudioTokens.SelectionGold
+                BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> EditorStudioTokens.TrackVideo
+                BeatEffectKind.GLITCH -> EditorStudioTokens.TrackCaptions
                 BeatEffectKind.SHAKE -> Color(0xFFFB923C)
-                BeatEffectKind.NONE -> Color(0xFF94A3B8)
+                BeatEffectKind.NONE -> EditorStudioTokens.TextSecondary
             }
             Box(
                 modifier = Modifier
-                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 24.dp, y = 0.dp)
-                    .size(48.dp)
+                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 16.dp, y = 0.dp)
+                    .size(32.dp)
                     .clickable { onBeatTap(marker) },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .size(6.dp)
+                        .clip(RoundedCornerShape(1.dp))
                         .background(pinColor),
                 )
             }
@@ -833,21 +968,35 @@ private fun TimelineLaneHeader(
     laneColor: Color,
     laneHeight: Dp,
     contentDescription: String,
+    onClick: (() -> Unit)? = null,
 ) {
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(laneHeight)
-            .padding(vertical = 2.dp)
-            .background(Color(0xFF111724)),
-        contentAlignment = Alignment.Center,
+            .border(width = 0.5.dp, color = EditorStudioTokens.Hairline.copy(alpha = 0.5f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = laneColor,
-            modifier = Modifier.size(16.dp),
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(laneColor.copy(alpha = 0.85f)),
         )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = laneColor,
+                modifier = Modifier.size(15.dp),
+            )
+        }
     }
 }
 
@@ -921,16 +1070,158 @@ object TimelineEdgeTrimMath {
 }
 
 @Composable
+private fun TimelineFilmstripLayer(
+    filePath: String?,
+    trimStartMs: Long,
+    trimEndMs: Long,
+    isStillImage: Boolean,
+    clipWidthDp: Dp,
+    tileWidthDp: Dp = 44.dp,
+) {
+    if (filePath.isNullOrBlank()) return
+    val density = LocalDensity.current
+    val clipWidthPx = with(density) { clipWidthDp.toPx() }
+    val tileWidthPx = with(density) { tileWidthDp.toPx() }
+    val slotCount = remember(clipWidthPx, tileWidthPx) {
+        TimelineFilmstripMath.computeSlotCount(clipWidthPx, tileWidthPx, maxSlots = 20)
+    }
+    val sampleTimes = remember(trimStartMs, trimEndMs, slotCount, isStillImage) {
+        TimelineFilmstripMath.computeSampleTimesMs(
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            slotCount = slotCount,
+            isStillImage = isStillImage,
+            quantizeMs = 500L,
+        )
+    }
+    val frames by produceState<Map<Long, ImageBitmap>>(
+        initialValue = emptyMap(),
+        key1 = filePath,
+        key2 = sampleTimes,
+    ) {
+        value = TimelineMediaCaches.loadThumbnails(
+            filePath = filePath,
+            sampleTimesMs = sampleTimes,
+            isStillImage = isStillImage,
+        )
+    }
+    if (frames.isEmpty()) return
+
+    Row(modifier = Modifier.fillMaxSize()) {
+        var lastGood: ImageBitmap? = null
+        for (timeMs in sampleTimes) {
+            val img = frames[timeMs] ?: lastGood
+            if (img != null) {
+                lastGood = img
+                Image(
+                    bitmap = img,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            } else {
+                Spacer(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+    // Subtle dark gradient scrim along bottom edge so clip metadata stays legible
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.08f),
+                        Color.Black.copy(alpha = 0.58f),
+                    ),
+                ),
+            ),
+    )
+}
+
+@Composable
+private fun TimelineWaveformLayer(
+    filePath: String?,
+    sourceDurationMs: Long,
+    trimStartMs: Long,
+    trimEndMs: Long,
+    clipWidthDp: Dp,
+    waveColor: Color,
+    isMuted: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (filePath.isNullOrBlank()) return
+    val fullPeaks by produceState<FloatArray>(
+        initialValue = FloatArray(0),
+        key1 = filePath,
+    ) {
+        value = TimelineMediaCaches.loadWaveformPeaks(filePath)
+    }
+    val density = LocalDensity.current
+    val clipWidthPx = with(density) { clipWidthDp.toPx() }
+    val barCount = remember(clipWidthPx) {
+        (clipWidthPx / with(density) { 4.dp.toPx() }).toInt().coerceIn(4, 180)
+    }
+    val bars = remember(fullPeaks, sourceDurationMs, trimStartMs, trimEndMs, barCount) {
+        TimelineWaveformMath.sliceAndResample(
+            fullPeaks = fullPeaks,
+            sourceDurationMs = sourceDurationMs,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            targetBars = barCount,
+        )
+    }
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val midY = size.height / 2f
+        val drawColor = if (isMuted) waveColor.copy(alpha = 0.25f) else waveColor
+        if (bars.isEmpty()) {
+            drawLine(
+                color = drawColor.copy(alpha = 0.35f),
+                start = Offset(0f, midY),
+                end = Offset(size.width, midY),
+                strokeWidth = 1.dp.toPx(),
+            )
+            return@Canvas
+        }
+        val step = size.width / bars.size.toFloat()
+        val barW = (step * 0.58f).coerceAtLeast(1.2.dp.toPx())
+        val maxHalfH = (size.height * 0.44f).coerceAtLeast(1.5.dp.toPx())
+        for (i in bars.indices) {
+            val amp = bars[i]
+            val halfH = (amp * maxHalfH).coerceAtLeast(1.dp.toPx())
+            val x = i * step + (step - barW) * 0.5f
+            drawRoundRect(
+                color = drawColor,
+                topLeft = Offset(x, midY - halfH),
+                size = Size(barW, halfH * 2f),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+            )
+        }
+    }
+}
+
+@Composable
 private fun TimelineTrackRow(
     laneColor: Color,
+    laneBackground: Color,
     laneHeight: Dp,
     halfViewportDp: Dp,
     contentWidth: Dp,
     clips: List<Clip>,
+    clipFilePaths: Map<String, String>,
     selectedClipId: String?,
     dpPerSecond: Float,
     pxPerMs: Float,
     isFreeTimedLane: Boolean,
+    showFilmstrip: Boolean,
+    showWaveform: Boolean,
+    isVideoWaveform: Boolean,
     maxTimedEndMs: Long?,
     emptyHint: String,
     onSelectClip: (String) -> Unit,
@@ -947,41 +1238,46 @@ private fun TimelineTrackRow(
     Row(
         modifier = Modifier
             .height(laneHeight)
-            .padding(vertical = 2.dp)
-            .background(Color(0xFF0D121D))
+            .background(laneBackground)
+            .border(width = 0.5.dp, color = EditorStudioTokens.Hairline.copy(alpha = 0.45f))
             .pointerInput(Unit) {
                 detectTapGestures { onClearSelection() }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-            Spacer(modifier = Modifier.width(halfViewportDp))
-            Box(
-                modifier = Modifier
-                    .width(contentWidth)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (clips.isEmpty()) {
-                    Text(
-                        text = emptyHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8),
-                        modifier = Modifier.padding(start = 10.dp),
-                    )
-                } else {
-                    for (clip in clips) {
-                        key(clip.id) {
+        Spacer(modifier = Modifier.width(halfViewportDp))
+        Box(
+            modifier = Modifier
+                .width(contentWidth)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (clips.isEmpty()) {
+                Text(
+                    text = emptyHint,
+                    fontSize = 10.sp,
+                    color = EditorStudioTokens.TextMuted,
+                    modifier = Modifier.padding(start = 10.dp),
+                )
+            } else {
+                for (clip in clips) {
+                    key(clip.id) {
                         val baseStartMs = clip.startTimeMs.coerceAtLeast(0L)
                         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                        val srcDurMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
+                        val trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
+                        val trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip)
+                        val mediaPath = clipFilePaths[clip.id]
                         val isSelected = clip.id == selectedClipId
                         val canTrimVideo = !clip.isStillImage && !isFreeTimedLane && onTrimVideoClip != null
                         val canTrimTimed = isFreeTimedLane && allowTimedTrim && onMoveTimedClip != null
                         val showLeftTrimHandle = isSelected && (canTrimVideo || canTrimTimed)
                         val showRightTrimHandle = isSelected && (canTrimVideo || canTrimTimed || (clip.isStillImage && onResizeStillClip != null))
+                        val handleW = EditorStudioTokens.TrimHandleWidth
                         val minClipWidthDp = when {
-                            showLeftTrimHandle && showRightTrimHandle -> 64.dp
-                            showRightTrimHandle -> 44.dp
-                            else -> 24.dp
+                            showLeftTrimHandle && showRightTrimHandle -> 56.dp
+                            showRightTrimHandle -> 38.dp
+                            else -> 22.dp
                         }
                         val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
                         val label = clip.textContent.takeIf { it.isNotBlank() }
@@ -1054,7 +1350,6 @@ private fun TimelineTrackRow(
                         } else {
                             Long.MAX_VALUE
                         }
-
                         val previewStartMs = if (isDragging && isFreeTimedLane) {
                             (baseStartMs + (dragDeltaPx / pxPerMs).toLong()).coerceIn(0L, maxAllowedStartMs)
                         } else {
@@ -1074,24 +1369,23 @@ private fun TimelineTrackRow(
                             ((baseStartMs / 1_000f) * dpPerSecond).dp
                         }
 
+                        val clipCorner = RoundedCornerShape(4.dp)
+
                         Box(
                             modifier = Modifier
                                 .zIndex(if (isDragging || isResizingStill || isTrimmingEdge) 10f else if (isSelected) 2f else 0f)
                                 .offset(x = visualOffsetDp)
                                 .width(effectiveWidthDp)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(6.dp))
+                                .padding(vertical = 2.dp)
+                                .clip(clipCorner)
                                 .background(
                                     when {
-                                        isDragging -> laneColor.copy(alpha = 0.55f)
-                                        isSelected -> laneColor.copy(alpha = 0.34f)
-                                        else -> laneColor.copy(alpha = 0.18f)
+                                        showFilmstrip -> Color(0xFF1D2430)
+                                        isDragging -> laneColor.copy(alpha = 0.52f)
+                                        isSelected -> laneColor.copy(alpha = 0.32f)
+                                        else -> laneColor.copy(alpha = 0.22f)
                                     },
-                                )
-                                .border(
-                                    width = if (isDragging || isSelected) 2.dp else 1.dp,
-                                    color = if (isDragging) Color(0xFFFACC15) else if (isSelected) Color.White else laneColor.copy(alpha = 0.65f),
-                                    shape = RoundedCornerShape(6.dp),
                                 )
                                 .clickable { onSelectClip(clip.id) }
                                 .pointerInput(clip.id, isFreeTimedLane) {
@@ -1154,24 +1448,74 @@ private fun TimelineTrackRow(
                                         },
                                     )
                                 },
-                            contentAlignment = Alignment.CenterStart,
                         ) {
+                            // 1. Filmstrip Thumbnails (video / still image track)
+                            if (showFilmstrip) {
+                                TimelineFilmstripLayer(
+                                    filePath = mediaPath,
+                                    trimStartMs = trimStartMs,
+                                    trimEndMs = trimEndMs,
+                                    isStillImage = clip.isStillImage,
+                                    clipWidthDp = widthDp,
+                                )
+                            }
+
+                            // 2. Waveform Bars (full height on audio clips; subtle bottom strip on video clips)
+                            if (showWaveform && !clip.isStillImage) {
+                                TimelineWaveformLayer(
+                                    filePath = mediaPath,
+                                    sourceDurationMs = srcDurMs,
+                                    trimStartMs = trimStartMs,
+                                    trimEndMs = trimEndMs,
+                                    clipWidthDp = widthDp,
+                                    waveColor = if (isVideoWaveform) {
+                                        EditorStudioTokens.TrackVideo.copy(alpha = 0.55f)
+                                    } else {
+                                        EditorStudioTokens.TrackAudio.copy(alpha = 0.85f)
+                                    },
+                                    isMuted = clip.muted,
+                                    modifier = if (isVideoWaveform) {
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(14.dp)
+                                            .padding(horizontal = 2.dp, vertical = 1.dp)
+                                    } else {
+                                        Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                                    },
+                                )
+                            }
+
+                            // 3. Border overlay (golden-yellow when selected/dragging, subtle lane outline otherwise)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .border(
+                                        width = if (isDragging || isSelected) 2.dp else 1.dp,
+                                        color = if (isDragging || isSelected) EditorStudioTokens.SelectionGold else laneColor.copy(alpha = 0.65f),
+                                        shape = clipCorner,
+                                    ),
+                            )
+
+                            // 4. Compact clip metadata label & status badges
                             Row(
                                 modifier = Modifier
+                                    .align(if (showFilmstrip) Alignment.TopStart else Alignment.CenterStart)
                                     .fillMaxWidth()
                                     .padding(
-                                        start = if (showLeftTrimHandle) 22.dp else 6.dp,
-                                        end = if (showRightTrimHandle) 22.dp else 6.dp,
+                                        start = if (showLeftTrimHandle) (handleW + 4.dp) else 5.dp,
+                                        end = if (showRightTrimHandle) (handleW + 4.dp) else 5.dp,
+                                        top = if (showFilmstrip) 2.dp else 0.dp,
                                     ),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 if (clip.isStillImage) {
                                     Icon(
                                         imageVector = Icons.Rounded.Image,
                                         contentDescription = "Photo clip",
-                                        tint = Color(0xFF7DD3FC),
-                                        modifier = Modifier.size(12.dp),
+                                        tint = Color(0xFFBAE6FD),
+                                        modifier = Modifier.size(11.dp),
                                     )
                                 }
                                 Text(
@@ -1181,30 +1525,53 @@ private fun TimelineTrackRow(
                                         isDragging && isFreeTimedLane -> TimeFormat.standard(previewStartMs)
                                         else -> label
                                     },
-                                    style = if (isTrimmingEdge || isResizingStill || (isDragging && isFreeTimedLane)) MediaProTimecodeStyle else MaterialTheme.typography.labelSmall,
-                                    color = if (isDragging || isResizingStill || isTrimmingEdge) Color(0xFFFEF08A) else Color.White,
+                                    style = if (isTrimmingEdge || isResizingStill || (isDragging && isFreeTimedLane)) {
+                                        MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 11.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 11.sp)
+                                    },
+                                    color = if (isDragging || isResizingStill || isTrimmingEdge) EditorStudioTokens.SelectionGold else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
+                                if (abs(clip.playbackSpeed - 1f) > 0.01f) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1fx", clip.playbackSpeed),
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EditorStudioTokens.SelectionGold,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (clip.muted) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                                        contentDescription = "Muted",
+                                        tint = EditorStudioTokens.AccentDestructive,
+                                        modifier = Modifier.size(10.dp),
+                                    )
+                                }
                                 if (clip.chromaKey.enabled || clip.visualEffects?.rainGlass?.enabled == true || clip.visualEffects?.hasGlow == true) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = "FX active",
-                                        tint = Color(0xFFFACC15),
-                                        modifier = Modifier.size(12.dp),
+                                        tint = EditorStudioTokens.SelectionGold,
+                                        modifier = Modifier.size(10.dp),
                                     )
                                 }
                             }
+
+                            // 5. Left Trim Handle (KineMaster golden bar)
                             if (showLeftTrimHandle) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)
-                                        .width(22.dp)
+                                        .width(handleW)
                                         .fillMaxHeight()
                                         .background(
-                                            Color(0xFFFACC15).copy(alpha = 0.90f),
-                                            RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
+                                            EditorStudioTokens.SelectionGold,
+                                            RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
                                         )
                                         .pointerInput(clip.id, TimelineTrimEdge.LEFT) {
                                             detectHorizontalDragGestures(
@@ -1249,22 +1616,24 @@ private fun TimelineTrackRow(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(3.dp)
+                                            .width(2.5.dp)
                                             .height(14.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFF0A0E16)),
+                                            .background(EditorStudioTokens.SelectionGoldDark),
                                     )
                                 }
                             }
+
+                            // 6. Right Trim Handle
                             if (showRightTrimHandle && !(clip.isStillImage && onResizeStillClip != null)) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(22.dp)
+                                        .width(handleW)
                                         .fillMaxHeight()
                                         .background(
-                                            Color(0xFFFACC15).copy(alpha = 0.90f),
-                                            RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp),
+                                            EditorStudioTokens.SelectionGold,
+                                            RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                                         )
                                         .pointerInput(clip.id, TimelineTrimEdge.RIGHT) {
                                             detectHorizontalDragGestures(
@@ -1309,20 +1678,25 @@ private fun TimelineTrackRow(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(3.dp)
+                                            .width(2.5.dp)
                                             .height(14.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFF0A0E16)),
+                                            .background(EditorStudioTokens.SelectionGoldDark),
                                     )
                                 }
                             }
+
+                            // 7. Still Image Duration Resize Handle
                             if (isSelected && clip.isStillImage && onResizeStillClip != null) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(28.dp)
+                                        .width(handleW + 4.dp)
                                         .fillMaxHeight()
-                                        .background(Color(0xFF38BDF8).copy(alpha = 0.85f))
+                                        .background(
+                                            EditorStudioTokens.SelectionGold,
+                                            RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
+                                        )
                                         .pointerInput(clip.id) {
                                             detectHorizontalDragGestures(
                                                 onDragStart = {
@@ -1356,18 +1730,18 @@ private fun TimelineTrackRow(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(3.dp)
-                                            .height(16.dp)
+                                            .width(2.5.dp)
+                                            .height(14.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFF0F172A)),
+                                            .background(EditorStudioTokens.SelectionGoldDark),
                                     )
                                 }
                             }
                         }
-                        }
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(halfViewportDp))
+        }
+        Spacer(modifier = Modifier.width(halfViewportDp))
     }
 }

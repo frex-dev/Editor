@@ -21,10 +21,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,20 +33,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,8 +48,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -129,6 +119,18 @@ fun EditorScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    // Automatically enter sensor-landscape inside the editor and restore previous orientation on exit.
+    EditorLandscapeOrientationEffect(immersiveSystemBars = true)
+
+    DisposableEffect(registerCacheTrimmer) {
+        val unregister = registerCacheTrimmer?.invoke {
+            TimelineMediaCaches.clearAll()
+        }
+        onDispose {
+            unregister?.invoke()
+        }
+    }
 
     val engine = remember(context) {
         StudioPlaybackEngine(
@@ -444,176 +446,107 @@ fun EditorScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = {
-            SnackbarHost(snackbarHostState) { data ->
-                Snackbar(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    action = data.visuals.actionLabel?.let { actionLabel ->
-                        {
-                            TextButton(onClick = { data.performAction() }) {
-                                Text(actionLabel)
+    MaterialTheme(
+        colorScheme = EditorStudioColorScheme,
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
+    ) {
+        Scaffold(
+            containerColor = EditorStudioTokens.PreviewVoid,
+            contentWindowInsets = WindowInsets.displayCutout,
+            snackbarHost = {
+                SnackbarHost(snackbarHostState) { data ->
+                    Snackbar(
+                        containerColor = EditorStudioTokens.ChromeElevated,
+                        contentColor = EditorStudioTokens.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        action = data.visuals.actionLabel?.let { actionLabel ->
+                            {
+                                TextButton(onClick = { data.performAction() }) {
+                                    Text(actionLabel, color = EditorStudioTokens.SelectionGold)
+                                }
                             }
-                        }
-                    },
-                ) {
-                    Text(
-                        text = data.visuals.message,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        topBar = {
-            EditorTopAppBar(
-                uiState = uiState,
-                onNavigateBack = onNavigateBack,
-                onUndo = { dispatchEvent(EditorEvent.Undo) },
-                onRedo = { dispatchEvent(EditorEvent.Redo) },
-                onSaveAsTemplate = { showSaveTemplateDialog = true },
-                onExport = { dispatchEvent(EditorEvent.OpenExportQuality) },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            when (uiState) {
-                EditorUiState.Loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        },
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                EditorUiState.NotFound, EditorUiState.Error -> {
-                    EditorFallbackMessage(
-                        title = if (uiState == EditorUiState.NotFound) stringResource(R.string.editor_not_found_title) else stringResource(R.string.editor_error_title),
-                        onNavigateBack = onNavigateBack,
-                    )
-                }
-                is EditorUiState.Loaded -> {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val totalHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                        val isLandscape = maxWidth > maxHeight
-                        var lastMissingCount by remember { mutableIntStateOf(uiState.missingMediaCount.coerceAtLeast(1)) }
-                        if (uiState.missingMediaCount > 0) {
-                            lastMissingCount = uiState.missingMediaCount
+            },
+            topBar = {
+                EditorStudioTopBar(
+                    uiState = uiState,
+                    onNavigateBack = onNavigateBack,
+                    onUndo = { dispatchEvent(EditorEvent.Undo) },
+                    onRedo = { dispatchEvent(EditorEvent.Redo) },
+                    onSaveAsTemplate = { showSaveTemplateDialog = true },
+                    onExport = { dispatchEvent(EditorEvent.OpenExportQuality) },
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(EditorStudioTokens.PreviewVoid),
+            ) {
+                when (uiState) {
+                    EditorUiState.Loading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = EditorStudioTokens.AccentExport)
                         }
-                        val isDockedPanelOpen = uiState.activeDialog != null &&
-                            EditorDialogPresentation.isDocked(
-                                dialog = uiState.activeDialog,
-                                hasCaptions = uiState.captionDocument != null,
-                            )
-                        if (isDockedPanelOpen && isLandscape) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                AnimatedVisibility(
-                                    visible = uiState.missingMediaCount > 0,
-                                    enter = MediaProTransitions.bannerEnter,
-                                    exit = MediaProTransitions.bannerExit,
-                                ) {
-                                    MissingMediaBanner(
-                                        missingCount = lastMissingCount,
-                                        onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
-                                    )
-                                }
-                                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    Box(modifier = Modifier.weight(0.55f).fillMaxSize()) {
-                                        EditorPreviewStage(
-                                            loaded = uiState,
-                                            engine = engine,
-                                            playheadFlow = playheadFlow,
-                                            isPlayingFlow = isPlayingFlow,
-                                            masterMutedFlow = masterMutedFlow,
-                                            diagnosticFlow = diagnosticFlow,
-                                            onEvent = dispatchEvent,
-                                        )
-                                    }
-                                    EditorDockedPanelHost(
-                                        loaded = uiState,
-                                        playheadFlow = playheadFlow,
-                                        mediaStorage = mediaStorage,
-                                        onEvent = dispatchEvent,
-                                        onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
-                                        newVoiceoverRecorder = newVoiceoverRecorder,
-                                        modifier = Modifier.weight(0.45f).fillMaxSize(),
-                                    )
-                                }
+                    }
+                    EditorUiState.NotFound, EditorUiState.Error -> {
+                        EditorFallbackMessage(
+                            title = if (uiState == EditorUiState.NotFound) stringResource(R.string.editor_not_found_title) else stringResource(R.string.editor_error_title),
+                            onNavigateBack = onNavigateBack,
+                        )
+                    }
+                    is EditorUiState.Loaded -> {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val totalHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                            val isLandscape = maxWidth >= maxHeight
+                            var lastMissingCount by remember { mutableIntStateOf(uiState.missingMediaCount.coerceAtLeast(1)) }
+                            if (uiState.missingMediaCount > 0) {
+                                lastMissingCount = uiState.missingMediaCount
                             }
-                        } else {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                AnimatedVisibility(
-                                    visible = uiState.missingMediaCount > 0,
-                                    enter = MediaProTransitions.bannerEnter,
-                                    exit = MediaProTransitions.bannerExit,
-                                ) {
-                                    MissingMediaBanner(
-                                        missingCount = lastMissingCount,
-                                        onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
-                                    )
-                                }
-
-                                // 1. Preview Stage + Transport Bar (stays live >= 55% while docked panel is open)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(
-                                            if (isDockedPanelOpen) 0.55f else (1f - timelineFraction).coerceIn(0.32f, 0.72f),
-                                        ),
-                                ) {
-                                    EditorPreviewStage(
+                            val isDockedPanelOpen = uiState.activeDialog != null &&
+                                EditorDialogPresentation.isDocked(
+                                    dialog = uiState.activeDialog,
+                                    hasCaptions = uiState.captionDocument != null,
+                                )
+                            when {
+                                isDockedPanelOpen && isLandscape -> {
+                                    EditorStudioDockedWorkspace(
                                         loaded = uiState,
                                         engine = engine,
                                         playheadFlow = playheadFlow,
                                         isPlayingFlow = isPlayingFlow,
                                         masterMutedFlow = masterMutedFlow,
                                         diagnosticFlow = diagnosticFlow,
-                                        onEvent = dispatchEvent,
-                                    )
-                                }
-
-                                if (isDockedPanelOpen) {
-                                    EditorDockedPanelHost(
-                                        loaded = uiState,
-                                        playheadFlow = playheadFlow,
                                         mediaStorage = mediaStorage,
+                                        lastMissingCount = lastMissingCount,
                                         onEvent = dispatchEvent,
                                         onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
                                         newVoiceoverRecorder = newVoiceoverRecorder,
-                                        modifier = Modifier.fillMaxWidth().weight(0.45f),
                                     )
-                                } else {
-                                    // 2. Draggable Preview / Timeline Resize Handle (48dp touch height, slim visual pill)
-                                    TimelineResizeHandle(
-                                        onDragDeltaPx = { dy ->
-                                            val deltaFraction = -dy / totalHeightPx
-                                            timelineFraction = (timelineFraction + deltaFraction).coerceIn(0.28f, 0.66f)
-                                        },
-                                        onStepFraction = { delta ->
-                                            timelineFraction = (timelineFraction + delta).coerceIn(0.28f, 0.66f)
-                                        },
-                                    )
-
-                                    // 3. Accessible Multi-Track Timeline (Video, Audio, Overlay, Text, Captions)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(timelineFraction.coerceIn(0.28f, 0.66f)),
-                                    ) {
-                                        EditorMultiTrackTimeline(
-                                            loaded = uiState,
-                                            playheadFlow = playheadFlow,
-                                            onEvent = dispatchEvent,
-                                        )
-                                    }
-
-                                    // 4. Contextual Bottom Action Bar (reads playheadFlow.value on click — zero 60Hz recomposition)
-                                    EditorBottomToolbar(
+                                }
+                                isLandscape -> {
+                                    EditorLandscapeWorkspace(
                                         loaded = uiState,
-                                        playheadProvider = { playheadFlow.value },
+                                        engine = engine,
+                                        playheadFlow = playheadFlow,
+                                        isPlayingFlow = isPlayingFlow,
+                                        masterMutedFlow = masterMutedFlow,
+                                        diagnosticFlow = diagnosticFlow,
+                                        totalHeightPx = totalHeightPx,
+                                        maxWidthDp = maxWidth,
+                                        timelineFraction = timelineFraction,
+                                        onTimelineFractionChange = { timelineFraction = it },
+                                        lastMissingCount = lastMissingCount,
                                         onEvent = dispatchEvent,
                                         onPickVideo = {
                                             pickVideoLauncher.launch(
@@ -623,11 +556,92 @@ fun EditorScreen(
                                         onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
                                         onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
                                         onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
+                                        onSaveAsTemplate = { showSaveTemplateDialog = true },
                                     )
+                                }
+                                else -> {
+                                    // Portrait / split-screen fallback (e.g., Android 16+ multi-window)
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        AnimatedVisibility(
+                                            visible = uiState.missingMediaCount > 0,
+                                            enter = MediaProTransitions.bannerEnter,
+                                            exit = MediaProTransitions.bannerExit,
+                                        ) {
+                                            MissingMediaBanner(
+                                                missingCount = lastMissingCount,
+                                                onRemoveMissing = { dispatchEvent(EditorEvent.RemoveMissingMediaClips) },
+                                            )
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(
+                                                    if (isDockedPanelOpen) 0.55f else (1f - timelineFraction).coerceIn(0.32f, 0.72f),
+                                                ),
+                                        ) {
+                                            EditorPreviewStage(
+                                                loaded = uiState,
+                                                engine = engine,
+                                                playheadFlow = playheadFlow,
+                                                isPlayingFlow = isPlayingFlow,
+                                                masterMutedFlow = masterMutedFlow,
+                                                diagnosticFlow = diagnosticFlow,
+                                                onEvent = dispatchEvent,
+                                            )
+                                        }
+
+                                        if (isDockedPanelOpen) {
+                                            EditorDockedPanelHost(
+                                                loaded = uiState,
+                                                playheadFlow = playheadFlow,
+                                                mediaStorage = mediaStorage,
+                                                onEvent = dispatchEvent,
+                                                onImportSrt = { importSrtLauncher.launch(arrayOf("*/*")) },
+                                                newVoiceoverRecorder = newVoiceoverRecorder,
+                                                modifier = Modifier.fillMaxWidth().weight(0.45f),
+                                            )
+                                        } else {
+                                            TimelineResizeHandle(
+                                                onDragDeltaPx = { dy ->
+                                                    val deltaFraction = -dy / totalHeightPx
+                                                    timelineFraction = (timelineFraction + deltaFraction).coerceIn(0.28f, 0.66f)
+                                                },
+                                                onStepFraction = { delta ->
+                                                    timelineFraction = (timelineFraction + delta).coerceIn(0.28f, 0.66f)
+                                                },
+                                            )
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(timelineFraction.coerceIn(0.28f, 0.66f)),
+                                            ) {
+                                                EditorMultiTrackTimeline(
+                                                    loaded = uiState,
+                                                    playheadFlow = playheadFlow,
+                                                    onEvent = dispatchEvent,
+                                                )
+                                            }
+
+                                            EditorBottomToolbar(
+                                                loaded = uiState,
+                                                playheadProvider = { playheadFlow.value },
+                                                onEvent = dispatchEvent,
+                                                onPickVideo = {
+                                                    pickVideoLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                                    )
+                                                },
+                                                onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                                                onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
+                                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
 
                     // Active modal sheet (Chunk 6B EditorDialogHost)
                     if (uiState.activeDialog != null) {
@@ -705,6 +719,7 @@ fun EditorScreen(
             }
         }
     }
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -738,82 +753,6 @@ private fun handleLocalTransport(engine: StudioPlaybackEngine, event: EditorEven
         return true
     }
     return false
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EditorTopAppBar(
-    uiState: EditorUiState,
-    onNavigateBack: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onSaveAsTemplate: () -> Unit,
-    onExport: () -> Unit,
-) {
-    val loaded = uiState as? EditorUiState.Loaded
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        navigationIcon = {
-            IconButton(
-                onClick = onNavigateBack,
-                enabled = loaded?.isBusy != true,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.cd_navigate_back),
-                )
-            }
-        },
-        title = {
-            Text(
-                text = loaded?.project?.title ?: stringResource(R.string.editor_title_fallback),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        actions = {
-            if (loaded != null) {
-                IconButton(onClick = onUndo, enabled = loaded.canUndo && !loaded.isBusy) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = stringResource(R.string.cd_undo),
-                    )
-                }
-                IconButton(onClick = onRedo, enabled = loaded.canRedo && !loaded.isBusy) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Redo,
-                        contentDescription = stringResource(R.string.cd_redo),
-                    )
-                }
-                IconButton(onClick = onSaveAsTemplate, enabled = !loaded.isBusy) {
-                    Icon(
-                        imageVector = Icons.Rounded.DashboardCustomize,
-                        contentDescription = "Save as Template",
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Button(
-                    onClick = onExport,
-                    enabled = !loaded.isBusy,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = ButtonDefaults.ContentPadding,
-                    modifier = Modifier.padding(end = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileUpload,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.editor_export_confirm), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        },
-    )
 }
 
 @Composable

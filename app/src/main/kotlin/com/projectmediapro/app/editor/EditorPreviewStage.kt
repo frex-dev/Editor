@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -84,6 +87,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
@@ -137,6 +141,7 @@ fun EditorPreviewStage(
     masterMutedFlow: StateFlow<Boolean>,
     diagnosticFlow: StateFlow<PlaybackDiagnostic?>,
     onEvent: (EditorEvent) -> Unit,
+    compactLandscape: Boolean = false,
 ) {
     val project = loaded.project
     val stageContext = LocalContext.current
@@ -180,31 +185,41 @@ fun EditorPreviewStage(
         CanvasAspect.RATIO_1_1 -> 1f
         CanvasAspect.RATIO_4_5 -> 4f / 5f
     }
+    val aspectBadgeLabel = when (project.canvasAspect) {
+        CanvasAspect.ORIGINAL -> "FIT"
+        CanvasAspect.RATIO_16_9 -> "16:9"
+        CanvasAspect.RATIO_9_16 -> "9:16"
+        CanvasAspect.RATIO_1_1 -> "1:1"
+        CanvasAspect.RATIO_4_5 -> "4:5"
+    }
     val canvasColor = when (project.canvasBackground) {
         CanvasBackground.BLACK -> Color.Black
         CanvasBackground.WHITE -> Color.White
         CanvasBackground.GREY -> MaterialTheme.colorScheme.surfaceVariant
-        CanvasBackground.BLURRED_FILL -> MaterialTheme.colorScheme.background
+        CanvasBackground.BLURRED_FILL -> if (compactLandscape) EditorStudioTokens.PreviewVoid else MaterialTheme.colorScheme.background
         CanvasBackground.CUSTOM -> Color(project.canvasBackgroundColorArgb.toInt())
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(if (compactLandscape) EditorStudioTokens.PreviewVoid else MaterialTheme.colorScheme.background),
     ) {
         // Video Canvas Area
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(
+                    horizontal = if (compactLandscape) 4.dp else 8.dp,
+                    vertical = if (compactLandscape) 2.dp else 4.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(if (compactLandscape) RoundedCornerShape(0.dp) else RoundedCornerShape(8.dp))
                     .background(canvasColor),
             ) {
                 val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -325,82 +340,244 @@ fun EditorPreviewStage(
             }
         }
 
-        // 360dp-safe Transport Bar: slim single-line timecode row above >= 48dp touch controls
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+        if (compactLandscape) {
+            HorizontalDivider(color = EditorStudioTokens.Hairline)
+            Surface(
+                color = EditorStudioTokens.ChromeBar,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                PreviewTimecodeRow(
-                    playheadFlow = playheadFlow,
-                    totalMs = totalMs,
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .height(EditorStudioTokens.TransportBarHeight)
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        IconButton(onClick = { onEvent(EditorEvent.JumpToStart) }) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Jump to start")
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.JumpToStart) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "Jump to start",
+                                tint = EditorStudioTokens.TextPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
-                        IconButton(onClick = { onEvent(EditorEvent.StepFrames(-1)) }) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous frame")
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.StepFrames(-1)) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronLeft,
+                                contentDescription = "Previous frame",
+                                tint = EditorStudioTokens.TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                         Surface(
                             onClick = { onEvent(EditorEvent.TogglePlayPause) },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(48.dp),
+                            color = if (isPlaying) EditorStudioTokens.ChromeElevated else EditorStudioTokens.AccentExport,
+                            contentColor = Color.White,
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 AnimatedContent(
                                     targetState = isPlaying,
                                     transitionSpec = { MediaProTransitions.iconSwapSpec },
-                                    label = "play_pause_icon_swap",
+                                    label = "play_pause_icon_swap_land",
                                 ) { playing ->
                                     Icon(
                                         imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         contentDescription = if (playing) "Pause" else "Play",
-                                        modifier = Modifier.size(26.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
                             }
                         }
-                        IconButton(onClick = { onEvent(EditorEvent.StepFrames(1)) }) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next frame")
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.StepFrames(1)) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "Next frame",
+                                tint = EditorStudioTokens.TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
-                        IconButton(onClick = { onEvent(EditorEvent.JumpToEnd) }) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Jump to end")
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.JumpToEnd) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "Jump to end",
+                                tint = EditorStudioTokens.TextPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
 
-                    IconButton(onClick = { onEvent(EditorEvent.ToggleMasterMute) }) {
-                        AnimatedContent(
-                            targetState = masterMuted,
-                            transitionSpec = { MediaProTransitions.iconSwapSpec },
-                            label = "master_mute_icon_swap",
-                        ) { muted ->
-                            Icon(
-                                imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = if (muted) "Unmute preview" else "Mute preview",
-                                tint = if (muted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    CompactPreviewTimecode(
+                        playheadFlow = playheadFlow,
+                        totalMs = totalMs,
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(EditorStudioTokens.ChromeElevated)
+                                .border(1.dp, EditorStudioTokens.BorderSubtle, RoundedCornerShape(4.dp))
+                                .clickable(role = Role.Button) { onEvent(EditorEvent.OpenCanvas) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = aspectBadgeLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EditorStudioTokens.TextSecondary,
+                                maxLines = 1,
+                                softWrap = false,
                             )
+                        }
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.ToggleMasterMute) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            AnimatedContent(
+                                targetState = masterMuted,
+                                transitionSpec = { MediaProTransitions.iconSwapSpec },
+                                label = "master_mute_icon_swap_land",
+                            ) { muted ->
+                                Icon(
+                                    imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = if (muted) "Unmute preview" else "Mute preview",
+                                    tint = if (muted) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TextPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // 360dp-safe Transport Bar (portrait / narrow fallback)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    PreviewTimecodeRow(
+                        playheadFlow = playheadFlow,
+                        totalMs = totalMs,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            IconButton(onClick = { onEvent(EditorEvent.JumpToStart) }) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Jump to start")
+                            }
+                            IconButton(onClick = { onEvent(EditorEvent.StepFrames(-1)) }) {
+                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous frame")
+                            }
+                            Surface(
+                                onClick = { onEvent(EditorEvent.TogglePlayPause) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    AnimatedContent(
+                                        targetState = isPlaying,
+                                        transitionSpec = { MediaProTransitions.iconSwapSpec },
+                                        label = "play_pause_icon_swap",
+                                    ) { playing ->
+                                        Icon(
+                                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (playing) "Pause" else "Play",
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = { onEvent(EditorEvent.StepFrames(1)) }) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "Next frame")
+                            }
+                            IconButton(onClick = { onEvent(EditorEvent.JumpToEnd) }) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Jump to end")
+                            }
+                        }
+
+                        IconButton(onClick = { onEvent(EditorEvent.ToggleMasterMute) }) {
+                            AnimatedContent(
+                                targetState = masterMuted,
+                                transitionSpec = { MediaProTransitions.iconSwapSpec },
+                                label = "master_mute_icon_swap",
+                            ) { muted ->
+                                Icon(
+                                    imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = if (muted) "Unmute preview" else "Mute preview",
+                                    tint = if (muted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactPreviewTimecode(
+    playheadFlow: StateFlow<Long>,
+    totalMs: Long,
+) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(horizontal = 4.dp),
+    ) {
+        Text(
+            text = TimeFormat.precise(playheadMs),
+            style = MediaProTimecodeStyle.copy(fontSize = 12.sp, lineHeight = 14.sp),
+            color = EditorStudioTokens.TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = "/ ${TimeFormat.standard(totalMs)}",
+            style = MediaProTimecodeStyle.copy(fontSize = 11.sp, lineHeight = 14.sp),
+            color = EditorStudioTokens.TextMuted,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
