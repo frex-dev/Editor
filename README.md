@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/brand/pmp_logo_2048.png" alt="Zygma" width="96" />
+<img src="assets/brand/pmp_logo_2048.png" alt="Editor" width="96" />
 
 # Zygma
 
@@ -15,10 +15,6 @@ No cloud uploads. No subscriptions. No watermarks. No telemetry.
 [Live Landing Site](https://kxzyte01-cloud.github.io/Zygma/) · [Download APK (Releases)](https://github.com/kxzyte01-cloud/Zygma/releases) · [Design System](DESIGN.md) · [Architecture](docs/ARCHITECTURE.md) · [Security Policy](SECURITY.md) · [Privacy Policy](PRIVACY_POLICY.md)
 
 </div>
-
----
-
-## Why Zygma?
 
 Most mobile video editors lock auto-captions, subject cutout, and voice denoising behind cloud subscriptions and struggle on budget hardware. **Zygma** runs everything locally on your device:
 
