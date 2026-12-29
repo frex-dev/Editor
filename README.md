@@ -2,7 +2,7 @@
 
 <img src="assets/brand/pmp_logo_2048.png" alt="Editor" width="96" />
 
-# Zygma
+# Editor
 
 **A free, 100% offline-first native Android video editor with on-device AI cutout, 2.5D depth parallax, neural voice denoising, vocal isolation, synced lyrics, native C++17 DSP/ink engines, and OpenGL ES 3.0 shaders.**  
 No cloud uploads. No subscriptions. No watermarks. No telemetry.
