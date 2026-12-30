@@ -185,28 +185,68 @@ fun EditorScreen(
     val diagnosticFlow = engine.diagnostic
 
     // SAF media pickers
+    
+    // SAF media pickers. Persist read grants so original media remains accessible after restart.
     val pickVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_MULTI_VIDEO_IMPORT),
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            onEvent(EditorEvent.VideosPicked(uris.map { it.toString() }))
+            val retainedUris = uris.filter { persistReadPermission(context, it) }
+            if (retainedUris.isNotEmpty()) {
+                onEvent(EditorEvent.VideosPicked(retainedUris.map { it.toString() }))
+            }
+            if (retainedUris.size != uris.size) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Some selected videos could not be kept available. Please reselect them.",
+                    )
+                }
+            }
         }
     }
+
     val pickAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        onEvent(EditorEvent.AudioPicked(uri?.toString()))
+        if (uri == null || persistReadPermission(context, uri)) {
+            onEvent(EditorEvent.AudioPicked(uri?.toString()))
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    "Could not keep access to the selected audio. Please select it again.",
+                )
+            }
+        }
     }
+
     val pickOverlayLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        onEvent(EditorEvent.OverlayPicked(uri?.toString()))
+        if (uri == null || persistReadPermission(context, uri)) {
+            onEvent(EditorEvent.OverlayPicked(uri?.toString()))
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    "Could not keep access to the selected media. Please select it again.",
+                )
+            }
+        }
     }
+
     val replaceClipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        onEvent(EditorEvent.ReplaceClipPicked(uri?.toString()))
+        if (uri == null || persistReadPermission(context, uri)) {
+            onEvent(EditorEvent.ReplaceClipPicked(uri?.toString()))
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    "Could not keep access to the replacement media. Please select it again.",
+                )
+            }
+        }
     }
+
     val importSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -929,6 +969,23 @@ private fun SaveProjectAsTemplateDialog(
             }
         },
     )
+}
+
+private fun persistReadPermission(context: Context, uri: Uri): Boolean {
+    if (!uri.scheme.equals("content", ignoreCase = true)) return true
+
+    val resolver = context.contentResolver
+    val alreadyPersisted = resolver.persistedUriPermissions.any {
+        it.uri == uri && it.isReadPermission
+    }
+    if (alreadyPersisted) return true
+
+    return runCatching {
+        resolver.takePersistableUriPermission(
+            uri,
+            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+    }.isSuccess
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
