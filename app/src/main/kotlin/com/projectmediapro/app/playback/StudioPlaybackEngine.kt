@@ -70,6 +70,7 @@ class StudioPlaybackEngine(
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val appContext = context.applicationContext
+    private fun mediaReferenceUri(reference: String): Uri = Uri.parse(reference).let { if (it.scheme.equals("content", true) || it.scheme.equals("file", true)) it else Uri.fromFile(File(reference)) }
     private val handler = Handler(Looper.getMainLooper())
     private val focus = PlaybackFocusController(appContext)
     private val memoryBudget = DeviceMemoryBudget.resolve(appContext)
@@ -635,7 +636,7 @@ class StudioPlaybackEngine(
         val hasStartTrim = safeStart > 0L
         val hasEndTrim = clip.trimEndMs > safeStart &&
             (clip.sourceDurationMs <= 0L || clip.trimEndMs < clip.sourceDurationMs)
-        val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
+        val itemBuilder = MediaItem.Builder()     .setUri(mediaReferenceUri(clip.path))
         if (hasStartTrim || hasEndTrim) {
             val clipBuilder = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(safeStart)
             if (hasEndTrim) clipBuilder.setEndPositionMs(clip.trimEndMs)
@@ -885,7 +886,7 @@ class StudioPlaybackEngine(
         for (entry in clock.entries) {
             if (entry.playerIndex == null) continue
             val segment = entry.segment
-            val uri = Uri.fromFile(File(segment.path))
+            val uri = mediaReferenceUri(segment.path)
             val item = if (segment.isStillImage) {
                 MediaItem.Builder().setUri(uri)
                     .setImageDurationMs(segment.stillDurationMs.coerceAtLeast(1L))
