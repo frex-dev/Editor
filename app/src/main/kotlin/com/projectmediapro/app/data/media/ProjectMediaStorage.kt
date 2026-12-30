@@ -1,5 +1,7 @@
+
 package com.projectmediapro.app.data.media
 
+import android.net.Uri
 import com.projectmediapro.app.data.export.requireEnoughSpace
 import com.projectmediapro.app.data.export.usableBytesNear
 import java.io.File
@@ -16,15 +18,36 @@ class ProjectMediaStorage(
 
     fun rootDirectory(): File = cachedCanonicalRoot
 
+    /** True when the media reference points to an Android-owned content provider URI. */
+    fun isContentUri(mediaUri: String): Boolean =
+        runCatching { Uri.parse(mediaUri).scheme.equals("content", ignoreCase = true) }
+            .getOrDefault(false)
+
+    /** Returns an Android Uri for either content:// media or a legacy project-relative file. */
+    fun playbackUri(mediaUri: String): Uri? {
+        if (mediaUri.isBlank()) return null
+        if (isContentUri(mediaUri)) {
+            return runCatching { Uri.parse(mediaUri) }.getOrNull()
+        }
+        val file = resolve(mediaUri) ?: return null
+        return Uri.fromFile(file)
+    }
+
     fun clipRelativePath(projectId: String, clipId: String, extension: String): String {
         require(ID_REGEX.matches(projectId)) { "Invalid projectId: $projectId" }
         require(ID_REGEX.matches(clipId)) { "Invalid clipId: $clipId" }
-        val resolvedExtension = if (EXT_REGEX.matches(extension.lowercase())) extension.lowercase() else DEFAULT_EXTENSION
+        val resolvedExtension =
+            if (EXT_REGEX.matches(extension.lowercase())) extension.lowercase() else DEFAULT_EXTENSION
         return "$projectId/$clipId.$resolvedExtension"
     }
 
     fun resolve(relativePath: String): File? {
-        if (relativePath.isEmpty() || relativePath.startsWith("/") || relativePath.contains('\\') || relativePath.contains("..")) return null
+        if (relativePath.isEmpty() ||
+            relativePath.startsWith("/") ||
+            relativePath.contains('\\') ||
+            relativePath.contains("..") ||
+            isContentUri(relativePath)
+        ) return null
         if (File(relativePath).isAbsolute) return null
         val segments = relativePath.split('/')
         if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
@@ -39,6 +62,7 @@ class ProjectMediaStorage(
     }
 
     fun proxyFileFor(relativePath: String): File? {
+        if (isContentUri(relativePath)) return null
         val original = resolve(relativePath) ?: return null
         val parent = original.parentFile ?: return null
         val stem = original.nameWithoutExtension
@@ -55,6 +79,7 @@ class ProjectMediaStorage(
     }
 
     fun resolvePreviewFile(relativePath: String): File? {
+        if (isContentUri(relativePath)) return null
         val master = resolve(relativePath) ?: return null
         if (!ProjectMediaHealthChecker.isHealthyMediaFile(master)) return null
         val proxy = proxyFileFor(relativePath)
@@ -65,11 +90,10 @@ class ProjectMediaStorage(
     }
 
     /**
-     * Deletes a clip media file and any associated proxy. Returns `true` when the master media file
-     * does not exist or was deleted cleanly, `false` if deletion was rejected or failed.
-     * Proxy deletion is best-effort cache cleanup.
+     * External content URIs are references, not owned files. Never delete the original source.
      */
     fun deleteClipFile(relativePath: String): Boolean {
+        if (isContentUri(relativePath)) return true
         val file = resolve(relativePath) ?: return false
         val masterDeleted = try {
             !file.exists() || file.delete()
@@ -92,7 +116,8 @@ class ProjectMediaStorage(
         return dir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
     }
 
-    fun mediaBytesUsed(projectId: String): Long = listMediaFiles(projectId).sumOf { it.length() }
+    fun mediaBytesUsed(projectId: String): Long =
+        listMediaFiles(projectId).sumOf { it.length() }
 
     fun copyProjectMedia(sourceProjectId: String, targetProjectId: String) {
         require(ID_REGEX.matches(sourceProjectId)) { "Invalid sourceProjectId: $sourceProjectId" }
@@ -100,7 +125,8 @@ class ProjectMediaStorage(
         if (sourceProjectId == targetProjectId) return
         val sourceDir = resolve(sourceProjectId) ?: return
         if (!sourceDir.isDirectory) return
-        val targetDir = resolve(targetProjectId) ?: throw IOException("Could not resolve target media directory for $targetProjectId")
+        val targetDir = resolve(targetProjectId)
+            ?: throw IOException("Could not resolve target media directory for $targetProjectId")
         try {
             if (!targetDir.exists() && !targetDir.mkdirs() && !targetDir.isDirectory) {
                 throw IOException("Could not create target media directory: ${targetDir.name}")
@@ -129,10 +155,6 @@ class ProjectMediaStorage(
         }
     }
 
-    /**
-     * Deletes all media belonging to [projectId]. Returns `true` if the folder did not exist
-     * or was removed completely, `false` if the ID is invalid or deletion failed.
-     */
     fun deleteProjectMedia(projectId: String): Boolean {
         if (!ID_REGEX.matches(projectId)) return false
         val dir = resolve(projectId) ?: return false
@@ -143,10 +165,6 @@ class ProjectMediaStorage(
         }
     }
 
-    /**
-     * Strict deletion for user-owned project/template media: throws [IOException] if the directory
-     * cannot be removed so callers never silently report success on a storage leak.
-     */
     fun deleteProjectMediaOrThrow(projectId: String) {
         if (!ID_REGEX.matches(projectId)) {
             throw IOException("Invalid project media id: $projectId")
