@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,8 +28,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
@@ -38,20 +35,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Newspaper
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,7 +70,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -98,7 +82,6 @@ import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
-import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
@@ -112,19 +95,9 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-private enum class TimelineTrackFilter(val label: String) {
-    ALL("All"),
-    VIDEO("Video"),
-    AUDIO("Audio"),
-    OVERLAY("Layer"),
-    TEXT("Text"),
-    CAPTIONS("Captions"),
-    NEWS("News"),
-}
-
 /**
  * KineMaster-inspired multi-track timeline built for smooth landscape editing:
- * - Compact dark charcoal utility strip with track filters, quick Split at Playhead, and Zoom.
+ * - Full-width timeline with every track lane visible and no fixed left header column.
  * - Fixed center red playhead with pointed ruler cap; horizontal scroll/fling scrubs continuously.
  * - Tiled video/still filmstrip thumbnails and decoded audio waveform bars cached off the main thread.
  * - Golden-yellow selection borders with thick tactile left/right trim handles.
@@ -144,7 +117,6 @@ fun EditorMultiTrackTimeline(
     val captionLines = loaded.captionDocument?.lines.orEmpty()
     val newsOverlays = project.newsOverlays
     val captionOffsetUs = loaded.captionDocument?.globalOffsetUs ?: 0L
-    val selectedLocation = loaded.selectedLocation()
 
     val videoDurationMs = remember(project) {
         TimelineSanitizer.videoDurationMs(project)
@@ -158,7 +130,6 @@ fun EditorMultiTrackTimeline(
             .coerceAtLeast(5_000L)
     }
 
-    var filter by rememberSaveable { mutableStateOf(TimelineTrackFilter.ALL) }
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(48f) }
 
     val density = LocalDensity.current
@@ -169,7 +140,6 @@ fun EditorMultiTrackTimeline(
     val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
-    val headerWidth = EditorStudioTokens.TimelineHeaderWidth
     val contentWidthDp = (totalSec * effectiveDpPerSecond).dp
     val latestOnEvent by rememberUpdatedState(onEvent)
 
@@ -239,179 +209,11 @@ fun EditorMultiTrackTimeline(
         }
     }
 
-    val canQuickSplit = selectedLocation != null && !loaded.isBusy && (
-        (selectedLocation.trackType == TrackType.VIDEO && !selectedLocation.clip.isStillImage) ||
-            selectedLocation.trackType == TrackType.AUDIO
-        )
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(EditorStudioTokens.TimelineBackground),
     ) {
-        // Slim Studio Timeline Utility Strip (Filters + Quick Split + Zoom)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(EditorStudioTokens.TimelineToolbarHeight)
-                .background(EditorStudioTokens.ChromeBar)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LazyRow(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalEdgeFade(edgeWidth = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items(
-                    items = TimelineTrackFilter.entries,
-                    key = { it.name },
-                ) { item ->
-                    val count = when (item) {
-                        TimelineTrackFilter.ALL -> 0
-                        TimelineTrackFilter.VIDEO -> videoClips.size
-                        TimelineTrackFilter.AUDIO -> audioClips.size
-                        TimelineTrackFilter.OVERLAY -> overlayClips.size
-                        TimelineTrackFilter.TEXT -> textClips.size
-                        TimelineTrackFilter.CAPTIONS -> captionLines.size
-                        TimelineTrackFilter.NEWS -> newsOverlays.size
-                    }
-                    val isSelected = filter == item
-                    val accent = when (item) {
-                        TimelineTrackFilter.ALL -> EditorStudioTokens.TextPrimary
-                        TimelineTrackFilter.VIDEO -> EditorStudioTokens.TrackVideo
-                        TimelineTrackFilter.AUDIO -> EditorStudioTokens.TrackAudio
-                        TimelineTrackFilter.OVERLAY -> EditorStudioTokens.TrackOverlay
-                        TimelineTrackFilter.TEXT -> EditorStudioTokens.TrackText
-                        TimelineTrackFilter.CAPTIONS -> EditorStudioTokens.TrackCaptions
-                        TimelineTrackFilter.NEWS -> EditorStudioTokens.TrackNews
-                    }
-                    Row(
-                        modifier = Modifier
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(
-                                if (isSelected) accent.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated,
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) accent.copy(alpha = 0.8f) else EditorStudioTokens.Hairline,
-                                shape = RoundedCornerShape(4.dp),
-                            )
-                            .clickable(role = Role.Tab) { filter = item }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = item.label,
-                            fontSize = 10.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        if (count > 0) {
-                            Text(
-                                text = count.toString(),
-                                fontSize = 9.sp,
-                                style = MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 10.sp),
-                                color = if (isSelected) accent else EditorStudioTokens.TextMuted,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Quick Split at Playhead
-            Box(
-                modifier = Modifier
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(
-                        if (canQuickSplit) EditorStudioTokens.SelectionGold.copy(alpha = 0.16f) else Color.Transparent,
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (canQuickSplit) EditorStudioTokens.SelectionGold.copy(alpha = 0.6f) else EditorStudioTokens.Hairline,
-                        shape = RoundedCornerShape(4.dp),
-                    )
-                    .alpha(if (canQuickSplit) 1f else 0.35f)
-                    .clickable(enabled = canQuickSplit, role = Role.Button) {
-                        val ms = playheadFlow.value
-                        if (selectedLocation?.trackType == TrackType.AUDIO) {
-                            onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(ms))
-                        } else {
-                            onEvent(EditorEvent.SplitAtPlayhead(ms))
-                        }
-                    }
-                    .padding(horizontal = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCut,
-                        contentDescription = "Split at playhead",
-                        tint = if (canQuickSplit) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextMuted,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = "Split",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (canQuickSplit) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextMuted,
-                        maxLines = 1,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-
-            // Zoom Controls
-            IconButton(
-                onClick = { dpPerSecond = (effectiveDpPerSecond * 0.78f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
-                enabled = effectiveDpPerSecond > minDpPerSecond + 0.05f,
-                modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.ZoomOut,
-                    contentDescription = "Zoom out timeline",
-                    tint = EditorStudioTokens.TextSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Text(
-                text = String.format(Locale.US, "%.1fx", effectiveDpPerSecond / 48f),
-                style = MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 11.sp),
-                color = EditorStudioTokens.TextMuted,
-                maxLines = 1,
-                softWrap = false,
-            )
-            IconButton(
-                onClick = { dpPerSecond = (effectiveDpPerSecond * 1.28f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
-                enabled = effectiveDpPerSecond < maxSafeDpPerSecond - 0.05f,
-                modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.ZoomIn,
-                    contentDescription = "Zoom in timeline",
-                    tint = EditorStudioTokens.TextSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-        HorizontalDivider(color = EditorStudioTokens.Hairline)
-
         // Multi-Track Canvas with Fixed Center Playhead Beam + 2-finger pinch-to-zoom
         val latestDpPerSec by rememberUpdatedState(effectiveDpPerSecond)
         BoxWithConstraints(
@@ -437,100 +239,23 @@ fun EditorMultiTrackTimeline(
                     }
                 },
         ) {
-            val viewportWidthDp = (maxWidth - headerWidth).coerceAtLeast(1.dp)
+            val viewportWidthDp = maxWidth.coerceAtLeast(1.dp)
             val halfViewportDp = viewportWidthDp / 2f
-            val showVideoLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.VIDEO
-            val showAudioLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.AUDIO
-            val showOverlayLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.OVERLAY
-            val showTextLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.TEXT
-            val showCaptionsLane = filter == TimelineTrackFilter.CAPTIONS ||
-                (filter == TimelineTrackFilter.ALL && captionLines.isNotEmpty())
-            val showNewsLane = filter == TimelineTrackFilter.NEWS ||
-                (filter == TimelineTrackFilter.ALL && newsOverlays.isNotEmpty())
+            val showVideoLane = true
+            val showAudioLane = true
+            val showOverlayLane = true
+            val showTextLane = true
+            val showCaptionsLane = true
+            val showNewsLane = true
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(verticalScroll),
             ) {
-                // Fixed left lane icon headers
+                // One shared horizontal scroll area keeps the ruler and every lane aligned.
                 Column(
-                    modifier = Modifier
-                        .width(headerWidth)
-                        .background(EditorStudioTokens.TimelineHeaderBg),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(EditorStudioTokens.TimelineRulerHeight)
-                            .background(EditorStudioTokens.TimelineRulerBg)
-                            .clickable { onEvent(EditorEvent.OpenBeats) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = "Beat markers",
-                            tint = EditorStudioTokens.SelectionGold,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                    if (showVideoLane) {
-                        TimelineLaneHeader(
-                            icon = Icons.Rounded.Videocam,
-                            laneColor = EditorStudioTokens.TrackVideo,
-                            laneHeight = 46.dp,
-                            contentDescription = "Video track",
-                        )
-                    }
-                    if (showAudioLane) {
-                        TimelineLaneHeader(
-                            icon = Icons.Rounded.MusicNote,
-                            laneColor = EditorStudioTokens.TrackAudio,
-                            laneHeight = 32.dp,
-                            contentDescription = "Audio track",
-                        )
-                    }
-                    if (showOverlayLane) {
-                        TimelineLaneHeader(
-                            icon = Icons.Rounded.Layers,
-                            laneColor = EditorStudioTokens.TrackOverlay,
-                            laneHeight = 26.dp,
-                            contentDescription = "Layer track",
-                        )
-                    }
-                    if (showTextLane) {
-                        TimelineLaneHeader(
-                            icon = Icons.Rounded.Title,
-                            laneColor = EditorStudioTokens.TrackText,
-                            laneHeight = 26.dp,
-                            contentDescription = "Text track",
-                        )
-                    }
-                    if (showCaptionsLane) {
-                        TimelineLaneHeader(
-                            icon = Icons.Rounded.Subtitles,
-                            laneColor = EditorStudioTokens.TrackCaptions,
-                            laneHeight = 24.dp,
-                            contentDescription = "Captions track",
-                            onClick = { onEvent(EditorEvent.OpenCaptions) },
-                        )
-                    }
-                    if (showNewsLane) {
-                        TimelineLaneHeader(
-                            icon = Icons.Rounded.Newspaper,
-                            laneColor = EditorStudioTokens.TrackNews,
-                            laneHeight = 24.dp,
-                            contentDescription = "News graphics track",
-                            onClick = { onEvent(EditorEvent.OpenNewsStudio) },
-                        )
-                    }
-                }
-
-                // Shared horizontal scroll container for ruler + all track lanes
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(horizontalScroll),
+                    modifier = Modifier.horizontalScroll(horizontalScroll),
                 ) {
                     // 1. Time Ruler + Beat Marker Diamonds
                     Row(
@@ -835,17 +560,16 @@ fun EditorMultiTrackTimeline(
             }
 
             // Fixed Center Playhead Line Overlay (KineMaster-style crisp vertical red beam)
-            CenterFixedPlayheadBeam(headerWidth = headerWidth)
+            CenterFixedPlayheadBeam()
         }
     }
 }
 
 @Composable
-private fun CenterFixedPlayheadBeam(headerWidth: Dp) {
+private fun CenterFixedPlayheadBeam() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = headerWidth)
             .clipToBounds(),
     ) {
         val capPath = remember { Path() }
@@ -958,44 +682,6 @@ private fun TimeRulerBar(
                         .background(pinColor),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun TimelineLaneHeader(
-    icon: ImageVector,
-    laneColor: Color,
-    laneHeight: Dp,
-    contentDescription: String,
-    onClick: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(laneHeight)
-            .border(width = 0.5.dp, color = EditorStudioTokens.Hairline.copy(alpha = 0.5f))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .fillMaxHeight()
-                .background(laneColor.copy(alpha = 0.85f)),
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = laneColor,
-                modifier = Modifier.size(15.dp),
-            )
         }
     }
 }
