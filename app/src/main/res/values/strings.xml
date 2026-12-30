@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Zygma</string>
+    <string name="app_name">Flora</string>
 
     <!-- Navigation & accessibility -->
     <string name="cd_open_settings">Settings</string>
