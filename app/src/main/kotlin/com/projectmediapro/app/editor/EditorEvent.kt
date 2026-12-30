@@ -22,6 +22,7 @@ import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportContainer
 import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.PreviewQuality
 import com.projectmediapro.core.model.BrushStrokeConfig
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.NewsBrandPreset
@@ -158,6 +159,8 @@ sealed interface EditorEvent {
     data class ApplyKeyframes(val keyframes: List<OverlayKeyframe>) : EditorEvent
     data class AddKeyframeAtPlayhead(val timeMs: Long) : EditorEvent
     data class RemoveKeyframeAtPlayhead(val timeMs: Long) : EditorEvent
+    data class ToggleMarkerAtPlayhead(val timeMs: Long) : EditorEvent
+    data class SetPreviewQuality(val quality: PreviewQuality) : EditorEvent
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
     data class ApplyClipMaskAndAutoCutout(val mask: ClipMaskStack?, val autoCutout: AutoCutoutConfig?) : EditorEvent

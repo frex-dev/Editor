@@ -452,7 +452,7 @@ fun EditorScreen(
     }
 
     // User-draggable timeline share (default 44% so Video + Audio + Overlay + Text are immediately visible)
-    var timelineFraction by rememberSaveable { mutableFloatStateOf(0.44f) }
+    var timelineFraction by rememberSaveable { mutableFloatStateOf(0.32f) }
     var pendingDeletedClipCount by remember { mutableStateOf<Int?>(null) }
     var showSaveTemplateDialog by rememberSaveable { mutableStateOf(false) }
     val currentClipCount = loadedState?.project?.tracks?.sumOf { it.clips.size } ?: 0

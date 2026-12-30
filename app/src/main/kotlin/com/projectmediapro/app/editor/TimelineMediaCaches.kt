@@ -1,6 +1,8 @@
 package com.projectmediapro.app.editor
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -157,6 +159,7 @@ object TimelineMediaCaches {
         filePath: String,
         sampleTimesMs: List<Long>,
         isStillImage: Boolean,
+        context: Context? = null,
     ): Map<Long, ImageBitmap> {
         if (filePath.isBlank() || sampleTimesMs.isEmpty()) return emptyMap()
         val uniqueTimes = sampleTimesMs.distinct()
@@ -175,14 +178,17 @@ object TimelineMediaCaches {
 
         val decoded = withContext(Dispatchers.IO) {
             decodeSemaphore.withPermit {
-                val file = File(filePath)
-                if (!file.isFile || file.length() <= 0L) return@withPermit emptyMap()
+                val isContentUri = filePath.startsWith("content://", ignoreCase = true)
+                if (!isContentUri) {
+                    val file = File(filePath)
+                    if (!file.isFile || file.length() <= 0L) return@withPermit emptyMap()
+                }
                 if (isStillImage) {
-                    val bmp = decodeScaledStillImage(filePath) ?: return@withPermit emptyMap()
+                    val bmp = decodeScaledStillImage(filePath, context) ?: return@withPermit emptyMap()
                     val img = bmp.asImageBitmap()
                     mapOf(0L to img)
                 } else {
-                    decodeVideoThumbnails(filePath, missing)
+                    decodeVideoThumbnails(filePath, missing, context)
                 }
             }
         }
@@ -209,7 +215,7 @@ object TimelineMediaCaches {
      * Computes or returns cached normalized peak amplitudes (`0f..1f`) for [filePath].
      * Never throws; returns an empty array if the file has no audio track or fails decoding.
      */
-    suspend fun loadWaveformPeaks(filePath: String): FloatArray {
+    suspend fun loadWaveformPeaks(filePath: String, context: Context? = null): FloatArray {
         if (filePath.isBlank()) return FloatArray(0)
         synchronized(waveformCache) {
             waveformCache.get(filePath)?.let { return it }
@@ -217,9 +223,12 @@ object TimelineMediaCaches {
         }
         val peaks = withContext(Dispatchers.IO) {
             decodeSemaphore.withPermit {
-                val file = File(filePath)
-                if (!file.isFile || file.length() <= 0L) return@withPermit FloatArray(0)
-                extractWaveformPeaks(filePath, WAVEFORM_BUCKETS)
+                val isContentUri = filePath.startsWith("content://", ignoreCase = true)
+                if (!isContentUri) {
+                    val file = File(filePath)
+                    if (!file.isFile || file.length() <= 0L) return@withPermit FloatArray(0)
+                }
+                extractWaveformPeaks(filePath, WAVEFORM_BUCKETS, context)
             }
         }
         synchronized(waveformCache) {
@@ -237,10 +246,18 @@ object TimelineMediaCaches {
 
     private fun thumbKey(filePath: String, timeMs: Long): String = "$filePath@$timeMs"
 
-    private fun decodeScaledStillImage(filePath: String): Bitmap? {
+    private fun decodeScaledStillImage(filePath: String, context: Context?): Bitmap? {
         return runCatching {
+            val isContentUri = filePath.startsWith("content://", ignoreCase = true)
+            val uri = if (isContentUri) Uri.parse(filePath) else null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(filePath, bounds)
+            if (isContentUri && context != null && uri != null) {
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+            } else {
+                BitmapFactory.decodeFile(filePath, bounds)
+            }
             val w = bounds.outWidth
             val h = bounds.outHeight
             if (w <= 0 || h <= 0) return null
@@ -252,7 +269,13 @@ object TimelineMediaCaches {
                 inSampleSize = inSample
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            val decoded = BitmapFactory.decodeFile(filePath, opts) ?: return null
+            val decoded = if (isContentUri && context != null && uri != null) {
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+            } else {
+                BitmapFactory.decodeFile(filePath, opts)
+            } ?: return null
             if (decoded.width > THUMB_WIDTH_PX * 2 || decoded.height > THUMB_HEIGHT_PX * 2) {
                 val scaled = Bitmap.createScaledBitmap(decoded, THUMB_WIDTH_PX, THUMB_HEIGHT_PX, true)
                 if (scaled !== decoded) decoded.recycle()
@@ -263,11 +286,15 @@ object TimelineMediaCaches {
         }.getOrNull()
     }
 
-    private fun decodeVideoThumbnails(filePath: String, timesMs: List<Long>): Map<Long, ImageBitmap> {
+    private fun decodeVideoThumbnails(filePath: String, timesMs: List<Long>, context: Context?): Map<Long, ImageBitmap> {
         val out = LinkedHashMap<Long, ImageBitmap>(timesMs.size)
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(filePath)
+            if (filePath.startsWith("content://", ignoreCase = true) && context != null) {
+                retriever.setDataSource(context, Uri.parse(filePath))
+            } else {
+                retriever.setDataSource(filePath)
+            }
             for (timeMs in timesMs) {
                 val timeUs = timeMs.coerceAtLeast(0L) * 1_000L
                 val raw: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -316,11 +343,15 @@ object TimelineMediaCaches {
         return out
     }
 
-    private fun extractWaveformPeaks(filePath: String, bucketCount: Int): FloatArray {
+    private fun extractWaveformPeaks(filePath: String, bucketCount: Int, context: Context?): FloatArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(filePath)
+            if (filePath.startsWith("content://", ignoreCase = true) && context != null) {
+                extractor.setDataSource(context, Uri.parse(filePath), null)
+            } else {
+                extractor.setDataSource(filePath)
+            }
             var audioTrackIndex = -1
             var audioFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {

@@ -21,6 +21,12 @@ enum class VideoFilterPreset {
     CRIMSON_MOOD,
     MOODY,
     MATTE,
+    TEAL_ORANGE,
+    SOLAR_GOLD,
+    BLEACH_BYPASS,
+    SEPIA_CLASSIC,
+    TOKYO_NIGHT,
+    PASTEL_SOFT,
 }
 
 @Serializable

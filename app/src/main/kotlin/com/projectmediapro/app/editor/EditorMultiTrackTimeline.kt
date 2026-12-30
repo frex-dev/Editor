@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -271,17 +272,23 @@ fun EditorMultiTrackTimeline(
                                 .width(contentWidthDp)
                                 .fillMaxHeight()
                                 .pointerInput(totalDurationMs, pxPerMs) {
-                                    detectTapGestures { offset ->
-                                        lastUserSeekWallMs[0] = -1_000L
-                                        val rawTargetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
-                                        val snappedMs = if (snapEnabled) {
-                                            val nearestBeat = project.beatMarkers.minByOrNull { abs(it.timeMs - rawTargetMs) }
-                                            if (nearestBeat != null && abs(nearestBeat.timeMs - rawTargetMs) <= 180L) {
-                                                nearestBeat.timeMs
+                                    detectTapGestures(
+                                        onDoubleTap = { offset ->
+                                            val targetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                                            latestOnEvent(EditorEvent.ToggleMarkerAtPlayhead(targetMs))
+                                        },
+                                        onTap = { offset ->
+                                            lastUserSeekWallMs[0] = -1_000L
+                                            val rawTargetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                                            val snappedMs = if (snapEnabled) {
+                                                val nearestBeat = project.beatMarkers.minByOrNull { abs(it.timeMs - rawTargetMs) }
+                                                if (nearestBeat != null && abs(nearestBeat.timeMs - rawTargetMs) <= 180L) {
+                                                    nearestBeat.timeMs
+                                                } else rawTargetMs
                                             } else rawTargetMs
-                                        } else rawTargetMs
-                                        latestOnEvent(EditorEvent.SeekTimeline(snappedMs, isScrubbing = false))
-                                    }
+                                            latestOnEvent(EditorEvent.SeekTimeline(snappedMs, isScrubbing = false))
+                                        },
+                                    )
                                 },
                         ) {
                             TimeRulerBar(
@@ -787,6 +794,7 @@ private fun TimelineFilmstripLayer(
             quantizeMs = 500L,
         )
     }
+    val appContext = LocalContext.current.applicationContext
     val frames by produceState<Map<Long, ImageBitmap>>(
         initialValue = emptyMap(),
         key1 = filePath,
@@ -796,6 +804,7 @@ private fun TimelineFilmstripLayer(
             filePath = filePath,
             sampleTimesMs = sampleTimes,
             isStillImage = isStillImage,
+            context = appContext,
         )
     }
     if (frames.isEmpty()) return
@@ -850,11 +859,12 @@ private fun TimelineWaveformLayer(
     modifier: Modifier = Modifier,
 ) {
     if (filePath.isNullOrBlank()) return
+    val appContext = LocalContext.current.applicationContext
     val fullPeaks by produceState<FloatArray>(
         initialValue = FloatArray(0),
         key1 = filePath,
     ) {
-        value = TimelineMediaCaches.loadWaveformPeaks(filePath)
+        value = TimelineMediaCaches.loadWaveformPeaks(filePath, context = appContext)
     }
     val density = LocalDensity.current
     val clipWidthPx = with(density) { clipWidthDp.toPx() }

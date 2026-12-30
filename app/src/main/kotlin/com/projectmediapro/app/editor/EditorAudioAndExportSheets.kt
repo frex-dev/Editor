@@ -1155,6 +1155,23 @@ internal fun ExportQualitySheet(
             }
         }
 
+        val estBytes = remember(quality, frameRate, bitrate, selectedContainer, totalMs, project.canvasAspect) {
+            val previewProject = project.copy(
+                exportQuality = quality,
+                exportFrameRate = frameRate,
+                exportBitrate = bitrate,
+                exportContainer = selectedContainer,
+            )
+            val spec = com.projectmediapro.app.data.export.ExportResolutionPlanner.plan(previewProject)
+            com.projectmediapro.app.data.export.ExportResolutionPlanner.estimateOutputBytes(spec, totalMs)
+        }
+        val estMb = estBytes / (1024.0 * 1024.0)
+        Text(
+            text = "Estimated size: ${String.format(java.util.Locale.US, "%.1f", estMb)} MB",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

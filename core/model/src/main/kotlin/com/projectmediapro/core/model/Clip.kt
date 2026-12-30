@@ -42,6 +42,9 @@ data class Clip(
     val preservePitch: Boolean = true,
     val brushStroke: BrushStrokeConfig? = null,
     val parentLink: LayerParentLink? = null,
+    val audioPan: Float = 0f,
+    val audioPitchSemitones: Float = 0f,
+    val isReversed: Boolean = false,
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity

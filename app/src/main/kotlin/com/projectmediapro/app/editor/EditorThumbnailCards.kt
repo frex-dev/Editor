@@ -89,6 +89,12 @@ object EditorThumbnailCatalog {
             VideoFilterPreset.NOIR_PUNCH -> Triple(0xFF090D16L, 0xFF374151L, 0xFFE5E7EBL)
             VideoFilterPreset.VINTAGE -> Triple(0xFF57402AL, 0xFF854D0EL, 0xFFFDE68AL)
             VideoFilterPreset.CYBER_NEON -> Triple(0xFF3B0764L, 0xFF0EA5E9L, 0xFFF472B6L)
+            VideoFilterPreset.TEAL_ORANGE -> Triple(0xFF0F766EL, 0xFFEA580CL, 0xFFFDBA74L)
+            VideoFilterPreset.SOLAR_GOLD -> Triple(0xFF92400EL, 0xFFF59E0BL, 0xFFFEF08AL)
+            VideoFilterPreset.BLEACH_BYPASS -> Triple(0xFF1E293BL, 0xFF475569L, 0xFFCBD5E1L)
+            VideoFilterPreset.SEPIA_CLASSIC -> Triple(0xFF451A03L, 0xFF92400EL, 0xFFFDE68AL)
+            VideoFilterPreset.TOKYO_NIGHT -> Triple(0xFF1E1B4BL, 0xFF0284C7L, 0xFFE879F9L)
+            VideoFilterPreset.PASTEL_SOFT -> Triple(0xFF831843L, 0xFF4C1D95L, 0xFFFBCFE8L)
             else -> {
                 val h = preset.name.hashCode()
                 val r = 40 + ((h ushr 16) and 0x7F)

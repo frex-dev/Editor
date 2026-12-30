@@ -280,7 +280,7 @@ fun EditorLandscapeWorkspace(
     val isPlaying by isPlayingFlow.collectAsState()
     // Slightly wider right panel towards the left per Fantom Studio v2 workspace spec
     val rightPaneWidth = (maxWidthDp * 0.28f).coerceIn(192.dp, 268.dp)
-    val clampedTimelineFraction = timelineFraction.coerceIn(0.30f, 0.56f)
+    val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
 
@@ -431,10 +431,10 @@ fun EditorLandscapeWorkspace(
         StudioTimelineResizeBar(
             onDragDeltaPx = { dy ->
                 val deltaFraction = -dy / totalHeightPx.coerceAtLeast(1f)
-                onTimelineFractionChange((clampedTimelineFraction + deltaFraction).coerceIn(0.32f, 0.56f))
+                onTimelineFractionChange((clampedTimelineFraction + deltaFraction).coerceIn(0.24f, 0.64f))
             },
             onStepFraction = { delta ->
-                onTimelineFractionChange((clampedTimelineFraction + delta).coerceIn(0.32f, 0.56f))
+                onTimelineFractionChange((clampedTimelineFraction + delta).coerceIn(0.24f, 0.64f))
             },
         )
 

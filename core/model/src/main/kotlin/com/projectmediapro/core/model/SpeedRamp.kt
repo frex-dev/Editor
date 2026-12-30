@@ -11,6 +11,11 @@ enum class SpeedRampPreset {
     BULLET,
     FLASH_IN,
     JUMP_CUT,
+    CINEMATIC_RAMP,
+    SMOOTH_EASE,
+    SLOW_MO_CURVE,
+    SPEED_UP_RAMP,
+    PULSE_BEAT,
 }
 
 object SpeedRampEvaluator {
@@ -20,6 +25,11 @@ object SpeedRampEvaluator {
     private val BULLET_CURVE = floatArrayOf(1.6f, 1.2f, 0.5f, 0.30f, 0.30f, 0.5f, 1.0f, 1.3f)
     private val FLASH_IN_CURVE = floatArrayOf(2.6f, 2.0f, 1.3f, 0.95f, 0.85f, 0.85f, 0.9f, 1.0f)
     private val JUMP_CUT_CURVE = floatArrayOf(2.0f, 0.55f, 2.0f, 0.55f, 2.0f, 0.55f, 1.8f, 0.7f)
+    private val CINEMATIC_RAMP_CURVE = floatArrayOf(1.0f, 1.4f, 1.8f, 0.5f, 0.4f, 0.5f, 1.5f, 1.0f)
+    private val SMOOTH_EASE_CURVE = floatArrayOf(0.4f, 0.7f, 1.1f, 1.5f, 1.5f, 1.1f, 0.7f, 0.4f)
+    private val SLOW_MO_CURVE_ARRAY = floatArrayOf(1.0f, 0.65f, 0.4f, 0.25f, 0.25f, 0.4f, 0.65f, 1.0f)
+    private val SPEED_UP_RAMP_CURVE = floatArrayOf(0.5f, 0.8f, 1.2f, 1.8f, 2.4f, 3.0f, 3.2f, 2.0f)
+    private val PULSE_BEAT_CURVE = floatArrayOf(1.8f, 0.6f, 1.8f, 0.6f, 2.2f, 0.5f, 2.2f, 0.5f)
 
     fun segmentSpeeds(preset: SpeedRampPreset): FloatArray = when (preset) {
         SpeedRampPreset.NONE -> floatArrayOf(Clip.DEFAULT_PLAYBACK_SPEED)
@@ -28,6 +38,11 @@ object SpeedRampEvaluator {
         SpeedRampPreset.BULLET -> BULLET_CURVE.copyOf()
         SpeedRampPreset.FLASH_IN -> FLASH_IN_CURVE.copyOf()
         SpeedRampPreset.JUMP_CUT -> JUMP_CUT_CURVE.copyOf()
+        SpeedRampPreset.CINEMATIC_RAMP -> CINEMATIC_RAMP_CURVE.copyOf()
+        SpeedRampPreset.SMOOTH_EASE -> SMOOTH_EASE_CURVE.copyOf()
+        SpeedRampPreset.SLOW_MO_CURVE -> SLOW_MO_CURVE_ARRAY.copyOf()
+        SpeedRampPreset.SPEED_UP_RAMP -> SPEED_UP_RAMP_CURVE.copyOf()
+        SpeedRampPreset.PULSE_BEAT -> PULSE_BEAT_CURVE.copyOf()
     }
 
     fun speedAt(

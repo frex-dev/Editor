@@ -1,5 +1,6 @@
 package com.projectmediapro.app.editor
 
+import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.OverlayKeyframe
 
 import androidx.lifecycle.Lifecycle
@@ -410,6 +411,23 @@ class EditorViewModel(
                 val nearest = clip.keyframes.minByOrNull { kotlin.math.abs(it.timeFraction - fraction) } ?: return@launchSerial
                 val remaining = clip.keyframes.filterNot { it === nearest }
                 timelineCoordinator.applyKeyframes(remaining)
+            }
+            is EditorEvent.ToggleMarkerAtPlayhead -> launchSerial {
+                store.transition(keepActiveDialog = true, undoable = true) { project ->
+                    val target = event.timeMs.coerceAtLeast(0L)
+                    val existing = project.beatMarkers.minByOrNull { kotlin.math.abs(it.timeMs - target) }
+                    val updated = if (existing != null && kotlin.math.abs(existing.timeMs - target) <= 220L) {
+                        project.beatMarkers.filterNot { it === existing }
+                    } else {
+                        (project.beatMarkers + BeatMarker(id = "marker_${target}", timeMs = target)).sortedBy { it.timeMs }
+                    }
+                    project.copy(beatMarkers = updated)
+                }
+            }
+            is EditorEvent.SetPreviewQuality -> launchSerial {
+                store.transition(keepActiveDialog = true, undoable = false) { project ->
+                    project.copy(previewQuality = event.quality).takeIf { it != project }
+                }
             }
             is EditorEvent.ApplyClipAnimation -> launchSerial {
                 timelineCoordinator.applyClipAnimation(event.animation)

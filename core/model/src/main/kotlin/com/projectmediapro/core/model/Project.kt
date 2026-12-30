@@ -54,6 +54,13 @@ enum class ExportBitrate {
 }
 
 @Serializable
+enum class PreviewQuality(val scaleFactor: Float, val displayLabel: String) {
+    FULL(1.0f, "Full"),
+    HALF(0.5f, "Half"),
+    QUARTER(0.25f, "Quarter"),
+}
+
+@Serializable
 enum class ExportCodec {
     H264,
     HEVC,
@@ -90,6 +97,7 @@ data class Project(
     val exportBitrate: ExportBitrate = ExportBitrate.STANDARD,
     val exportCodec: ExportCodec = ExportCodec.H264,
     val exportContainer: ExportContainer = ExportContainer.MP4,
+    val previewQuality: PreviewQuality = PreviewQuality.FULL,
     val beatMarkers: List<BeatMarker> = emptyList(),
     val soundReactiveEnabled: Boolean = false,
     val newsOverlays: List<NewsOverlayItem> = emptyList(),

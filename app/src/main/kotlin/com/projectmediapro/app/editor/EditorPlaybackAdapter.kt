@@ -283,7 +283,11 @@ object EditorPlaybackMapper {
         VideoFilterPreset.WARM, VideoFilterPreset.GOLDEN_SUNSET, VideoFilterPreset.DREAMY_GLOW -> StudioLook.WARM
         VideoFilterPreset.COOL -> StudioLook.COOL
         VideoFilterPreset.VIVID -> StudioLook.VIVID
-        VideoFilterPreset.MATTE, VideoFilterPreset.FADE_FILM -> StudioLook.MATTE
+        VideoFilterPreset.MATTE, VideoFilterPreset.FADE_FILM, VideoFilterPreset.PASTEL_SOFT -> StudioLook.MATTE
+        VideoFilterPreset.TEAL_ORANGE, VideoFilterPreset.BLEACH_BYPASS -> StudioLook.CINEMA
+        VideoFilterPreset.SOLAR_GOLD -> StudioLook.WARM
+        VideoFilterPreset.SEPIA_CLASSIC -> StudioLook.VINTAGE
+        VideoFilterPreset.TOKYO_NIGHT -> StudioLook.CYBER_NEON
     }
 
     fun toRainGlassParams(config: RainGlassConfig?): RainGlassParams {
