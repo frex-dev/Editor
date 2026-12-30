@@ -1,3 +1,4 @@
+
 package com.projectmediapro.app.data.media
 
 import com.projectmediapro.core.model.Project
@@ -14,35 +15,65 @@ data class MissingMediaIssue(
 
 object ProjectMediaHealthChecker {
 
-    fun isHealthyMediaFile(file: File?): Boolean = file != null && file.isFile && file.length() > 0L
+    fun isHealthyMediaFile(file: File?): Boolean =
+        file != null && file.isFile && file.length() > 0L
 
-    fun findMissingMedia(project: Project, mediaStorage: ProjectMediaStorage): List<MissingMediaIssue> {
+    fun findMissingMedia(
+        project: Project,
+        mediaStorage: ProjectMediaStorage,
+    ): List<MissingMediaIssue> {
         val issues = mutableListOf<MissingMediaIssue>()
+
         for (track in project.tracks) {
             if (track.type == TrackType.TEXT) continue
+
             for (clip in track.clips) {
-                if (clip.mediaUri.isBlank()) continue
-                if (!mediaStorage.isContentUri(clip.mediaUri) &&     !isHealthyMediaFile(mediaStorage.resolve(clip.mediaUri)) ) {
-                    issues.add(MissingMediaIssue(clip.id, track.type, clip.mediaUri))
+                val mediaUri = clip.mediaUri
+                if (mediaUri.isBlank()) continue
+
+                // External content URIs are not stored inside project media storage.
+                // Keep them as references instead of incorrectly marking them missing.
+                if (mediaStorage.isContentUri(mediaUri)) continue
+
+                if (!isHealthyMediaFile(mediaStorage.resolve(mediaUri))) {
+                    issues.add(
+                        MissingMediaIssue(
+                            clipId = clip.id,
+                            trackType = track.type,
+                            relativePath = mediaUri,
+                        ),
+                    )
                 }
             }
         }
+
         return issues
     }
 
-    fun hasIssues(project: Project, mediaStorage: ProjectMediaStorage): Boolean =
+    fun hasIssues(
+        project: Project,
+        mediaStorage: ProjectMediaStorage,
+    ): Boolean =
         findMissingMedia(project, mediaStorage).isNotEmpty()
 
-    fun removeMissingClips(project: Project, missingClipIds: Set<String>): Project {
+    fun removeMissingClips(
+        project: Project,
+        missingClipIds: Set<String>,
+    ): Project {
         if (missingClipIds.isEmpty()) return project
+
         val cleanedTracks = project.tracks.map { track ->
             val remaining = track.clips.filterNot { it.id in missingClipIds }
+
             when (track.type) {
-                TrackType.VIDEO -> track.copy(clips = TimelineSanitizer.repositionSequential(remaining))
+                TrackType.VIDEO ->
+                    track.copy(clips = TimelineSanitizer.repositionSequential(remaining))
+
                 TrackType.AUDIO, TrackType.OVERLAY, TrackType.TEXT ->
                     track.copy(clips = remaining.sortedBy { it.startTimeMs })
             }
         }
+
         val cleaned = project.copy(tracks = cleanedTracks)
         return cleaned.copy(durationMs = cleaned.timelineDurationMs())
     }
