@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -41,9 +43,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -285,9 +283,8 @@ fun EditorLandscapeWorkspace(
     val isOverlayLayerSelected = selectedTrackType == TrackType.OVERLAY ||
         selectedTrackType == TrackType.TEXT ||
         loaded.selectedNewsOverlayId != null
-    val isPlaying by isPlayingFlow.collectAsState()
     // Slightly wider right panel towards the left per Fantom Studio v2 workspace spec
-    val rightPaneWidth = (maxWidthDp * 0.28f).coerceIn(192.dp, 268.dp)
+    val rightPaneWidth = (maxWidthDp * 0.31f).coerceIn(218.dp, 296.dp)
     val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
@@ -402,33 +399,6 @@ fun EditorLandscapeWorkspace(
                             onPickAudio = onPickAudio,
                             onPickOverlay = onPickOverlay,
                             onSaveAsTemplate = onSaveAsTemplate,
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { onEvent(EditorEvent.TogglePlayPause) },
-                    shape = CircleShape,
-                    color = if (isPlaying) {
-                        EditorStudioTokens.ChromeElevated
-                    } else {
-                        EditorStudioTokens.AccentExport
-                    },
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .size(40.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) {
-                                Icons.Rounded.Pause
-                            } else {
-                                Icons.Rounded.PlayArrow
-                            },
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(23.dp),
                         )
                     }
                 }
@@ -612,154 +582,193 @@ private fun EditorLeftVerticalToolbar(
     val accent = MaterialTheme.colorScheme.primary
     Column(
         modifier = Modifier
-            .width(48.dp)
+            .width(54.dp)
             .fillMaxHeight()
             .background(EditorStudioTokens.ChromeBar)
-            .padding(vertical = 4.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        IconButton(
+        LeftToolbarLabeledAction(
+            label = "Capture",
+            contentDescription = "Capture frame",
+            color = EditorStudioTokens.TextSecondary,
             onClick = onCapture,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-        ) {
+        ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.CameraAlt,
-                contentDescription = "Capture frame",
-                tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(18.dp),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
             )
         }
-        IconButton(
+        LeftToolbarLabeledAction(
+            label = "Settings",
+            contentDescription = "Project settings",
+            color = EditorStudioTokens.TextSecondary,
             onClick = onSettings,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-        ) {
+        ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.Settings,
-                contentDescription = "Project settings",
-                tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(18.dp),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
             )
         }
         if (hasKeyframeTarget) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.14f))
-                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .clickable(onClick = onAddKeyframe),
-                contentAlignment = Alignment.Center,
-            ) {
+            LeftToolbarLabeledAction(
+                label = "+ Key",
+                contentDescription = "Add keyframe",
+                color = accent,
+                highlighted = true,
+                highlightColor = accent,
+                onClick = onAddKeyframe,
+            ) { tint ->
                 KeyframeDiamondSymbol(
                     isAdd = true,
-                    color = accent,
-                    modifier = Modifier.size(20.dp),
+                    color = tint,
+                    modifier = Modifier.size(16.dp),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(EditorStudioTokens.AccentDestructive.copy(alpha = 0.14f))
-                    .border(1.dp, EditorStudioTokens.AccentDestructive.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .clickable(onClick = onRemoveKeyframe),
-                contentAlignment = Alignment.Center,
-            ) {
+            LeftToolbarLabeledAction(
+                label = "− Key",
+                contentDescription = "Remove keyframe",
+                color = EditorStudioTokens.AccentDestructive,
+                highlighted = true,
+                highlightColor = EditorStudioTokens.AccentDestructive,
+                onClick = onRemoveKeyframe,
+            ) { tint ->
                 KeyframeDiamondSymbol(
                     isAdd = false,
-                    color = EditorStudioTokens.AccentDestructive,
-                    modifier = Modifier.size(20.dp),
+                    color = tint,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         } else {
-            IconButton(
-                onClick = onUndo,
+            LeftToolbarLabeledAction(
+                label = "Undo",
+                contentDescription = "Undo",
+                color = if (canUndo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
                 enabled = canUndo,
-                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-            ) {
+                onClick = onUndo,
+            ) { tint ->
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = "Undo",
-                    tint = if (canUndo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
-                    modifier = Modifier.size(18.dp),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
                 )
             }
-            IconButton(
-                onClick = onRedo,
+            LeftToolbarLabeledAction(
+                label = "Redo",
+                contentDescription = "Redo",
+                color = if (canRedo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
                 enabled = canRedo,
-                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-            ) {
+                onClick = onRedo,
+            ) { tint ->
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Redo,
-                    contentDescription = "Redo",
-                    tint = if (canRedo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
-                    modifier = Modifier.size(18.dp),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (topLayersExpanded) accent.copy(alpha = 0.16f) else Color.Transparent)
-                .clickable(onClick = onToggleTopAlign),
-            contentAlignment = Alignment.Center,
-        ) {
+        LeftToolbarLabeledAction(
+            label = "Layers",
+            contentDescription = "Expand layers to top",
+            color = if (topLayersExpanded) accent else EditorStudioTokens.TextSecondary,
+            highlighted = topLayersExpanded,
+            highlightColor = accent,
+            onClick = onToggleTopAlign,
+        ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.VerticalAlignTop,
-                contentDescription = "Expand layers to top",
-                tint = if (topLayersExpanded) accent else EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        IconButton(
-            onClick = onPrev,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipPrevious,
-                contentDescription = "Previous clip or start",
-                tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        IconButton(
-            onClick = onNext,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "Next clip or end",
-                tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (snapEnabled) accent.copy(alpha = 0.16f) else Color.Transparent)
-                .border(
-                    width = if (snapEnabled) 1.dp else 0.dp,
-                    color = if (snapEnabled) accent.copy(alpha = 0.45f) else Color.Transparent,
-                    shape = RoundedCornerShape(8.dp),
-                )
-                .clickable(onClick = onToggleSnap)
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            HorseshoeMagnetSymbol(
-                color = if (snapEnabled) accent else EditorStudioTokens.TextMuted,
+                contentDescription = null,
+                tint = tint,
                 modifier = Modifier.size(16.dp),
             )
-            Text(
-                text = "Snap",
-                fontSize = 8.sp,
-                fontWeight = if (snapEnabled) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (snapEnabled) accent else EditorStudioTokens.TextMuted,
-                maxLines = 1,
+        }
+        LeftToolbarLabeledAction(
+            label = "Prev",
+            contentDescription = "Previous clip or start",
+            color = EditorStudioTokens.TextSecondary,
+            onClick = onPrev,
+        ) { tint ->
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
             )
         }
+        LeftToolbarLabeledAction(
+            label = "Next",
+            contentDescription = "Next clip or end",
+            color = EditorStudioTokens.TextSecondary,
+            onClick = onNext,
+        ) { tint ->
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        LeftToolbarLabeledAction(
+            label = "Snap",
+            contentDescription = if (snapEnabled) "Disable magnetic snapping" else "Enable magnetic snapping",
+            color = if (snapEnabled) accent else EditorStudioTokens.TextMuted,
+            highlighted = snapEnabled,
+            highlightColor = accent,
+            onClick = onToggleSnap,
+        ) { tint ->
+            HorseshoeMagnetSymbol(
+                color = tint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LeftToolbarLabeledAction(
+    label: String,
+    contentDescription: String,
+    color: Color,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    highlightColor: Color = color,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (highlighted) highlightColor.copy(alpha = 0.16f) else Color.Transparent)
+            .border(
+                width = if (highlighted) 1.dp else 0.dp,
+                color = if (highlighted) highlightColor.copy(alpha = 0.45f) else Color.Transparent,
+                shape = RoundedCornerShape(8.dp),
+            )
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        icon(color)
+        Spacer(modifier = Modifier.height(1.dp))
+        Text(
+            text = label,
+            fontSize = 7.5.sp,
+            lineHeight = 9.sp,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

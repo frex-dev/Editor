@@ -13,6 +13,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -455,6 +460,25 @@ fun EditorScreen(
     var timelineFraction by rememberSaveable { mutableFloatStateOf(0.32f) }
     var pendingDeletedClipCount by remember { mutableStateOf<Int?>(null) }
     var showSaveTemplateDialog by rememberSaveable { mutableStateOf(false) }
+    var activeMediaBrowserMode by rememberSaveable { mutableStateOf<MediaBrowserMode?>(null) }
+    var pinnedFolderUris by remember { mutableStateOf(MediaFolderStore.loadTreeUris(context)) }
+    val addFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            val persisted = persistReadPermission(context, treeUri)
+            if (persisted) {
+                MediaFolderStore.addTreeUri(context, treeUri.toString())
+                pinnedFolderUris = MediaFolderStore.loadTreeUris(context)
+            } else {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Could not keep access to that folder. Please choose another folder.",
+                    )
+                }
+            }
+        }
+    }
     val currentClipCount = loadedState?.project?.tracks?.sumOf { it.clips.size } ?: 0
     val currentProjectSnapshot = loadedState?.project
 
@@ -579,13 +603,13 @@ fun EditorScreen(
                                         lastMissingCount = lastMissingCount,
                                         onEvent = dispatchEvent,
                                         onPickVideo = {
-                                            pickVideoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                                            )
+                                            activeMediaBrowserMode = MediaBrowserMode.MAIN_MEDIA
                                         },
                                         onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
-                                        onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
-                                        onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
+                                        onPickOverlay = {
+                                            activeMediaBrowserMode = MediaBrowserMode.LAYER_MEDIA
+                                        },
+                                        onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*", "image/gif")) },
                                         onSaveAsTemplate = { showSaveTemplateDialog = true },
                                     )
                                 }
@@ -659,13 +683,13 @@ fun EditorScreen(
                                                 playheadProvider = { playheadFlow.value },
                                                 onEvent = dispatchEvent,
                                                 onPickVideo = {
-                                                    pickVideoLauncher.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                                                    )
+                                                    activeMediaBrowserMode = MediaBrowserMode.MAIN_MEDIA
                                                 },
                                                 onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
-                                                onPickOverlay = { pickOverlayLauncher.launch(arrayOf("video/*", "image/*")) },
-                                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*")) },
+                                                onPickOverlay = {
+                                                    activeMediaBrowserMode = MediaBrowserMode.LAYER_MEDIA
+                                                },
+                                                onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*", "image/gif")) },
                                             )
                                         }
                                     }
@@ -743,6 +767,48 @@ fun EditorScreen(
                                 )
                             },
                             onDismiss = { showSaveTemplateDialog = false },
+                        )
+                    }
+
+                    val currentBrowserMode = activeMediaBrowserMode
+                    var lastBrowserMode by remember { mutableStateOf(MediaBrowserMode.MAIN_MEDIA) }
+                    if (currentBrowserMode != null) {
+                        lastBrowserMode = currentBrowserMode
+                    }
+                    AnimatedVisibility(
+                        visible = currentBrowserMode != null,
+                        enter = slideInVertically(tween(220)) { it / 10 } + fadeIn(tween(180)),
+                        exit = slideOutVertically(tween(170)) { it / 10 } + fadeOut(tween(150)),
+                    ) {
+                        val mode = lastBrowserMode
+                        EditorMediaBrowser(
+                            mode = mode,
+                            loaded = uiState,
+                            pinnedTreeUris = pinnedFolderUris,
+                            onAddDeviceFolder = { addFolderLauncher.launch(null) },
+                            onRemoveDeviceFolder = { treeUri ->
+                                MediaFolderStore.removeTreeUri(context, treeUri)
+                                pinnedFolderUris = MediaFolderStore.loadTreeUris(context)
+                            },
+                            onOpenSystemPicker = {
+                                activeMediaBrowserMode = null
+                                if (mode == MediaBrowserMode.MAIN_MEDIA) {
+                                    pickVideoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                    )
+                                } else {
+                                    pickOverlayLauncher.launch(arrayOf("video/*", "image/*", "image/gif"))
+                                }
+                            },
+                            onPickDeviceMedia = { uriString ->
+                                if (mode == MediaBrowserMode.MAIN_MEDIA) {
+                                    dispatchEvent(EditorEvent.VideosPicked(listOf(uriString)))
+                                } else {
+                                    dispatchEvent(EditorEvent.OverlayPicked(uriString))
+                                }
+                            },
+                            onEvent = dispatchEvent,
+                            onDismiss = { activeMediaBrowserMode = null },
                         )
                     }
                 }

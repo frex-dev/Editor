@@ -109,55 +109,59 @@ class MorphShapeCanvasRenderer {
         }
 
         // 1. Soft vector drop shadow (canvas-consistent across hardware preview & software export)
-        if (clean.shadowEnabled) {
+        if (clean.shadowEnabled && clean.fillOpacity > 0.05f) {
             val shadowOff = (diameterPx * 0.032f).coerceIn(1.5f, 18f)
             shadowPaint.color = Color.BLACK
-            shadowPaint.alpha = (88f * safeOpacity).roundToInt().coerceIn(0, 255)
+            shadowPaint.alpha = (88f * safeOpacity * clean.fillOpacity).roundToInt().coerceIn(0, 255)
             canvas.save()
             canvas.translate(shadowOff * 0.45f, shadowOff)
             canvas.drawPath(drawPath, shadowPaint)
             canvas.restore()
         }
 
-        // 2. Solid or diagonal LinearGradient fill
+        // 2. Solid or diagonal LinearGradient fill (respecting fillOpacity for transparent shapes)
         val fillArgb = clean.fillColorArgb.toInt()
-        val fillAlpha = ((Color.alpha(fillArgb) / 255f) * safeOpacity * 255f).roundToInt().coerceIn(0, 255)
-        val gradEnd = clean.gradientEndColorArgb
-        if (gradEnd != null && gradEnd != clean.fillColorArgb) {
-            val endArgb = gradEnd.toInt()
-            val shader = if (
-                cachedGradient != null &&
-                abs(cachedGradRadius - radius) < 0.25f &&
-                cachedGradStartArgb == fillArgb &&
-                cachedGradEndArgb == endArgb
-            ) {
-                cachedGradient
-            } else {
-                LinearGradient(
-                    -radius,
-                    -radius,
-                    radius,
-                    radius,
-                    fillArgb,
-                    endArgb,
-                    Shader.TileMode.CLAMP,
-                ).also {
-                    cachedGradient = it
-                    cachedGradRadius = radius
-                    cachedGradStartArgb = fillArgb
-                    cachedGradEndArgb = endArgb
+        val fillAlpha = ((Color.alpha(fillArgb) / 255f) * safeOpacity * clean.fillOpacity * 255f)
+            .roundToInt()
+            .coerceIn(0, 255)
+        if (fillAlpha > 0) {
+            val gradEnd = clean.gradientEndColorArgb
+            if (gradEnd != null && gradEnd != clean.fillColorArgb) {
+                val endArgb = gradEnd.toInt()
+                val shader = if (
+                    cachedGradient != null &&
+                    abs(cachedGradRadius - radius) < 0.25f &&
+                    cachedGradStartArgb == fillArgb &&
+                    cachedGradEndArgb == endArgb
+                ) {
+                    cachedGradient
+                } else {
+                    LinearGradient(
+                        -radius,
+                        -radius,
+                        radius,
+                        radius,
+                        fillArgb,
+                        endArgb,
+                        Shader.TileMode.CLAMP,
+                    ).also {
+                        cachedGradient = it
+                        cachedGradRadius = radius
+                        cachedGradStartArgb = fillArgb
+                        cachedGradEndArgb = endArgb
+                    }
                 }
+                fillPaint.shader = shader
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = fillAlpha
+            } else {
+                fillPaint.shader = null
+                fillPaint.color = fillArgb
+                fillPaint.alpha = fillAlpha
             }
-            fillPaint.shader = shader
-            fillPaint.color = Color.WHITE
-            fillPaint.alpha = fillAlpha
-        } else {
+            canvas.drawPath(drawPath, fillPaint)
             fillPaint.shader = null
-            fillPaint.color = fillArgb
-            fillPaint.alpha = fillAlpha
         }
-        canvas.drawPath(drawPath, fillPaint)
-        fillPaint.shader = null
 
         // 3. Optional crisp stroke outline
         if (strokePx > 0.5f) {
@@ -258,6 +262,11 @@ class MorphShapeCanvasRenderer {
                 width = 1.82f,
                 height = 1.82f,
                 rounding = CornerRounding(radius = 0.42f, smoothing = 0.65f),
+            )
+            MorphShapePreset.RECTANGLE -> RoundedPolygon.rectangle(
+                width = 1.92f,
+                height = 1.92f,
+                rounding = CornerRounding(radius = 0.04f, smoothing = 0.05f),
             )
             MorphShapePreset.PILL -> RoundedPolygon.pill(
                 width = 1.96f,

@@ -191,4 +191,49 @@ class MorphShapeTest {
         assertEquals(shapeCfg.sanitized(), appliedShape.morphShape)
         assertEquals(500L, appliedShape.startTimeMs)
     }
+
+    @Test
+    fun `rectangle preset and fillOpacity sanitize and round-trip cleanly in schema v1 JSON`() {
+        val dirty = MorphShapeConfig(
+            startShape = MorphShapePreset.RECTANGLE,
+            endShape = MorphShapePreset.RECTANGLE,
+            motionMode = MorphMotionMode.STATIC,
+            fillColorArgb = 0xFFDC2626L,
+            gradientEndColorArgb = null,
+            strokeWidthFraction = 0.025f,
+            shadowEnabled = false,
+            fillOpacity = -0.4f,
+        ).sanitized()
+        assertEquals(0f, dirty.fillOpacity, 0.0001f)
+        assertEquals("Transparent Rectangle", dirty.defaultDisplayName())
+
+        val nanOpacity = dirty.copy(fillOpacity = Float.NaN).sanitized()
+        assertEquals(1f, nanOpacity.fillOpacity, 0.0001f)
+        assertEquals("Rectangle", nanOpacity.defaultDisplayName())
+
+        val clampedHigh = dirty.copy(fillOpacity = 2.5f).sanitized()
+        assertEquals(1f, clampedHigh.fillOpacity, 0.0001f)
+
+        val videoClip = Clip(id = "v1", mediaUri = "video.mp4", startTimeMs = 0L, durationMs = 4_000L)
+        val base = Project(
+            id = "p-rect",
+            title = "Rect Test",
+            durationMs = 4_000L,
+            tracks = listOf(Track(id = "t-v", type = TrackType.VIDEO, clips = listOf(videoClip))),
+        )
+        val withRect = OverlayTrackEngine.addMorphShapeClip(
+            project = base,
+            clipId = "rect-1",
+            config = dirty,
+            newTrackId = "t-o",
+            startTimeMs = 0L,
+        )
+        val decoded = ProjectSerializer.deserialize(ProjectSerializer.serialize(withRect))
+        val decodedShape = decoded.overlayClips().single().morphShape
+        assertNotNull(decodedShape)
+        assertEquals(MorphShapePreset.RECTANGLE, decodedShape?.startShape)
+        assertEquals(MorphShapePreset.RECTANGLE, decodedShape?.endShape)
+        assertEquals(0f, decodedShape?.fillOpacity ?: -1f, 0.0001f)
+        assertFalse(decodedShape?.shadowEnabled ?: true)
+    }
 }

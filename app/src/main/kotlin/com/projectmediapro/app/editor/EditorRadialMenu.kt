@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FileUpload
@@ -219,6 +220,10 @@ fun EditorRadialMenu(
                             RadialSubmenuItem("layer_text", "Text", Icons.Rounded.Title, EditorStudioTokens.TrackText, !isBusy) {
                                 activePage = RadialMenuPage.MAIN
                                 onEvent(EditorEvent.OpenAddText)
+                            },
+                            RadialSubmenuItem("layer_shape", "Shape", Icons.Rounded.CropSquare, EditorStudioTokens.SelectionGold, !isBusy) {
+                                activePage = RadialMenuPage.MAIN
+                                onEvent(EditorEvent.OpenAddMorphShape)
                             },
                             RadialSubmenuItem("layer_effects", "Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.TrackOverlay, !isBusy && hasVideo) {
                                 activePage = RadialMenuPage.MAIN

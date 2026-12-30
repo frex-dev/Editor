@@ -25,6 +25,7 @@ enum class MorphShapePreset(val displayLabel: String) {
     SUNBURST("Sunburst"),
     CLOVER("Clover"),
     HEART("Heart"),
+    RECTANGLE("Rectangle"),
 }
 
 /**
@@ -66,6 +67,7 @@ data class MorphShapeConfig(
     val labelText: String = "",
     val labelColorArgb: Long = DEFAULT_LABEL_COLOR_ARGB,
     val shadowEnabled: Boolean = true,
+    val fillOpacity: Float = 1f,
 ) {
     fun sanitized(): MorphShapeConfig {
         val cleanStatic = sanitizeFinite(staticProgress, DEFAULT_STATIC_PROGRESS).coerceIn(0f, 1f)
@@ -73,6 +75,7 @@ data class MorphShapeConfig(
         val cleanSpin = sanitizeFinite(spinDegreesPerSec, 0f).coerceIn(-MAX_SPIN_DEG_PER_SEC, MAX_SPIN_DEG_PER_SEC)
         val cleanStroke = sanitizeFinite(strokeWidthFraction, DEFAULT_STROKE_WIDTH_FRACTION)
             .coerceIn(0f, MAX_STROKE_WIDTH_FRACTION)
+        val cleanFillOpacity = sanitizeFinite(fillOpacity, 1f).coerceIn(0f, 1f)
         val cleanLabel = labelText.replace('\n', ' ').trim().take(MAX_LABEL_LENGTH)
         return copy(
             staticProgress = cleanStatic,
@@ -84,6 +87,7 @@ data class MorphShapeConfig(
             strokeWidthFraction = if (cleanStroke < 0.001f) 0f else cleanStroke,
             labelText = cleanLabel,
             labelColorArgb = normalizeOpaqueColor(labelColorArgb, DEFAULT_LABEL_COLOR_ARGB),
+            fillOpacity = cleanFillOpacity,
         )
     }
 
@@ -92,7 +96,7 @@ data class MorphShapeConfig(
         return if (cleanLabel.isNotEmpty()) {
             cleanLabel.take(MAX_LABEL_LENGTH)
         } else if (startShape == endShape) {
-            startShape.displayLabel
+            if (fillOpacity <= 0.01f) "Transparent ${startShape.displayLabel}" else startShape.displayLabel
         } else {
             "${startShape.displayLabel} → ${endShape.displayLabel}"
         }
@@ -122,6 +126,16 @@ data class MorphShapeConfig(
             0xFFA78BFAL, // Violet
             0xFF111827L, // Charcoal
             0xFFFFFFFFL, // White
+            0xFF000000L, // Black
+            0xFF334155L, // Slate
+            0xFFDC2626L, // Crimson
+            0xFFEA580CL, // Orange
+            0xFFFACC15L, // Gold
+            0xFF84CC16L, // Lime
+            0xFF16A34AL, // Green
+            0xFF0D9488L, // Teal
+            0xFF2563EBL, // Royal Blue
+            0xFF9333EAL, // Purple
         )
 
         val STROKE_SWATCHES: List<Long> = listOf(

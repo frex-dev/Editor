@@ -1,0 +1,1391 @@
+package com.projectmediapro.app.editor
+
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import android.util.LruCache
+import android.util.Size
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PermMedia
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.projectmediapro.core.model.MorphEasing
+import com.projectmediapro.core.model.MorphMotionMode
+import com.projectmediapro.core.model.MorphShapeConfig
+import com.projectmediapro.core.model.MorphShapePreset
+import com.projectmediapro.core.model.overlayClips
+import com.projectmediapro.core.model.videoClips
+import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Target track context for the in-app KineMaster-inspired 6x4 Media Browser.
+ */
+enum class MediaBrowserMode(val title: String, val badge: String) {
+    MAIN_MEDIA("Media Browser", "MEDIA"),
+    LAYER_MEDIA("Layer Media", "LAYER"),
+}
+
+/**
+ * Pure, unit-testable representation of an item inside the built-in `Flora Assets` folder.
+ */
+sealed class FloraAssetItem(
+    val id: String,
+    val title: String,
+) {
+    /** Real transparent rectangular PNG image asset (supported on both main track and layers). */
+    data object TransparentImage : FloraAssetItem(
+        id = "flora_transparent_image",
+        title = "Transparent",
+    )
+
+    /** Modifiable transparent rectangular shape layer (color, opacity, shape, and stroke editable). */
+    data class EditableShape(
+        val assetId: String,
+        val label: String,
+        val config: MorphShapeConfig,
+        val isTransparentPreview: Boolean = false,
+    ) : FloraAssetItem(
+        id = assetId,
+        title = label,
+    )
+
+    /** Solid-color rectangular image asset (used when inserting into the main video track). */
+    data class SolidColorRect(
+        val assetId: String,
+        val label: String,
+        val colorArgb: Long,
+    ) : FloraAssetItem(
+        id = assetId,
+        title = label,
+    )
+
+    /** Shortcut opening the full Shape Studio editor. */
+    data object CustomShape : FloraAssetItem(
+        id = "flora_custom_shape",
+        title = "Custom Shape",
+    )
+}
+
+/**
+ * Built-in first folder (`Flora Assets`) guaranteed to appear at index 0 in both `Media` and
+ * `Layer → Media` browsers with zero runtime storage permissions.
+ */
+object FloraAssetsCatalog {
+    const val FOLDER_ID = "__flora_assets__"
+    const val FOLDER_NAME = "Flora Assets"
+    const val PROJECT_MEDIA_FOLDER_ID = "__project_media__"
+    const val PROJECT_MEDIA_FOLDER_NAME = "Project Media"
+    const val ADD_FOLDER_ID = "__add_folder__"
+
+    const val GRID_COLUMNS = 6
+    const val VISIBLE_ROWS = 4
+
+    data class SwatchSpec(val slug: String, val name: String, val colorArgb: Long)
+
+    val SOLID_COLOR_RECTANGLES: List<SwatchSpec> = listOf(
+        SwatchSpec("black", "Black", 0xFF000000L),
+        SwatchSpec("white", "White", 0xFFFFFFFFL),
+        SwatchSpec("charcoal", "Charcoal", 0xFF111827L),
+        SwatchSpec("slate", "Slate", 0xFF334155L),
+        SwatchSpec("crimson", "Crimson", 0xFFDC2626L),
+        SwatchSpec("rose", "Rose", 0xFFF472B6L),
+        SwatchSpec("coral", "Coral", 0xFFFB7185L),
+        SwatchSpec("orange", "Orange", 0xFFEA580CL),
+        SwatchSpec("amber", "Amber", 0xFFFBBF24L),
+        SwatchSpec("gold", "Gold", 0xFFFACC15L),
+        SwatchSpec("lime", "Lime", 0xFF84CC16L),
+        SwatchSpec("emerald", "Emerald", 0xFF34D399L),
+        SwatchSpec("green", "Green", 0xFF16A34AL),
+        SwatchSpec("teal", "Teal", 0xFF0D9488L),
+        SwatchSpec("cyan", "Cyan", 0xFF38BDF8L),
+        SwatchSpec("royal_blue", "Royal Blue", 0xFF2563EBL),
+        SwatchSpec("indigo", "Indigo", 0xFF818CF8L),
+        SwatchSpec("purple", "Purple", 0xFF9333EAL),
+    )
+
+    fun itemsFor(mode: MediaBrowserMode): List<FloraAssetItem> = buildList {
+        add(FloraAssetItem.TransparentImage)
+        if (mode == MediaBrowserMode.LAYER_MEDIA) {
+            add(
+                FloraAssetItem.EditableShape(
+                    assetId = "flora_shape_transparent_rect",
+                    label = "Clear Shape",
+                    config = MorphShapeConfig(
+                        startShape = MorphShapePreset.RECTANGLE,
+                        endShape = MorphShapePreset.RECTANGLE,
+                        motionMode = MorphMotionMode.STATIC,
+                        easing = MorphEasing.LINEAR,
+                        staticProgress = 0f,
+                        spinDegreesPerSec = 0f,
+                        fillColorArgb = 0xFFFFFFFFL,
+                        gradientEndColorArgb = null,
+                        strokeColorArgb = 0xFFFFFFFFL,
+                        strokeWidthFraction = 0.025f,
+                        shadowEnabled = false,
+                        fillOpacity = 0f,
+                    ).sanitized(),
+                    isTransparentPreview = true,
+                ),
+            )
+            for (swatch in SOLID_COLOR_RECTANGLES) {
+                add(
+                    FloraAssetItem.EditableShape(
+                        assetId = "flora_shape_${swatch.slug}",
+                        label = swatch.name,
+                        config = MorphShapeConfig(
+                            startShape = MorphShapePreset.RECTANGLE,
+                            endShape = MorphShapePreset.RECTANGLE,
+                            motionMode = MorphMotionMode.STATIC,
+                            easing = MorphEasing.LINEAR,
+                            staticProgress = 0f,
+                            spinDegreesPerSec = 0f,
+                            fillColorArgb = swatch.colorArgb,
+                            gradientEndColorArgb = null,
+                            strokeColorArgb = 0xFFFFFFFFL,
+                            strokeWidthFraction = 0f,
+                            shadowEnabled = false,
+                            fillOpacity = 1f,
+                        ).sanitized(),
+                    ),
+                )
+            }
+            add(FloraAssetItem.CustomShape)
+        } else {
+            for (swatch in SOLID_COLOR_RECTANGLES) {
+                add(
+                    FloraAssetItem.SolidColorRect(
+                        assetId = "flora_rect_${swatch.slug}",
+                        label = swatch.name,
+                        colorArgb = swatch.colorArgb,
+                    ),
+                )
+            }
+            add(FloraAssetItem.CustomShape)
+        }
+    }
+
+    /**
+     * Pure helper guaranteeing `Flora Assets` is always folder #1 and `Project Media` is #2
+     * when present, followed by user-pinned folders sorted by display name.
+     */
+    fun buildOrderedFolders(
+        pinnedFolders: List<MediaFolderEntry>,
+        projectMediaCount: Int,
+        floraItemCount: Int,
+    ): List<MediaFolderEntry> = buildList {
+        add(
+            MediaFolderEntry(
+                id = FOLDER_ID,
+                name = FOLDER_NAME,
+                itemCount = floraItemCount,
+                kind = MediaFolderKind.FLORA_ASSETS,
+            ),
+        )
+        add(
+            MediaFolderEntry(
+                id = PROJECT_MEDIA_FOLDER_ID,
+                name = PROJECT_MEDIA_FOLDER_NAME,
+                itemCount = projectMediaCount,
+                kind = MediaFolderKind.PROJECT_MEDIA,
+            ),
+        )
+        addAll(pinnedFolders.sortedBy { it.name.lowercase(Locale.US) })
+    }
+}
+
+enum class MediaFolderKind {
+    FLORA_ASSETS,
+    PROJECT_MEDIA,
+    SAF_TREE,
+}
+
+data class MediaFolderEntry(
+    val id: String,
+    val name: String,
+    val itemCount: Int,
+    val kind: MediaFolderKind,
+    val treeUri: String? = null,
+    val folderDocumentUri: String? = null,
+    val previewUri: String? = null,
+    val previewIsVideo: Boolean = false,
+)
+
+data class MediaBrowserItem(
+    val id: String,
+    val uri: String,
+    val previewUri: String = uri,
+    val displayName: String,
+    val isVideo: Boolean,
+    val isGif: Boolean = false,
+    val sourceDurationMs: Long = 0L,
+    val isProjectMedia: Boolean = false,
+)
+
+/**
+ * Local `SharedPreferences` store for user-pinned SAF document tree URIs so device folders
+ * appear natively inside the 6x4 in-app browser with zero extra manifest permissions.
+ */
+object MediaFolderStore {
+    private const val PREFS_NAME = "flora_media_folders"
+    private const val KEY_TREE_URIS = "pinned_tree_uris"
+
+    fun loadTreeUris(context: Context): List<String> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty()
+        return raw.filter { it.isNotBlank() }.sorted()
+    }
+
+    fun addTreeUri(context: Context, treeUri: String) {
+        if (treeUri.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty().toMutableSet()
+        updated.add(treeUri)
+        prefs.edit().putStringSet(KEY_TREE_URIS, updated).apply()
+    }
+
+    fun removeTreeUri(context: Context, treeUri: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty().toMutableSet()
+        updated.remove(treeUri)
+        prefs.edit().putStringSet(KEY_TREE_URIS, updated).apply()
+    }
+}
+
+private object BrowserThumbCache {
+    private val cache = LruCache<String, ImageBitmap>(120)
+
+    fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        synchronized(cache) { cache.put(key, bitmap) }
+    }
+}
+
+private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "mkv", "webm", "m4v", "3gp", "avi")
+private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
+
+/**
+ * Full-screen KineMaster-inspired dark in-app media browser displaying folders in a crisp
+ * 6-column x 4-row landscape grid, with `Flora Assets` pinned as folder #1.
+ */
+@Composable
+fun EditorMediaBrowser(
+    mode: MediaBrowserMode,
+    loaded: EditorUiState.Loaded,
+    pinnedTreeUris: List<String>,
+    onAddDeviceFolder: () -> Unit,
+    onRemoveDeviceFolder: (treeUri: String) -> Unit,
+    onOpenSystemPicker: () -> Unit,
+    onPickDeviceMedia: (uri: String) -> Unit,
+    onEvent: (EditorEvent) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
+    var selectedFolder by remember { mutableStateOf<MediaFolderEntry?>(null) }
+    var manageFolders by rememberSaveable { mutableStateOf(false) }
+
+    val floraItems = remember(mode) { FloraAssetsCatalog.itemsFor(mode) }
+
+    val projectMediaItems = remember(loaded.project, loaded.clipFilePaths, loaded.overlayFilePaths) {
+        buildProjectMediaItems(loaded)
+    }
+
+    val safFolders by produceState<List<MediaFolderEntry>>(
+        initialValue = emptyList(),
+        context,
+        pinnedTreeUris,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            scanPinnedTreeFolders(context.contentResolver, pinnedTreeUris)
+        }
+    }
+
+    val orderedFolders = remember(safFolders, projectMediaItems.size, floraItems.size) {
+        FloraAssetsCatalog.buildOrderedFolders(
+            pinnedFolders = safFolders,
+            projectMediaCount = projectMediaItems.size,
+            floraItemCount = floraItems.size,
+        )
+    }
+
+    // Keep folder media list updated when a SAF folder is open.
+    val openFolderItems by produceState<List<MediaBrowserItem>>(
+        initialValue = emptyList(),
+        selectedFolder?.id,
+        projectMediaItems,
+    ) {
+        val folder = selectedFolder
+        value = when {
+            folder == null -> emptyList()
+            folder.kind == MediaFolderKind.PROJECT_MEDIA -> projectMediaItems
+            folder.kind == MediaFolderKind.SAF_TREE && folder.treeUri != null && folder.folderDocumentUri != null -> {
+                withContext(Dispatchers.IO) {
+                    listMediaInSafFolder(
+                        resolver = context.contentResolver,
+                        treeUriString = folder.treeUri,
+                        documentUriString = folder.folderDocumentUri,
+                    )
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    // Reset selection if a pinned folder was removed.
+    LaunchedEffect(orderedFolders, selectedFolder?.id) {
+        val currentId = selectedFolder?.id ?: return@LaunchedEffect
+        if (orderedFolders.none { it.id == currentId }) {
+            selectedFolder = null
+        }
+    }
+
+    BackHandler(enabled = true) {
+        if (selectedFolder != null) {
+            selectedFolder = null
+        } else {
+            onDismiss()
+        }
+    }
+
+    Surface(
+        color = EditorStudioTokens.PreviewVoid,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Compact landscape header bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .background(EditorStudioTokens.ChromeBar)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        if (selectedFolder != null) {
+                            selectedFolder = null
+                        } else {
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = if (selectedFolder != null) "Back to folders" else "Close media browser",
+                        tint = EditorStudioTokens.TextPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(accent.copy(alpha = 0.18f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = mode.badge,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = selectedFolder?.name ?: mode.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EditorStudioTokens.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selectedFolder == null && pinnedTreeUris.isNotEmpty()) {
+                    CompactBrowserActionChip(
+                        label = if (manageFolders) "Done" else "Manage",
+                        icon = if (manageFolders) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
+                        tint = if (manageFolders) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TextSecondary,
+                        onClick = { manageFolders = !manageFolders },
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                CompactBrowserActionChip(
+                    label = "+ Folder",
+                    icon = Icons.Rounded.CreateNewFolder,
+                    tint = accent,
+                    onClick = onAddDeviceFolder,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                CompactBrowserActionChip(
+                    label = "Device",
+                    icon = Icons.Rounded.PermMedia,
+                    tint = EditorStudioTokens.TextPrimary,
+                    onClick = onOpenSystemPicker,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = EditorStudioTokens.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            HorizontalDivider(color = EditorStudioTokens.Hairline)
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                val horizontalPad = 8.dp
+                val verticalPad = 6.dp
+                val spacing = 6.dp
+                val usableHeight = (maxHeight - verticalPad * 2 - spacing * (FloraAssetsCatalog.VISIBLE_ROWS - 1))
+                    .coerceAtLeast(160.dp)
+                val rowHeight = (usableHeight / FloraAssetsCatalog.VISIBLE_ROWS).coerceIn(58.dp, 120.dp)
+
+                val currentFolder = selectedFolder
+                when {
+                    currentFolder == null -> {
+                        // 6 columns x 4 rows folder grid inside the app interface
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(FloraAssetsCatalog.GRID_COLUMNS),
+                            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+                            horizontalArrangement = Arrangement.spacedBy(spacing),
+                            verticalArrangement = Arrangement.spacedBy(spacing),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(
+                                items = orderedFolders,
+                                key = { it.id },
+                            ) { folder ->
+                                val canRemove = manageFolders && folder.kind == MediaFolderKind.SAF_TREE && folder.treeUri != null
+                                BrowserFolderTile(
+                                    folder = folder,
+                                    rowHeight = rowHeight,
+                                    accent = accent,
+                                    showRemoveBadge = canRemove,
+                                    onClick = {
+                                        if (canRemove && folder.treeUri != null) {
+                                            onRemoveDeviceFolder(folder.treeUri)
+                                        } else {
+                                            manageFolders = false
+                                            selectedFolder = folder
+                                        }
+                                    },
+                                )
+                            }
+                            item(key = FloraAssetsCatalog.ADD_FOLDER_ID) {
+                                AddFolderTile(
+                                    rowHeight = rowHeight,
+                                    accent = accent,
+                                    onClick = onAddDeviceFolder,
+                                )
+                            }
+                        }
+                    }
+
+                    currentFolder.kind == MediaFolderKind.FLORA_ASSETS -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(FloraAssetsCatalog.GRID_COLUMNS),
+                            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+                            horizontalArrangement = Arrangement.spacedBy(spacing),
+                            verticalArrangement = Arrangement.spacedBy(spacing),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(
+                                items = floraItems,
+                                key = { it.id },
+                            ) { item ->
+                                FloraAssetTile(
+                                    item = item,
+                                    rowHeight = rowHeight,
+                                    accent = accent,
+                                    onClick = {
+                                        val asOverlay = mode == MediaBrowserMode.LAYER_MEDIA
+                                        when (item) {
+                                            FloraAssetItem.TransparentImage -> {
+                                                onEvent(
+                                                    EditorEvent.AddFloraImageAsset(
+                                                        displayName = "Transparent Rect",
+                                                        fillColorArgb = 0x000000L,
+                                                        fillOpacity = 0f,
+                                                        asOverlay = asOverlay,
+                                                    ),
+                                                )
+                                                onDismiss()
+                                            }
+                                            is FloraAssetItem.EditableShape -> {
+                                                onEvent(
+                                                    EditorEvent.ApplyMorphShape(
+                                                        config = item.config,
+                                                        clipId = null,
+                                                    ),
+                                                )
+                                                onDismiss()
+                                            }
+                                            is FloraAssetItem.SolidColorRect -> {
+                                                onEvent(
+                                                    EditorEvent.AddFloraImageAsset(
+                                                        displayName = "${item.label} Rect",
+                                                        fillColorArgb = item.colorArgb,
+                                                        fillOpacity = 1f,
+                                                        asOverlay = asOverlay,
+                                                    ),
+                                                )
+                                                onDismiss()
+                                            }
+                                            FloraAssetItem.CustomShape -> {
+                                                onDismiss()
+                                                onEvent(EditorEvent.OpenAddMorphShape)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        if (openFolderItems.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = EditorStudioTokens.TextMuted,
+                                        modifier = Modifier.size(34.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (currentFolder.kind == MediaFolderKind.PROJECT_MEDIA) {
+                                            "No media in this project yet."
+                                        } else {
+                                            "No supported videos, images, or GIFs in this folder."
+                                        },
+                                        fontSize = 12.sp,
+                                        color = EditorStudioTokens.TextSecondary,
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(FloraAssetsCatalog.GRID_COLUMNS),
+                                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+                                horizontalArrangement = Arrangement.spacedBy(spacing),
+                                verticalArrangement = Arrangement.spacedBy(spacing),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                items(
+                                    items = openFolderItems,
+                                    key = { it.id },
+                                ) { media ->
+                                    BrowserMediaItemTile(
+                                        item = media,
+                                        rowHeight = rowHeight,
+                                        accent = accent,
+                                        onClick = {
+                                            if (media.isProjectMedia) {
+                                                onEvent(
+                                                    EditorEvent.ReuseProjectMedia(
+                                                        mediaUri = media.uri,
+                                                        displayName = media.displayName,
+                                                        isVideo = media.isVideo,
+                                                        sourceDurationMs = media.sourceDurationMs,
+                                                        asOverlay = mode == MediaBrowserMode.LAYER_MEDIA,
+                                                    ),
+                                                )
+                                            } else {
+                                                onPickDeviceMedia(media.uri)
+                                            }
+                                            onDismiss()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactBrowserActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(EditorStudioTokens.ChromeElevated)
+            .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun BrowserFolderTile(
+    folder: MediaFolderEntry,
+    rowHeight: Dp,
+    accent: Color,
+    showRemoveBadge: Boolean,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val previewBitmap by produceState<ImageBitmap?>(initialValue = null, folder.previewUri, folder.previewIsVideo) {
+        val uri = folder.previewUri ?: return@produceState
+        value = withContext(Dispatchers.IO) {
+            loadBrowserThumbnail(context, uri, folder.previewIsVideo)
+        }
+    }
+
+    val isFlora = folder.kind == MediaFolderKind.FLORA_ASSETS
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(EditorStudioTokens.ChromeElevated)
+            .border(
+                width = 1.dp,
+                color = when {
+                    showRemoveBadge -> EditorStudioTokens.AccentDestructive.copy(alpha = 0.7f)
+                    isFlora -> accent.copy(alpha = 0.6f)
+                    else -> EditorStudioTokens.Hairline
+                },
+                shape = RoundedCornerShape(8.dp),
+            )
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(if (isFlora) Color(0xFF14171F) else Color(0xFF101216)),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                isFlora -> {
+                    FloraFolderPreviewCollage(modifier = Modifier.fillMaxSize().padding(4.dp))
+                }
+                previewBitmap != null -> {
+                    previewBitmap?.let { bmp ->
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                else -> {
+                    Icon(
+                        imageVector = if (folder.kind == MediaFolderKind.PROJECT_MEDIA) {
+                            Icons.Rounded.PermMedia
+                        } else {
+                            Icons.Rounded.Folder
+                        },
+                        contentDescription = null,
+                        tint = if (folder.kind == MediaFolderKind.PROJECT_MEDIA) accent else EditorStudioTokens.TextMuted,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            if (folder.itemCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = folder.itemCount.toString(),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (showRemoveBadge) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(EditorStudioTokens.AccentDestructive),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove folder",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            text = folder.name,
+            fontSize = 9.5.sp,
+            lineHeight = 11.sp,
+            fontWeight = if (isFlora) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isFlora) accent else EditorStudioTokens.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(EditorStudioTokens.ChromeBar)
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun FloraFolderPreviewCollage(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+                .clip(RoundedCornerShape(3.dp)),
+        ) {
+            CheckerboardCanvas(modifier = Modifier.fillMaxSize())
+        }
+        Column(
+            modifier = Modifier.weight(1f).fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFFDC2626)),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFF38BDF8)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddFolderTile(
+    rowHeight: Dp,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(EditorStudioTokens.ChromePanel)
+            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = "Add folder",
+            tint = accent,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Add Folder",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun FloraAssetTile(
+    item: FloraAssetItem,
+    rowHeight: Dp,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(EditorStudioTokens.ChromeElevated)
+            .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (item) {
+                FloraAssetItem.TransparentImage -> {
+                    CheckerboardCanvas(modifier = Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp)
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(3.dp)),
+                    )
+                }
+                is FloraAssetItem.EditableShape -> {
+                    if (item.isTransparentPreview) {
+                        CheckerboardCanvas(modifier = Modifier.fillMaxSize())
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(7.dp)
+                                .border(1.5.dp, Color.White, RoundedCornerShape(3.dp)),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(item.config.fillColorArgb.toInt())),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = "SHAPE",
+                            fontSize = 6.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                is FloraAssetItem.SolidColorRect -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(item.colorArgb.toInt())),
+                    )
+                }
+                FloraAssetItem.CustomShape -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.Category,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = item.title,
+            fontSize = 9.5.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = EditorStudioTokens.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(EditorStudioTokens.ChromeBar)
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun BrowserMediaItemTile(
+    item: MediaBrowserItem,
+    rowHeight: Dp,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val thumb by produceState<ImageBitmap?>(initialValue = null, item.previewUri, item.isVideo) {
+        value = withContext(Dispatchers.IO) {
+            loadBrowserThumbnail(context, item.previewUri, item.isVideo)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(EditorStudioTokens.ChromeElevated)
+            .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(Color(0xFF101216)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val thumbBmp = thumb
+            if (thumbBmp != null) {
+                Image(
+                    bitmap = thumbBmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Image,
+                    contentDescription = null,
+                    tint = EditorStudioTokens.TextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            val badgeText = when {
+                item.isVideo && item.sourceDurationMs > 0L -> formatShortDuration(item.sourceDurationMs)
+                item.isVideo -> "VID"
+                item.isGif -> "GIF"
+                else -> "IMG"
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = badgeText,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (item.isGif) accent else Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            text = item.displayName,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            color = EditorStudioTokens.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(EditorStudioTokens.ChromeBar)
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun CheckerboardCanvas(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val cell = 6.dp.toPx()
+        val cols = (size.width / cell).toInt() + 1
+        val rows = (size.height / cell).toInt() + 1
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val light = (r + c) % 2 == 0
+                drawRect(
+                    color = if (light) Color(0xFF3A3E49) else Color(0xFF1F222A),
+                    topLeft = Offset(c * cell, r * cell),
+                    size = ComposeSize(cell, cell),
+                )
+            }
+        }
+    }
+}
+
+private fun formatShortDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", min, sec)
+}
+
+private fun buildProjectMediaItems(loaded: EditorUiState.Loaded): List<MediaBrowserItem> {
+    val seen = LinkedHashSet<String>()
+    val out = ArrayList<MediaBrowserItem>()
+    val allClips = loaded.project.videoClips() + loaded.project.overlayClips()
+    for (clip in allClips) {
+        if (clip.isMorphShape || clip.isBrushStroke) continue
+        val uri = clip.mediaUri
+        if (uri.isBlank() || !seen.add(uri)) continue
+        val name = clip.displayName.ifBlank { uri.substringAfterLast('/').ifBlank { "Media" } }
+        val isGif = name.endsWith(".gif", ignoreCase = true) || uri.endsWith(".gif", ignoreCase = true)
+        val resolvedPreview = loaded.clipFilePaths[clip.id]
+            ?: loaded.overlayFilePaths[clip.id]
+            ?: uri
+        out.add(
+            MediaBrowserItem(
+                id = "proj_${uri.hashCode()}",
+                uri = uri,
+                previewUri = resolvedPreview,
+                displayName = name,
+                isVideo = clip.isVideo,
+                isGif = isGif,
+                sourceDurationMs = clip.sourceDurationMs.takeIf { it > 0L } ?: clip.durationMs,
+                isProjectMedia = true,
+            ),
+        )
+    }
+    return out
+}
+
+private fun scanPinnedTreeFolders(
+    resolver: ContentResolver,
+    treeUris: List<String>,
+): List<MediaFolderEntry> {
+    val result = ArrayList<MediaFolderEntry>()
+    val visited = HashSet<String>()
+    for (treeUriString in treeUris) {
+        val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: continue
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: continue
+        val rootName = queryDocumentName(resolver, treeUri, rootDocId)
+            ?: treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { "Folder" }
+            ?: "Folder"
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        val queue = ArrayDeque<Triple<String, String, Int>>()
+        queue.add(Triple(rootDocId, rootName, 0))
+        while (queue.isNotEmpty() && result.size < 48) {
+            val (docId, folderName, depth) = queue.removeFirst()
+            val visitKey = "$treeUriString|$docId"
+            if (!visited.add(visitKey)) continue
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            var mediaCount = 0
+            var firstPreviewUri: String? = null
+            var firstPreviewIsVideo = false
+            try {
+                resolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (cursor.moveToNext()) {
+                        val childId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else ""
+                        val childName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val childMime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                        if (childId.isEmpty()) continue
+                        if (childMime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < 2 && !childName.startsWith(".")) {
+                                queue.add(Triple(childId, childName.ifBlank { "Subfolder" }, depth + 1))
+                            }
+                        } else {
+                            val isVid = isVideoMedia(childMime, childName)
+                            val isImg = isImageMedia(childMime, childName)
+                            if (isVid || isImg) {
+                                mediaCount++
+                                if (firstPreviewUri == null) {
+                                    firstPreviewUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
+                                    firstPreviewIsVideo = isVid
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: RuntimeException) {
+                continue
+            }
+            if (mediaCount > 0 || depth == 0) {
+                val docUri = if (depth == 0) rootDocUri else DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                result.add(
+                    MediaFolderEntry(
+                        id = "saf_${visitKey.hashCode()}",
+                        name = folderName,
+                        itemCount = mediaCount,
+                        kind = MediaFolderKind.SAF_TREE,
+                        treeUri = treeUriString,
+                        folderDocumentUri = docUri.toString(),
+                        previewUri = firstPreviewUri,
+                        previewIsVideo = firstPreviewIsVideo,
+                    ),
+                )
+            }
+        }
+    }
+    return result
+}
+
+private fun listMediaInSafFolder(
+    resolver: ContentResolver,
+    treeUriString: String,
+    documentUriString: String,
+): List<MediaBrowserItem> {
+    val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return emptyList()
+    val docUri = runCatching { Uri.parse(documentUriString) }.getOrNull() ?: return emptyList()
+    val docId = runCatching { DocumentsContract.getDocumentId(docUri) }.getOrNull()
+        ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+        ?: return emptyList()
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+    val items = ArrayList<MediaBrowserItem>()
+    try {
+        resolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            ),
+            null,
+            null,
+            "${DocumentsContract.Document.COLUMN_LAST_MODIFIED} DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val childId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else ""
+                val childName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                val childMime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                if (childId.isEmpty() || childMime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                val isVid = isVideoMedia(childMime, childName)
+                val isImg = isImageMedia(childMime, childName)
+                if (!isVid && !isImg) continue
+                val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
+                val isGif = childMime.equals("image/gif", ignoreCase = true) ||
+                    childName.endsWith(".gif", ignoreCase = true)
+                items.add(
+                    MediaBrowserItem(
+                        id = "doc_${childId.hashCode()}",
+                        uri = itemUri,
+                        displayName = childName.ifBlank { if (isVid) "Video" else "Image" },
+                        isVideo = isVid,
+                        isGif = isGif,
+                    ),
+                )
+            }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: RuntimeException) {
+        return emptyList()
+    }
+    return items
+}
+
+private fun queryDocumentName(resolver: ContentResolver, treeUri: Uri, docId: String): String? {
+    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+    return try {
+        resolver.query(
+            docUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val idx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            if (idx >= 0) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+        }
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
+private fun isVideoMedia(mime: String, name: String): Boolean {
+    if (mime.startsWith("video/", ignoreCase = true)) return true
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+    return ext in VIDEO_EXTENSIONS
+}
+
+private fun isImageMedia(mime: String, name: String): Boolean {
+    if (mime.startsWith("image/", ignoreCase = true)) return true
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+    return ext in IMAGE_EXTENSIONS
+}
+
+private fun loadBrowserThumbnail(
+    context: Context,
+    mediaRef: String,
+    isVideo: Boolean,
+): ImageBitmap? {
+    val cacheKey = "$mediaRef|$isVideo"
+    val cached = BrowserThumbCache.get(cacheKey)
+    if (cached != null) return cached
+    val bitmap: Bitmap? = try {
+        if (mediaRef.startsWith("content://", ignoreCase = true)) {
+            val uri = Uri.parse(mediaRef)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { context.contentResolver.loadThumbnail(uri, Size(240, 160), null) }.getOrNull()
+            } else {
+                null
+            } ?: if (isVideo) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, uri)
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+                }
+            }
+        } else {
+            val file = File(mediaRef)
+            if (!file.isFile) {
+                null
+            } else if (isVideo) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } else {
+                BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })
+            }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Throwable) {
+        null
+    }
+    val imageBitmap = bitmap?.asImageBitmap() ?: return null
+    BrowserThumbCache.put(cacheKey, imageBitmap)
+    return imageBitmap
+}

@@ -442,9 +442,6 @@ fun HomeScreen(
         var draftAspect by rememberSaveable { mutableStateOf(CanvasAspect.RATIO_16_9) }
         var draftCustomW by rememberSaveable { mutableStateOf("16") }
         var draftCustomH by rememberSaveable { mutableStateOf("9") }
-        var draftQuality by rememberSaveable { mutableStateOf(ExportQuality.FULL_HD_1080P) }
-        var draftFps by rememberSaveable { mutableStateOf(ExportFrameRate.FPS_30) }
-        var draftBg by rememberSaveable { mutableStateOf(CanvasBackground.BLACK) }
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
@@ -494,36 +491,6 @@ fun HomeScreen(
                             )
                         }
                     }
-                    Text("Resolution", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(items = ExportQuality.entries, key = { it.name }) { q ->
-                            FilterChip(
-                                selected = draftQuality == q,
-                                onClick = { draftQuality = q },
-                                label = { Text(q.name.replace('_', ' ')) },
-                            )
-                        }
-                    }
-                    Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(items = ExportFrameRate.entries, key = { it.name }) { fps ->
-                            FilterChip(
-                                selected = draftFps == fps,
-                                onClick = { draftFps = fps },
-                                label = { Text(fps.name.replace('_', ' ')) },
-                            )
-                        }
-                    }
-                    Text("Background", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(items = CanvasBackground.entries, key = { it.name }) { bg ->
-                            FilterChip(
-                                selected = draftBg == bg,
-                                onClick = { draftBg = bg },
-                                label = { Text(bg.name.replace('_', ' ')) },
-                            )
-                        }
-                    }
                 }
             },
             confirmButton = {
@@ -538,9 +505,6 @@ fun HomeScreen(
                                 canvasAspect = draftAspect,
                                 customAspectWidth = w,
                                 customAspectHeight = h,
-                                exportQuality = draftQuality,
-                                exportFrameRate = draftFps,
-                                canvasBackground = draftBg,
                             ),
                         )
                     },

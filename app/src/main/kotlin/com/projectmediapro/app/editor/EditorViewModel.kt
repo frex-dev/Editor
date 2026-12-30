@@ -225,6 +225,23 @@ class EditorViewModel(
             }
             is EditorEvent.OverlayPicked -> launchSerial { mediaCoordinator.importOverlay(event.sourceUri) }
             is EditorEvent.ReplaceClipPicked -> launchSerial { mediaCoordinator.replaceSelectedClip(event.sourceUri) }
+            is EditorEvent.AddFloraImageAsset -> launchSerial {
+                mediaCoordinator.addFloraImageAsset(
+                    displayName = event.displayName,
+                    fillColorArgb = event.fillColorArgb,
+                    fillOpacity = event.fillOpacity,
+                    asOverlay = event.asOverlay,
+                )
+            }
+            is EditorEvent.ReuseProjectMedia -> launchSerial {
+                mediaCoordinator.reuseProjectMedia(
+                    mediaUri = event.mediaUri,
+                    displayName = event.displayName,
+                    isVideo = event.isVideo,
+                    sourceDurationMs = event.sourceDurationMs,
+                    asOverlay = event.asOverlay,
+                )
+            }
 
             // ---- Dialog open / dismiss ----
             EditorEvent.OpenTrim -> openClipDialog(TrackType.VIDEO) { EditorDialog.Trim(it) }

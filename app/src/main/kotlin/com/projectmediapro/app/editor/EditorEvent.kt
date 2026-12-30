@@ -68,6 +68,19 @@ sealed interface EditorEvent {
     data class AudioPicked(val sourceUri: String?) : EditorEvent
     data class OverlayPicked(val sourceUri: String?) : EditorEvent
     data class ReplaceClipPicked(val sourceUri: String?) : EditorEvent
+    data class AddFloraImageAsset(
+        val displayName: String,
+        val fillColorArgb: Long,
+        val fillOpacity: Float,
+        val asOverlay: Boolean,
+    ) : EditorEvent
+    data class ReuseProjectMedia(
+        val mediaUri: String,
+        val displayName: String,
+        val isVideo: Boolean,
+        val sourceDurationMs: Long,
+        val asOverlay: Boolean,
+    ) : EditorEvent
 
 
     // ---- Dialog open / dismiss ----

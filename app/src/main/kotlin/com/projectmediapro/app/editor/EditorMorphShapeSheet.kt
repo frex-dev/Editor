@@ -93,6 +93,7 @@ internal fun MorphShapeSheet(
     var labelText by remember(existing?.id) { mutableStateOf(initial.labelText) }
     var labelColorArgb by remember(existing?.id) { mutableLongStateOf(initial.labelColorArgb) }
     var shadowEnabled by remember(existing?.id) { mutableStateOf(initial.shadowEnabled) }
+    var fillOpacity by remember(existing?.id) { mutableFloatStateOf(initial.fillOpacity) }
 
     val draftConfig = remember(
         startShape,
@@ -110,6 +111,7 @@ internal fun MorphShapeSheet(
         labelText,
         labelColorArgb,
         shadowEnabled,
+        fillOpacity,
     ) {
         MorphShapeConfig(
             startShape = startShape,
@@ -126,6 +128,7 @@ internal fun MorphShapeSheet(
             labelText = labelText,
             labelColorArgb = labelColorArgb,
             shadowEnabled = shadowEnabled,
+            fillOpacity = fillOpacity,
         ).sanitized()
     }
 
@@ -180,6 +183,21 @@ internal fun MorphShapeSheet(
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                if (fillOpacity < 0.99f) {
+                    val cell = 10.dp.toPx()
+                    val cols = (size.width / cell).toInt() + 1
+                    val rows = (size.height / cell).toInt() + 1
+                    for (r in 0 until rows) {
+                        for (c in 0 until cols) {
+                            val light = (r + c) % 2 == 0
+                            drawRect(
+                                color = if (light) Color(0xFF2B2E36) else Color(0xFF1A1C22),
+                                topLeft = androidx.compose.ui.geometry.Offset(c * cell, r * cell),
+                                size = androidx.compose.ui.geometry.Size(cell, cell),
+                            )
+                        }
+                    }
+                }
                 val diameter = min(size.width, size.height) * 0.74f
                 drawIntoCanvas { canvas ->
                     previewRenderer.drawMorphShape(
@@ -226,6 +244,7 @@ internal fun MorphShapeSheet(
                         labelText = c.labelText
                         labelColorArgb = c.labelColorArgb
                         shadowEnabled = c.shadowEnabled
+                        fillOpacity = c.fillOpacity
                     },
                     label = { Text(preset.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
@@ -339,6 +358,14 @@ internal fun MorphShapeSheet(
             value = strokeWidthFraction,
             range = 0f..MorphShapeConfig.MAX_STROKE_WIDTH_FRACTION,
             onValueChange = { strokeWidthFraction = it },
+        )
+
+        MorphSliderRow(
+            label = "Fill Opacity",
+            valueLabel = "${(fillOpacity * 100f).roundToInt()}%",
+            value = fillOpacity,
+            range = 0f..1f,
+            onValueChange = { fillOpacity = it },
         )
 
         // Fill Color Swatches

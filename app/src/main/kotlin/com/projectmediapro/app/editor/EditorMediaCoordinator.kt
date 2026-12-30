@@ -318,6 +318,164 @@ class EditorMediaCoordinator(
         }
     }
 
+    /**
+     * Generates a lightweight ARGB_8888 PNG (e.g., transparent or solid-color rectangle) atomically
+     * inside project storage so Flora Assets work seamlessly on the main video track as well as
+     * image overlay layers without requiring FileProvider or extra manifest permissions.
+     */
+    suspend fun addFloraImageAsset(
+        displayName: String,
+        fillColorArgb: Long,
+        fillOpacity: Float,
+        asOverlay: Boolean,
+    ) {
+        val targetTrack = if (asOverlay) TrackType.OVERLAY else TrackType.VIDEO
+        val projectId = claimImportSlot(targetTrack) ?: return
+        val newClipId = idProvider()
+        val newTrackId = idProvider()
+        var writtenRelativePath: String? = null
+        var committed = false
+        try {
+            val relativePath = mediaStorage.clipRelativePath(projectId, newClipId, "png")
+            val targetFile = mediaStorage.resolve(relativePath)
+                ?: throw IOException("Unable to resolve Flora asset destination")
+            val cleanAlpha = (fillOpacity.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+            val baseRgb = (fillColorArgb and 0x00FFFFFFL).toInt()
+            val argbColor = (cleanAlpha shl 24) or baseRgb
+            withContext(ioDispatcher) {
+                val parent = targetFile.parentFile
+                if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+                    throw IOException("Unable to create project media directory")
+                }
+                val tempFile = File(parent, "${targetFile.name}.tmp")
+                val bitmap = Bitmap.createBitmap(128, 72, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(argbColor)
+                    tempFile.outputStream().use { out ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            throw IOException("Unable to encode Flora asset PNG")
+                        }
+                        out.flush()
+                        out.fd.sync()
+                    }
+                    if (!tempFile.renameTo(targetFile)) {
+                        tempFile.copyTo(targetFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                } catch (t: Throwable) {
+                    tempFile.delete()
+                    throw t
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+            }
+            writtenRelativePath = relativePath
+            val safeName = displayName.trim().ifEmpty { "Flora Asset" }
+            val outcome = store.transition(
+                preferredSelectedClipId = newClipId,
+                resetHistoryOnSave = true,
+                allowBusy = true,
+            ) { project ->
+                if (asOverlay) {
+                    OverlayTrackEngine.addImageClip(
+                        project = project,
+                        clipId = newClipId,
+                        mediaUri = relativePath,
+                        newTrackId = newTrackId,
+                        displayName = safeName,
+                    )
+                } else {
+                    val dur = TimelineSanitizer.DEFAULT_STILL_IMAGE_DURATION_MS
+                    val clip = Clip(
+                        id = newClipId,
+                        mediaUri = relativePath,
+                        startTimeMs = 0L,
+                        durationMs = dur,
+                        trimStartMs = 0L,
+                        trimEndMs = dur,
+                        sourceDurationMs = dur,
+                        volume = 0f,
+                        isVideo = false,
+                        isStillImage = true,
+                        displayName = safeName,
+                    )
+                    VideoTrackEngine.appendClip(project, clip, newTrackId)
+                }
+            }
+            committed = outcome == EditorEditOutcome.APPLIED
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ignored: Exception) {
+            store.updateLoaded { it.copy(error = EditorError.IMPORT_FAILED) }
+        } finally {
+            if (!committed) {
+                writtenRelativePath?.let { path ->
+                    withContext(NonCancellable + ioDispatcher) { runCatching { mediaStorage.deleteClipFile(path) } }
+                }
+            }
+            store.updateLoaded { it.copy(importingTrack = null, importProgressPercent = null) }
+        }
+    }
+
+    /**
+     * Reuses an existing project media reference (project-relative file or persisted content:// URI)
+     * on the main video track or as an overlay layer with zero file duplication.
+     */
+    suspend fun reuseProjectMedia(
+        mediaUri: String,
+        displayName: String,
+        isVideo: Boolean,
+        sourceDurationMs: Long,
+        asOverlay: Boolean,
+    ) {
+        if (mediaUri.isBlank()) return
+        val newClipId = idProvider()
+        val newTrackId = idProvider()
+        val safeDur = if (isVideo) {
+            sourceDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+        } else {
+            TimelineSanitizer.DEFAULT_STILL_IMAGE_DURATION_MS
+        }
+        val safeName = displayName.trim().ifEmpty { mediaUri.substringAfterLast('/').ifBlank { "Media" } }
+        store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+            if (asOverlay) {
+                if (isVideo) {
+                    OverlayTrackEngine.addVideoPipClip(
+                        project = project,
+                        clipId = newClipId,
+                        mediaUri = mediaUri,
+                        newTrackId = newTrackId,
+                        sourceDurationMs = safeDur,
+                        displayName = safeName,
+                    )
+                } else {
+                    OverlayTrackEngine.addImageClip(
+                        project = project,
+                        clipId = newClipId,
+                        mediaUri = mediaUri,
+                        newTrackId = newTrackId,
+                        displayName = safeName,
+                    )
+                }
+            } else {
+                val clip = Clip(
+                    id = newClipId,
+                    mediaUri = mediaUri,
+                    startTimeMs = 0L,
+                    durationMs = safeDur,
+                    trimStartMs = 0L,
+                    trimEndMs = safeDur,
+                    sourceDurationMs = safeDur,
+                    volume = if (isVideo) 1.0f else 0f,
+                    isVideo = isVideo,
+                    isStillImage = !isVideo,
+                    displayName = safeName,
+                )
+                VideoTrackEngine.appendClip(project, clip, newTrackId)
+            }
+        }
+    }
+
     suspend fun replaceSelectedClip(sourceUri: String?) {
         if (sourceUri.isNullOrBlank()) return
         var claimedProjectId: String? = null
