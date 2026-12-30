@@ -1,5 +1,7 @@
 package com.projectmediapro.app.editor
 
+import com.projectmediapro.core.model.OverlayKeyframe
+
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -383,7 +385,7 @@ class EditorViewModel(
             is EditorEvent.AddKeyframeAtPlayhead -> launchSerial {
                 val loaded = store.loadedOrNull ?: return@launchSerial
                 val clip = loaded.selectedLocation()?.clip ?: return@launchSerial
-                val durationMs = (clip.endTimeMs - clip.startTimeMs).coerceAtLeast(1L)
+                val durationMs = clip.durationMs.coerceAtLeast(1L)
                 val fraction = ((event.timeMs - clip.startTimeMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 val existing = clip.keyframes.toMutableList()
                 // Auto-seed start (0f) and end (1f) keyframe anchor points when adding the first keyframe.
@@ -403,7 +405,7 @@ class EditorViewModel(
                 val loaded = store.loadedOrNull ?: return@launchSerial
                 val clip = loaded.selectedLocation()?.clip ?: return@launchSerial
                 if (clip.keyframes.isEmpty()) return@launchSerial
-                val durationMs = (clip.endTimeMs - clip.startTimeMs).coerceAtLeast(1L)
+                val durationMs = clip.durationMs.coerceAtLeast(1L)
                 val fraction = ((event.timeMs - clip.startTimeMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 val nearest = clip.keyframes.minByOrNull { kotlin.math.abs(it.timeFraction - fraction) } ?: return@launchSerial
                 val remaining = clip.keyframes.filterNot { it === nearest }

@@ -315,7 +315,7 @@ fun EditorLandscapeWorkspace(
             onNext = {
                 val clip = loaded.selectedLocation()?.clip
                 if (clip != null) {
-                    onEvent(EditorEvent.SeekTimeline(clip.endTimeMs, isScrubbing = false))
+                    onEvent(EditorEvent.SeekTimeline((clip.startTimeMs + clip.durationMs.coerceAtLeast(0L)), isScrubbing = false))
                 } else {
                     onEvent(EditorEvent.JumpToEnd)
                 }
