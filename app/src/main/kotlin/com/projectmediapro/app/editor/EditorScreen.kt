@@ -516,10 +516,11 @@ fun EditorScreen(
                     }
                 }
             },
-        ) {
+        ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(innerPadding)
                     .background(EditorStudioTokens.PreviewVoid),
             ) {
                 when (uiState) {
