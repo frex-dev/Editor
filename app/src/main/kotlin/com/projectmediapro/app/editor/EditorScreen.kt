@@ -476,21 +476,10 @@ fun EditorScreen(
                     }
                 }
             },
-            topBar = {
-                EditorStudioTopBar(
-                    uiState = uiState,
-                    onNavigateBack = onNavigateBack,
-                    onUndo = { dispatchEvent(EditorEvent.Undo) },
-                    onRedo = { dispatchEvent(EditorEvent.Redo) },
-                    onSaveAsTemplate = { showSaveTemplateDialog = true },
-                    onExport = { dispatchEvent(EditorEvent.OpenExportQuality) },
-                )
-            },
-        ) { innerPadding ->
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
                     .background(EditorStudioTokens.PreviewVoid),
             ) {
                 when (uiState) {
