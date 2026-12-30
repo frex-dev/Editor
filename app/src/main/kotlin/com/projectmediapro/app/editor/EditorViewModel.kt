@@ -380,6 +380,35 @@ class EditorViewModel(
             is EditorEvent.ApplyKeyframes -> launchSerial {
                 timelineCoordinator.applyKeyframes(event.keyframes)
             }
+            is EditorEvent.AddKeyframeAtPlayhead -> launchSerial {
+                val loaded = store.loadedOrNull ?: return@launchSerial
+                val clip = loaded.selectedLocation()?.clip ?: return@launchSerial
+                val durationMs = (clip.endTimeMs - clip.startTimeMs).coerceAtLeast(1L)
+                val fraction = ((event.timeMs - clip.startTimeMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val existing = clip.keyframes.toMutableList()
+                // Auto-seed start (0f) and end (1f) keyframe anchor points when adding the first keyframe.
+                if (existing.isEmpty()) {
+                    existing.add(OverlayKeyframe(timeFraction = 0f, timeOffsetMs = 0L))
+                    existing.add(OverlayKeyframe(timeFraction = 1f, timeOffsetMs = durationMs))
+                }
+                val nearIndex = existing.indexOfFirst { kotlin.math.abs(it.timeFraction - fraction) < 0.02f }
+                val newKf = OverlayKeyframe(
+                    timeFraction = fraction,
+                    timeOffsetMs = (event.timeMs - clip.startTimeMs).coerceIn(0L, durationMs),
+                )
+                if (nearIndex >= 0) existing[nearIndex] = newKf else existing.add(newKf)
+                timelineCoordinator.applyKeyframes(existing.sortedBy { it.timeFraction })
+            }
+            is EditorEvent.RemoveKeyframeAtPlayhead -> launchSerial {
+                val loaded = store.loadedOrNull ?: return@launchSerial
+                val clip = loaded.selectedLocation()?.clip ?: return@launchSerial
+                if (clip.keyframes.isEmpty()) return@launchSerial
+                val durationMs = (clip.endTimeMs - clip.startTimeMs).coerceAtLeast(1L)
+                val fraction = ((event.timeMs - clip.startTimeMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val nearest = clip.keyframes.minByOrNull { kotlin.math.abs(it.timeFraction - fraction) } ?: return@launchSerial
+                val remaining = clip.keyframes.filterNot { it === nearest }
+                timelineCoordinator.applyKeyframes(remaining)
+            }
             is EditorEvent.ApplyClipAnimation -> launchSerial {
                 timelineCoordinator.applyClipAnimation(event.animation)
             }
@@ -680,6 +709,7 @@ class EditorViewModel(
                     quality = event.quality,
                     frameRate = event.frameRate,
                     bitrate = event.bitrate,
+                    container = event.container,
                 )
             }
             is EditorEvent.StartExport -> {
@@ -691,7 +721,8 @@ class EditorViewModel(
                         quality = event.quality,
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,
-                        )
+                        container = event.container,
+                    )
                 }
                 exportCoordinator.trackExportJob(job)
             }

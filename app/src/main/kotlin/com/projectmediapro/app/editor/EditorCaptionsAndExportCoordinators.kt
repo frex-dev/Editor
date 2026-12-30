@@ -17,6 +17,7 @@ import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportContainer
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.Project
@@ -743,12 +744,14 @@ class EditorExportCoordinator(
         quality: ExportQuality,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
+        container: ExportContainer? = null,
     ) {
         store.transition(keepActiveDialog = true, undoable = false) { project ->
             val updated = project.copy(
                 exportQuality = quality,
                 exportFrameRate = frameRate ?: project.exportFrameRate,
                 exportBitrate = bitrate ?: project.exportBitrate,
+                exportContainer = container ?: project.exportContainer,
             )
             updated.takeIf { it != project }
         }
@@ -759,7 +762,13 @@ class EditorExportCoordinator(
         quality: ExportQuality?,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
+        container: ExportContainer? = null,
     ) {
+        if (container != null) {
+            store.transition(keepActiveDialog = true, undoable = false) { project ->
+                project.copy(exportContainer = container).takeIf { it != project }
+            }
+        }
         cancellingExportJob?.join()
         cancellingExportJob = null
         val loaded = store.loadedOrNull ?: return

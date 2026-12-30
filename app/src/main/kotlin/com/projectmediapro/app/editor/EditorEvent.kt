@@ -20,6 +20,7 @@ import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.ExportContainer
 import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.BrushStrokeConfig
 import com.projectmediapro.core.model.MorphShapeConfig
@@ -155,6 +156,8 @@ sealed interface EditorEvent {
     data class ApplyClipEffects(val effects: ClipVisualEffects, val keepDialogOpen: Boolean = false) : EditorEvent
     data class ApplyClipEffectsToAll(val effects: ClipVisualEffects) : EditorEvent
     data class ApplyKeyframes(val keyframes: List<OverlayKeyframe>) : EditorEvent
+    data class AddKeyframeAtPlayhead(val timeMs: Long) : EditorEvent
+    data class RemoveKeyframeAtPlayhead(val timeMs: Long) : EditorEvent
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent
     data class ApplyClipMaskAndAutoCutout(val mask: ClipMaskStack?, val autoCutout: AutoCutoutConfig?) : EditorEvent
@@ -267,12 +270,14 @@ sealed interface EditorEvent {
         val quality: ExportQuality,
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
+        val container: ExportContainer? = null,
     ) : EditorEvent
     data class StartExport(
         val destinationUri: String? = null,
         val quality: ExportQuality? = null,
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
+        val container: ExportContainer? = null,
     ) : EditorEvent
     data class AddBatchExportRange(val label: String, val startMs: Long, val endMs: Long) : EditorEvent
     data class RemoveBatchExportRange(val rangeId: String) : EditorEvent

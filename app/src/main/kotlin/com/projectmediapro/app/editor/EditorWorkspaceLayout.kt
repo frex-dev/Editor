@@ -45,7 +45,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
@@ -284,7 +284,48 @@ fun EditorLandscapeWorkspace(
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Row(modifier = Modifier.fillMaxSize()) {
+        EditorLeftVerticalToolbar(
+            hasSelection = hasSelection,
+            canUndo = loaded.canUndo && !loaded.isBusy,
+            canRedo = loaded.canRedo && !loaded.isBusy,
+            snapEnabled = magneticSnapEnabled,
+            topLayersExpanded = topLayersExpanded,
+            onCapture = { onEvent(EditorEvent.SaveFrameSnapshot(playheadFlow.value)) },
+            onSettings = { onEvent(EditorEvent.OpenCanvas) },
+            onUndo = { onEvent(EditorEvent.Undo) },
+            onRedo = { onEvent(EditorEvent.Redo) },
+            onAddKeyframe = {
+                onEvent(EditorEvent.AddKeyframeAtPlayhead(playheadFlow.value))
+            },
+            onRemoveKeyframe = {
+                onEvent(EditorEvent.RemoveKeyframeAtPlayhead(playheadFlow.value))
+            },
+            onToggleTopAlign = {
+                topLayersExpanded = !topLayersExpanded
+            },
+            onPrev = {
+                val clip = loaded.selectedLocation()?.clip
+                if (clip != null) {
+                    onEvent(EditorEvent.SeekTimeline(clip.startTimeMs, isScrubbing = false))
+                } else {
+                    onEvent(EditorEvent.JumpToStart)
+                }
+            },
+            onNext = {
+                val clip = loaded.selectedLocation()?.clip
+                if (clip != null) {
+                    onEvent(EditorEvent.SeekTimeline(clip.endTimeMs, isScrubbing = false))
+                } else {
+                    onEvent(EditorEvent.JumpToEnd)
+                }
+            },
+            onToggleSnap = { magneticSnapEnabled = !magneticSnapEnabled },
+        )
+
+        VerticalDivider(color = EditorStudioTokens.Hairline)
+
+        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
         AnimatedVisibility(
             visible = loaded.missingMediaCount > 0,
             enter = MediaProTransitions.bannerEnter,
@@ -300,39 +341,8 @@ fun EditorLandscapeWorkspace(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f - clampedTimelineFraction),
+                .weight(if (topLayersExpanded) 0.30f else (1f - clampedTimelineFraction)),
         ) {
-            EditorLeftVerticalToolbar(
-                hasSelection = hasSelection,
-                canUndo = loaded.canUndo && !loaded.isBusy,
-                canRedo = loaded.canRedo && !loaded.isBusy,
-                snapEnabled = magneticSnapEnabled,
-                topLayersExpanded = topLayersExpanded,
-                onCapture = { onEvent(EditorEvent.SaveFrameSnapshot(playheadFlow.value)) },
-                onSettings = { onEvent(EditorEvent.OpenCanvas) },
-                onUndo = { onEvent(EditorEvent.Undo) },
-                onRedo = { onEvent(EditorEvent.Redo) },
-                onAddKeyframe = {
-                    if (loaded.selectedClipId != null) {
-                        onEvent(EditorEvent.OpenKeyframes)
-                    }
-                },
-                onRemoveKeyframe = {
-                    if (loaded.selectedClipId != null) {
-                        onEvent(EditorEvent.OpenKeyframes)
-                    }
-                },
-                onToggleTopAlign = {
-                    topLayersExpanded = !topLayersExpanded
-                    val nextFraction = if (topLayersExpanded) 0.54f else 0.34f
-                    onTimelineFractionChange(nextFraction)
-                },
-                onPrev = { onEvent(EditorEvent.JumpToStart) },
-                onNext = { onEvent(EditorEvent.JumpToEnd) },
-                onToggleSnap = { magneticSnapEnabled = !magneticSnapEnabled },
-            )
-
-            VerticalDivider(color = EditorStudioTokens.Hairline)
 
             Box(
                 modifier = Modifier
@@ -432,14 +442,16 @@ fun EditorLandscapeWorkspace(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(clampedTimelineFraction)
+                .weight(if (topLayersExpanded) 0.70f else clampedTimelineFraction)
                 .background(EditorStudioTokens.TimelineBackground),
         ) {
             EditorMultiTrackTimeline(
                 loaded = loaded,
                 playheadFlow = playheadFlow,
                 onEvent = onEvent,
+                snapEnabled = magneticSnapEnabled,
             )
+        }
         }
     }
 }
@@ -591,7 +603,7 @@ private fun EditorLeftVerticalToolbar(
 ) {
     Column(
         modifier = Modifier
-            .width(38.dp)
+            .width(48.dp)
             .fillMaxHeight()
             .background(EditorStudioTokens.ChromeBar)
             .padding(vertical = 4.dp),
@@ -673,12 +685,24 @@ private fun EditorLeftVerticalToolbar(
                 modifier = Modifier.size(17.dp),
             )
         }
-        IconButton(onClick = onToggleSnap, modifier = Modifier.size(30.dp)) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onToggleSnap)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Icon(
-                imageVector = Icons.Rounded.Link,
-                contentDescription = "Toggle magnetic snapping",
+                imageVector = Icons.Rounded.GridOn,
+                contentDescription = "Toggle magnetic snap",
                 tint = if (snapEnabled) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextMuted,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(17.dp),
+            )
+            Text(
+                text = "Snap",
+                fontSize = 8.sp,
+                color = if (snapEnabled) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextMuted,
+                maxLines = 1,
             )
         }
     }

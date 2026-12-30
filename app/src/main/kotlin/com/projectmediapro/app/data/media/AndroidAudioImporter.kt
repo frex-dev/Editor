@@ -1,6 +1,8 @@
 package com.projectmediapro.app.data.media
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import com.projectmediapro.app.data.media.VideoImportException.Reason
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +31,26 @@ class AndroidAudioImporter(
         onProgress: (percent: Int) -> Unit,
     ): ImportedAudio =
         withContext(ioDispatcher) {
+            val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
+            if (uri != null && uri.scheme.equals("content", ignoreCase = true)) {
+                runCatching {
+                    appContext.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                val directInfo = MediaProbe.probeAudioUri(appContext, uri)
+                if (directInfo != null && directInfo.durationMs > 0L) {
+                    onProgress(100)
+                    return@withContext ImportedAudio(
+                        relativePath = sourceUri,
+                        durationMs = directInfo.durationMs,
+                        sampleRateHz = directInfo.sampleRateHz,
+                        channelCount = directInfo.channelCount,
+                        displayName = resolveContentDisplayName(appContext, sourceUri),
+                    )
+                }
+            }
             var sawKnownProgress = false
             val (relativePath, info) = copyValidatedMediaFromContentUri(
                 appContext = appContext,

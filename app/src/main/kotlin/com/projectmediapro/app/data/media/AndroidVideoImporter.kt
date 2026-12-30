@@ -69,6 +69,30 @@ class AndroidVideoImporter(
             }
 
             if (isImage) {
+                // Fast zero-copy path: read image/GIF bounds directly from the SAF content URI.
+                if (uri.scheme.equals("content", ignoreCase = true)) {
+                    val directBounds = runCatching {
+                        appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeStream(stream, null, opts)
+                            if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+                        }
+                    }.getOrNull()
+                    if (directBounds != null) {
+                        onProgress(100)
+                        return@withContext ImportedVideo(
+                            relativePath = sourceUri,
+                            durationMs = TimelineSanitizer.DEFAULT_STILL_IMAGE_DURATION_MS,
+                            width = directBounds.first,
+                            height = directBounds.second,
+                            rotationDegrees = 0,
+                            frameRate = 30f,
+                            hasAudio = false,
+                            isStillImage = true,
+                            displayName = resolveContentDisplayName(appContext, sourceUri),
+                        )
+                    }
+                }
                 val (relativePath, bounds) = copyValidatedMediaFromContentUri(
                     appContext = appContext,
                     storage = storage,
@@ -95,6 +119,25 @@ class AndroidVideoImporter(
                     isStillImage = true,
                     displayName = resolveContentDisplayName(appContext, sourceUri),
                 )
+            }
+
+            // Fast zero-copy path: reference original content:// URI directly with zero file duplication.
+            if (uri.scheme.equals("content", ignoreCase = true)) {
+                val directInfo = MediaProbe.probeVideoUri(appContext, uri)
+                if (directInfo != null && directInfo.durationMs > 0L) {
+                    onProgress(100)
+                    return@withContext ImportedVideo(
+                        relativePath = sourceUri,
+                        durationMs = directInfo.durationMs,
+                        width = directInfo.width,
+                        height = directInfo.height,
+                        rotationDegrees = directInfo.rotationDegrees,
+                        frameRate = directInfo.frameRate,
+                        hasAudio = directInfo.hasAudio,
+                        isStillImage = false,
+                        displayName = resolveContentDisplayName(appContext, sourceUri),
+                    )
+                }
             }
 
             val (relativePath, info) = copyValidatedMediaFromContentUri(

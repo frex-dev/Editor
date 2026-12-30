@@ -1,7 +1,9 @@
 package com.projectmediapro.app.data.media
 
 
+import android.content.Context
 import android.media.MediaExtractor
+import android.net.Uri
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import java.io.File
@@ -207,6 +209,106 @@ internal object MediaProbe {
         }
     }
 
+
+
+    /** Zero-copy probe directly from a content:// URI without copying bytes into app storage. */
+    fun probeVideoUri(context: Context, uri: Uri): VideoInfo? {
+        val extractor = MediaExtractor()
+        val retriever = MediaMetadataRetriever()
+        try {
+            extractor.setDataSource(context, uri, null)
+            var videoFormat: MediaFormat? = null
+            var hasAudio = false
+            var containerDurationUs = 0L
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    val d = runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+                    if (d > containerDurationUs) containerDurationUs = d
+                }
+                when {
+                    mime.startsWith("video/") && videoFormat == null -> videoFormat = format
+                    mime.startsWith("audio/") -> hasAudio = true
+                }
+            }
+            val format = videoFormat ?: return null
+            val width = format.intOrDefault(MediaFormat.KEY_WIDTH, 0)
+            val height = format.intOrDefault(MediaFormat.KEY_HEIGHT, 0)
+            if (width <= 0 || height <= 0) return null
+            var durationMs = (containerDurationUs / MICROS_PER_MS).coerceAtLeast(0L)
+            var rotation = format.intOrDefault(MediaFormat.KEY_ROTATION, 0)
+            try {
+                retriever.setDataSource(context, uri)
+                if (durationMs <= 0L) {
+                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                }
+                val r = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
+                if (r != null) rotation = r
+            } catch (ignored: Exception) {
+                // Keep extractor metadata when retriever cannot open provider URI.
+            }
+            if (durationMs <= 0L) return null
+            return VideoInfo(
+                width = width,
+                height = height,
+                rotationDegrees = normalizeRotation(rotation),
+                frameRate = format.floatOrDefault(MediaFormat.KEY_FRAME_RATE, DEFAULT_FRAME_RATE)
+                    .takeIf { it > 0f } ?: DEFAULT_FRAME_RATE,
+                durationMs = durationMs,
+                hasAudio = hasAudio,
+            )
+        } catch (ignored: IOException) {
+            return null
+        } catch (ignored: RuntimeException) {
+            return null
+        } finally {
+            runCatching { retriever.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    /** Zero-copy audio probe directly from a content:// URI without copying bytes into app storage. */
+    fun probeAudioUri(context: Context, uri: Uri): AudioInfo? {
+        val extractor = MediaExtractor()
+        val retriever = MediaMetadataRetriever()
+        try {
+            extractor.setDataSource(context, uri, null)
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("audio/")) continue
+                var durationMs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    (runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L) / MICROS_PER_MS)
+                        .coerceAtLeast(0L)
+                } else 0L
+                if (durationMs <= 0L) {
+                    durationMs = try {
+                        retriever.setDataSource(context, uri)
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull() ?: 0L
+                    } catch (ignored: Exception) {
+                        0L
+                    }
+                }
+                if (durationMs <= 0L) return null
+                return AudioInfo(
+                    durationMs = durationMs,
+                    sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
+                    channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
+                )
+            }
+            return null
+        } catch (ignored: IOException) {
+            return null
+        } catch (ignored: RuntimeException) {
+            return null
+        } finally {
+            runCatching { retriever.release() }
+            runCatching { extractor.release() }
+        }
+    }
 
     private fun normalizeRotation(degrees: Int): Int = ((degrees % 360) + 360) % 360
 

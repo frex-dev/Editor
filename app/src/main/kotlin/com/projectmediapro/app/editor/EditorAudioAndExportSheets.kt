@@ -1144,7 +1144,7 @@ internal fun ExportQualitySheet(
         }
 
         Text("Format", style = MaterialTheme.typography.labelMedium)
-        var selectedContainer by remember { mutableStateOf(project.exportContainer) }
+        var selectedContainer by remember(project.exportContainer) { mutableStateOf(project.exportContainer) }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = com.projectmediapro.core.model.ExportContainer.entries, key = { it.name }) { container ->
                 FilterChip(
@@ -1166,6 +1166,7 @@ internal fun ExportQualitySheet(
                             quality = quality,
                             frameRate = frameRate,
                             bitrate = bitrate,
+                            container = selectedContainer,
                         ),
                     )
                     onDismiss()
@@ -1182,6 +1183,7 @@ internal fun ExportQualitySheet(
                             quality = quality,
                             frameRate = frameRate,
                             bitrate = bitrate,
+                            container = selectedContainer,
                         ),
                     )
                 },

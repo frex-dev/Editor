@@ -108,6 +108,7 @@ fun EditorMultiTrackTimeline(
     loaded: EditorUiState.Loaded,
     playheadFlow: StateFlow<Long>,
     onEvent: (EditorEvent) -> Unit,
+    snapEnabled: Boolean = true,
 ) {
     val project = loaded.project
     val videoClips = remember(project) { project.videoClips() }
@@ -272,8 +273,14 @@ fun EditorMultiTrackTimeline(
                                 .pointerInput(totalDurationMs, pxPerMs) {
                                     detectTapGestures { offset ->
                                         lastUserSeekWallMs[0] = -1_000L
-                                        val targetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
-                                        latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
+                                        val rawTargetMs = (offset.x / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                                        val snappedMs = if (snapEnabled) {
+                                            val nearestBeat = project.beatMarkers.minByOrNull { abs(it.timeMs - rawTargetMs) }
+                                            if (nearestBeat != null && abs(nearestBeat.timeMs - rawTargetMs) <= 180L) {
+                                                nearestBeat.timeMs
+                                            } else rawTargetMs
+                                        } else rawTargetMs
+                                        latestOnEvent(EditorEvent.SeekTimeline(snappedMs, isScrubbing = false))
                                     }
                                 },
                         ) {
@@ -296,7 +303,7 @@ fun EditorMultiTrackTimeline(
                         TimelineTrackRow(
                             laneColor = EditorStudioTokens.TrackVideo,
                             laneBackground = EditorStudioTokens.TimelineLaneBg,
-                            laneHeight = 46.dp,
+                            laneHeight = 56.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
                             clips = videoClips,
