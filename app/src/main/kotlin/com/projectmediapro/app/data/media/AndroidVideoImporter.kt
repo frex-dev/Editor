@@ -2,6 +2,7 @@ package com.projectmediapro.app.data.media
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -37,18 +38,24 @@ class AndroidVideoImporter(
         withContext(ioDispatcher) {
             val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
                 ?: throw VideoImportException(Reason.UNREADABLE)
+            // Persist SAF read permission immediately so the original source URI stays accessible across restarts.
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
             val reported = runCatching { appContext.contentResolver.getType(uri) }
                 .getOrNull()?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
 
+            val displayHintExt = queryDisplayName(appContext.contentResolver, uri)
+                .substringAfterLast('.', "")
+                .lowercase(Locale.US)
             val isImage = when {
+                reported == "image/gif" || displayHintExt == "gif" -> true
                 reported.startsWith("image/") -> true
                 reported.startsWith("video/") -> false
-                reported.isEmpty() || reported == OCTET_STREAM -> {
-                    val hint = queryDisplayName(appContext.contentResolver, uri)
-                        .substringAfterLast('.', "")
-                        .lowercase(Locale.US)
-                    imageMimeFromExtension(hint) != null
-                }
+                reported.isEmpty() || reported == OCTET_STREAM -> imageMimeFromExtension(displayHintExt) != null
                 else -> throw VideoImportException(Reason.NOT_A_VIDEO)
             }
 

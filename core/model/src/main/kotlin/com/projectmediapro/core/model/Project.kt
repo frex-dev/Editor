@@ -9,6 +9,11 @@ enum class CanvasAspect(val displayLabel: String) {
     RATIO_9_16("9:16"),
     RATIO_1_1("1:1"),
     RATIO_4_5("4:5"),
+    RATIO_5_4("5:4"),
+    RATIO_3_4("3:4"),
+    RATIO_4_3("4:3"),
+    RATIO_21_9("21:9"),
+    CUSTOM("Custom"),
 }
 
 @Serializable
@@ -22,10 +27,13 @@ enum class CanvasBackground {
 
 @Serializable
 enum class ExportQuality {
+    SD_360P,
+    SD_480P,
     HD_720P,
     FULL_HD_1080P,
     QHD_1440P,
     UHD_4K,
+    CUSTOM,
 }
 
 @Serializable
@@ -33,6 +41,9 @@ enum class ExportFrameRate {
     AUTO,
     FPS_30,
     FPS_60,
+    FPS_90,
+    FPS_120,
+    FPS_144,
 }
 
 @Serializable
@@ -49,6 +60,16 @@ enum class ExportCodec {
 }
 
 @Serializable
+enum class ExportContainer(val extension: String, val displayLabel: String) {
+    MP4("mp4", "MP4"),
+    MOV("mov", "MOV"),
+    MKV("mkv", "MKV"),
+    GIF("gif", "GIF"),
+    MP3("mp3", "MP3"),
+    TRANSPARENT_VIDEO("webm", "Transparent"),
+}
+
+@Serializable
 data class Project(
     val id: String,
     val title: String,
@@ -58,12 +79,17 @@ data class Project(
     val updatedAt: Long = System.currentTimeMillis(),
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val canvasAspect: CanvasAspect = CanvasAspect.ORIGINAL,
+    val customAspectWidth: Int = 16,
+    val customAspectHeight: Int = 9,
     val canvasBackground: CanvasBackground = CanvasBackground.BLACK,
     val canvasBackgroundColorArgb: Long = DEFAULT_CANVAS_COLOR_ARGB,
     val exportQuality: ExportQuality = ExportQuality.FULL_HD_1080P,
+    val customExportWidth: Int = 1920,
+    val customExportHeight: Int = 1080,
     val exportFrameRate: ExportFrameRate = ExportFrameRate.AUTO,
     val exportBitrate: ExportBitrate = ExportBitrate.STANDARD,
     val exportCodec: ExportCodec = ExportCodec.H264,
+    val exportContainer: ExportContainer = ExportContainer.MP4,
     val beatMarkers: List<BeatMarker> = emptyList(),
     val soundReactiveEnabled: Boolean = false,
     val newsOverlays: List<NewsOverlayItem> = emptyList(),

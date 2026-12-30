@@ -1130,10 +1130,27 @@ internal fun ExportQualitySheet(
         Text("Bitrate", style = MaterialTheme.typography.labelMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items = ExportBitrate.entries, key = { it.name }) { br ->
+                val brLabel = when (br) {
+                    ExportBitrate.FAST_SMALL -> "Low"
+                    ExportBitrate.STANDARD -> "Medium"
+                    ExportBitrate.HIGH -> "High"
+                }
                 FilterChip(
                     selected = bitrate == br,
                     onClick = { bitrate = br },
-                    label = { Text(br.name.replace('_', ' ')) },
+                    label = { Text(brLabel) },
+                )
+            }
+        }
+
+        Text("Format", style = MaterialTheme.typography.labelMedium)
+        var selectedContainer by remember { mutableStateOf(project.exportContainer) }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(items = com.projectmediapro.core.model.ExportContainer.entries, key = { it.name }) { container ->
+                FilterChip(
+                    selected = selectedContainer == container,
+                    onClick = { selectedContainer = container },
+                    label = { Text(container.displayLabel) },
                 )
             }
         }

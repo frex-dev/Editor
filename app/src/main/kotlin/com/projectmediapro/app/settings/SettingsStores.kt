@@ -2,6 +2,7 @@ package com.projectmediapro.app.settings
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.projectmediapro.core.designsystem.theme.StudioAccentPalette
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,11 +15,21 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Matches MainActivity.kt contract (`ThemePreference.SYSTEM / LIGHT / DARK`). */
-enum class ThemePreference(val label: String) {
-    DARK("OLED Dark"),
-    SYSTEM("System"),
-    LIGHT("Light"),
+/** Matches MainActivity.kt contract plus Fantom Studio dark color palettes. */
+enum class ThemePreference(
+    val label: String,
+    val isDarkOverride: Boolean? = null,
+    val palette: StudioAccentPalette = StudioAccentPalette.DEFAULT,
+) {
+    DARK("OLED Dark", isDarkOverride = true, palette = StudioAccentPalette.DEFAULT),
+    FANTOM_CYAN("Fantom Cyan", isDarkOverride = true, palette = StudioAccentPalette.FANTOM_CYAN),
+    CRIMSON_PRO("Crimson Pro", isDarkOverride = true, palette = StudioAccentPalette.CRIMSON_PRO),
+    EMERALD_CUT("Emerald Cut", isDarkOverride = true, palette = StudioAccentPalette.EMERALD_CUT),
+    AMBER_FILM("Amber Film", isDarkOverride = true, palette = StudioAccentPalette.AMBER_FILM),
+    VIOLET_FX("Violet FX", isDarkOverride = true, palette = StudioAccentPalette.VIOLET_FX),
+    ARCTIC_SLATE("Arctic Slate", isDarkOverride = true, palette = StudioAccentPalette.ARCTIC_SLATE),
+    SYSTEM("System", isDarkOverride = null, palette = StudioAccentPalette.DEFAULT),
+    LIGHT("Light", isDarkOverride = false, palette = StudioAccentPalette.DEFAULT),
 }
 
 interface ThemePreferencesStore {

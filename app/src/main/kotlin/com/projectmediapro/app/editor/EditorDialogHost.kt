@@ -347,6 +347,15 @@ private fun EditorDialogContent(
                     CanvasAspect.RATIO_9_16 -> 9f / 16f
                     CanvasAspect.RATIO_1_1 -> 1f
                     CanvasAspect.RATIO_4_5 -> 4f / 5f
+                    CanvasAspect.RATIO_5_4 -> 5f / 4f
+                    CanvasAspect.RATIO_3_4 -> 3f / 4f
+                    CanvasAspect.RATIO_4_3 -> 4f / 3f
+                    CanvasAspect.RATIO_21_9 -> 21f / 9f
+                    CanvasAspect.CUSTOM -> {
+                        val cw = loaded.project.customAspectWidth.coerceAtLeast(1).toFloat()
+                        val ch = loaded.project.customAspectHeight.coerceAtLeast(1).toFloat()
+                        (cw / ch).coerceIn(0.35f, 3.0f)
+                    }
                     CanvasAspect.RATIO_16_9, CanvasAspect.ORIGINAL -> 16f / 9f
                 }
                 BrushStrokeSheet(

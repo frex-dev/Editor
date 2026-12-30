@@ -43,6 +43,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -267,9 +278,11 @@ fun EditorLandscapeWorkspace(
         loaded.isCaptionsSelected ||
         loaded.selectedNewsOverlayId != null
     val isPlaying by isPlayingFlow.collectAsState()
-    // Responsive right panel width tuned for landscape phones (~640–920dp) and tablets (1024dp+)
-    val rightPaneWidth = (maxWidthDp * 0.24f).coerceIn(168.dp, 224.dp)
-    val clampedTimelineFraction = timelineFraction.coerceIn(0.32f, 0.56f)
+    // Slightly wider right panel towards the left per Fantom Studio v2 workspace spec
+    val rightPaneWidth = (maxWidthDp * 0.28f).coerceIn(192.dp, 268.dp)
+    val clampedTimelineFraction = timelineFraction.coerceIn(0.30f, 0.56f)
+    var magneticSnapEnabled by remember { mutableStateOf(true) }
+    var topLayersExpanded by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -283,12 +296,44 @@ fun EditorLandscapeWorkspace(
             )
         }
 
-        // Upper Workspace Row: Preview Stage (left) + Radial Menu / Contextual Inspector (right)
+        // Upper Workspace Row: Left Vertical Toolbar + Preview Stage + Radial Menu / Contextual Inspector
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f - clampedTimelineFraction),
         ) {
+            EditorLeftVerticalToolbar(
+                hasSelection = hasSelection,
+                canUndo = loaded.canUndo && !loaded.isBusy,
+                canRedo = loaded.canRedo && !loaded.isBusy,
+                snapEnabled = magneticSnapEnabled,
+                topLayersExpanded = topLayersExpanded,
+                onCapture = { onEvent(EditorEvent.SaveFrameSnapshot(playheadFlow.value)) },
+                onSettings = { onEvent(EditorEvent.OpenCanvas) },
+                onUndo = { onEvent(EditorEvent.Undo) },
+                onRedo = { onEvent(EditorEvent.Redo) },
+                onAddKeyframe = {
+                    if (loaded.selectedClipId != null) {
+                        onEvent(EditorEvent.OpenKeyframes)
+                    }
+                },
+                onRemoveKeyframe = {
+                    if (loaded.selectedClipId != null) {
+                        onEvent(EditorEvent.OpenKeyframes)
+                    }
+                },
+                onToggleTopAlign = {
+                    topLayersExpanded = !topLayersExpanded
+                    val nextFraction = if (topLayersExpanded) 0.54f else 0.34f
+                    onTimelineFractionChange(nextFraction)
+                },
+                onPrev = { onEvent(EditorEvent.JumpToStart) },
+                onNext = { onEvent(EditorEvent.JumpToEnd) },
+                onToggleSnap = { magneticSnapEnabled = !magneticSnapEnabled },
+            )
+
+            VerticalDivider(color = EditorStudioTokens.Hairline)
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -517,5 +562,124 @@ private fun StudioTimelineResizeBar(
                 .clip(RoundedCornerShape(2.dp))
                 .background(EditorStudioTokens.BorderStrong),
         )
+    }
+}
+
+
+/**
+ * KineMaster-inspired left vertical utility toolbar.
+ * Shows Capture, Settings, Undo, Redo when idle; replaces Undo/Redo with keyframe + / -
+ * controls when a clip or layer is selected.
+ */
+@Composable
+private fun EditorLeftVerticalToolbar(
+    hasSelection: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    snapEnabled: Boolean,
+    topLayersExpanded: Boolean,
+    onCapture: () -> Unit,
+    onSettings: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onAddKeyframe: () -> Unit,
+    onRemoveKeyframe: () -> Unit,
+    onToggleTopAlign: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onToggleSnap: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(38.dp)
+            .fillMaxHeight()
+            .background(EditorStudioTokens.ChromeBar)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        IconButton(onClick = onCapture, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.CameraAlt,
+                contentDescription = "Capture frame",
+                tint = EditorStudioTokens.TextSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(onClick = onSettings, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Project settings",
+                tint = EditorStudioTokens.TextSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        if (hasSelection) {
+            IconButton(onClick = onAddKeyframe, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Add keyframe",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            IconButton(onClick = onRemoveKeyframe, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "Remove keyframe",
+                    tint = EditorStudioTokens.AccentDestructive,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        } else {
+            IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "Undo",
+                    tint = if (canUndo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Redo,
+                    contentDescription = "Redo",
+                    tint = if (canRedo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        IconButton(onClick = onToggleTopAlign, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.VerticalAlignTop,
+                contentDescription = "Expand layers to top",
+                tint = if (topLayersExpanded) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(onClick = onPrev, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = "Previous clip or start",
+                tint = EditorStudioTokens.TextSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(onClick = onNext, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = "Next clip or end",
+                tint = EditorStudioTokens.TextSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(onClick = onToggleSnap, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.Link,
+                contentDescription = "Toggle magnetic snapping",
+                tint = if (snapEnabled) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }

@@ -35,11 +35,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themePreference by container.themePreferencesStore.themePreference
                 .collectAsStateWithLifecycle(initialValue = ThemePreference.SYSTEM)
-            val useDarkTheme = when (themePreference) {
-                ThemePreference.SYSTEM -> isSystemInDarkTheme()
-                ThemePreference.LIGHT -> false
-                ThemePreference.DARK -> true
-            }
+            val useDarkTheme = themePreference.isDarkOverride ?: isSystemInDarkTheme()
             DisposableEffect(useDarkTheme) {
                 enableEdgeToEdge(
                     statusBarStyle = SystemBarStyle.auto(
@@ -53,7 +49,10 @@ class MainActivity : ComponentActivity() {
                 )
                 onDispose {}
             }
-            MediaProTheme(darkTheme = useDarkTheme) {
+            MediaProTheme(
+                darkTheme = useDarkTheme,
+                accentPalette = themePreference.palette,
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,

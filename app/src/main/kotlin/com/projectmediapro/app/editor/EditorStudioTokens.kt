@@ -46,6 +46,7 @@ object EditorStudioTokens {
     val SelectionGold = Color(0xFFF5C518)
     val SelectionGoldDark = Color(0xFF1A1500)
     val AccentDestructive = Color(0xFFFF5F56)
+    val AccentConfirmGreen = Color(0xFF22C55E)
 
     // Track identity colors (tuned for dark charcoal legibility)
     val TrackVideo = Color(0xFF38BDF8)
@@ -59,8 +60,8 @@ object EditorStudioTokens {
     // Compact landscape chrome dimensions
     val TopBarHeight = 42.dp
     val TransportBarHeight = 42.dp
-    val TimelineToolbarHeight = 36.dp
-    val TimelineRulerHeight = 24.dp
+    val TimelineToolbarHeight = 32.dp
+    val TimelineRulerHeight = 18.dp
     val TimelineHeaderWidth = 40.dp
     val ResizeHandleTouchHeight = 20.dp
     val ResizeHandleVisualHeight = 14.dp

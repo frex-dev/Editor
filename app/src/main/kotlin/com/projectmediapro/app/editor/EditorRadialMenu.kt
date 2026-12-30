@@ -8,6 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -175,9 +178,22 @@ fun EditorRadialMenu(
         AnimatedContent(
             targetState = activePage,
             transitionSpec = {
-                (fadeIn(tween(160, easing = MediaProMotionEasing.SmoothOut)) +
-                    scaleIn(initialScale = 0.94f, animationSpec = tween(160, easing = MediaProMotionEasing.SmoothOut))) togetherWith
-                    (fadeOut(tween(110)) + scaleOut(targetScale = 0.96f, animationSpec = tween(110)))
+                val forward = targetState != RadialMenuPage.MAIN
+                if (forward) {
+                    (slideInHorizontally(tween(220, easing = MediaProMotionEasing.SmoothOut)) { it / 5 } +
+                        fadeIn(tween(200, easing = MediaProMotionEasing.SmoothOut)) +
+                        scaleIn(initialScale = 0.92f, animationSpec = tween(220, easing = MediaProMotionEasing.SmoothOut))) togetherWith
+                        (slideOutHorizontally(tween(160)) { -it / 6 } +
+                            fadeOut(tween(140)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(160)))
+                } else {
+                    (slideInHorizontally(tween(200, easing = MediaProMotionEasing.SmoothOut)) { -it / 6 } +
+                        fadeIn(tween(180, easing = MediaProMotionEasing.SmoothOut)) +
+                        scaleIn(initialScale = 0.94f, animationSpec = tween(200, easing = MediaProMotionEasing.SmoothOut))) togetherWith
+                        (slideOutHorizontally(tween(160)) { it / 5 } +
+                            fadeOut(tween(140)) +
+                            scaleOut(targetScale = 0.92f, animationSpec = tween(160)))
+                }
             },
             label = "radial_menu_page",
         ) { page ->
@@ -338,12 +354,33 @@ private fun RadialMainWheel(
         val quadrantSize = (wheelDiameter * 0.33f).coerceIn(44.dp, 68.dp)
         val compactWheel = wheelDiameter < 168.dp
 
+        val accentRing = MaterialTheme.colorScheme.primary
         Box(
             modifier = Modifier
                 .size(wheelDiameter)
                 .clip(CircleShape)
-                .background(EditorStudioTokens.WheelSurface)
-                .border(1.dp, EditorStudioTokens.BorderSubtle, CircleShape),
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            accentRing.copy(alpha = 0.14f),
+                            EditorStudioTokens.WheelSurface,
+                            EditorStudioTokens.ChromeBar,
+                        ),
+                    ),
+                )
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            accentRing.copy(alpha = 0.65f),
+                            EditorStudioTokens.TrackOverlay.copy(alpha = 0.45f),
+                            EditorStudioTokens.TrackAudio.copy(alpha = 0.45f),
+                            EditorStudioTokens.TrackVoice.copy(alpha = 0.45f),
+                            accentRing.copy(alpha = 0.65f),
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             // Subtle diagonal divider hairlines matching classic radial NLE wheels
@@ -438,8 +475,22 @@ private fun RadialMainWheel(
                 modifier = Modifier
                     .size(centerDiameter)
                     .clip(CircleShape)
-                    .background(if (enabled) EditorStudioTokens.WheelCenter else EditorStudioTokens.WheelCenterDisabled)
-                    .border(2.dp, EditorStudioTokens.ChromePanel, CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = if (enabled) {
+                                listOf(
+                                    EditorStudioTokens.WheelCenter,
+                                    accentRing.copy(alpha = 0.85f),
+                                )
+                            } else {
+                                listOf(
+                                    EditorStudioTokens.WheelCenterDisabled,
+                                    EditorStudioTokens.WheelCenterDisabled,
+                                )
+                            },
+                        ),
+                    )
+                    .border(2.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                     .clickable(
                         enabled = enabled,
                         role = Role.Button,

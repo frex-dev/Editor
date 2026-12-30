@@ -195,6 +195,9 @@ object EditorPlaybackMapper {
         )
 
         val fps = when (project.exportFrameRate) {
+            ExportFrameRate.FPS_144 -> 144f
+            ExportFrameRate.FPS_120 -> 120f
+            ExportFrameRate.FPS_90 -> 90f
             ExportFrameRate.FPS_60 -> 60f
             ExportFrameRate.FPS_30, ExportFrameRate.AUTO -> 30f
         }

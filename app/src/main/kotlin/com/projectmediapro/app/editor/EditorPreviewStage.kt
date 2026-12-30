@@ -184,6 +184,15 @@ fun EditorPreviewStage(
         CanvasAspect.RATIO_9_16 -> 9f / 16f
         CanvasAspect.RATIO_1_1 -> 1f
         CanvasAspect.RATIO_4_5 -> 4f / 5f
+        CanvasAspect.RATIO_5_4 -> 5f / 4f
+        CanvasAspect.RATIO_3_4 -> 3f / 4f
+        CanvasAspect.RATIO_4_3 -> 4f / 3f
+        CanvasAspect.RATIO_21_9 -> 21f / 9f
+        CanvasAspect.CUSTOM -> {
+            val cw = project.customAspectWidth.coerceAtLeast(1).toFloat()
+            val ch = project.customAspectHeight.coerceAtLeast(1).toFloat()
+            (cw / ch).coerceIn(0.35f, 3.0f)
+        }
     }
     val aspectBadgeLabel = when (project.canvasAspect) {
         CanvasAspect.ORIGINAL -> "FIT"
@@ -191,6 +200,11 @@ fun EditorPreviewStage(
         CanvasAspect.RATIO_9_16 -> "9:16"
         CanvasAspect.RATIO_1_1 -> "1:1"
         CanvasAspect.RATIO_4_5 -> "4:5"
+        CanvasAspect.RATIO_5_4 -> "5:4"
+        CanvasAspect.RATIO_3_4 -> "3:4"
+        CanvasAspect.RATIO_4_3 -> "4:3"
+        CanvasAspect.RATIO_21_9 -> "21:9"
+        CanvasAspect.CUSTOM -> "${project.customAspectWidth}:${project.customAspectHeight}"
     }
     val canvasColor = when (project.canvasBackground) {
         CanvasBackground.BLACK -> Color.Black
@@ -216,11 +230,17 @@ fun EditorPreviewStage(
                 ),
             contentAlignment = Alignment.Center,
         ) {
+            val frameShape = if (compactLandscape) RoundedCornerShape(2.dp) else RoundedCornerShape(8.dp)
             BoxWithConstraints(
                 modifier = Modifier
                     .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
-                    .clip(if (compactLandscape) RoundedCornerShape(0.dp) else RoundedCornerShape(8.dp))
-                    .background(canvasColor),
+                    .clip(frameShape)
+                    .background(canvasColor)
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        shape = frameShape,
+                    ),
             ) {
                 val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)

@@ -45,17 +45,41 @@ object ExportResolutionPlanner {
         sourceHeight: Int? = null,
     ): ExportSpec {
         val shortEdge = when (project.exportQuality) {
+            ExportQuality.SD_360P -> 360
+            ExportQuality.SD_480P -> 480
             ExportQuality.HD_720P -> 720
             ExportQuality.FULL_HD_1080P -> 1080
             ExportQuality.QHD_1440P -> 1440
             ExportQuality.UHD_4K -> 2160
+            ExportQuality.CUSTOM -> minOf(
+                project.customExportWidth.coerceIn(320, 3840),
+                project.customExportHeight.coerceIn(320, 3840),
+            )
         }
-        val (rawW, rawH) = when (project.canvasAspect) {
-            CanvasAspect.ORIGINAL -> resolveOriginalDimensions(shortEdge, sourceWidth, sourceHeight)
-            CanvasAspect.RATIO_16_9 -> (shortEdge * 16 / 9) to shortEdge
-            CanvasAspect.RATIO_9_16 -> shortEdge to (shortEdge * 16 / 9)
-            CanvasAspect.RATIO_1_1 -> shortEdge to shortEdge
-            CanvasAspect.RATIO_4_5 -> shortEdge to (shortEdge * 5 / 4)
+        val (rawW, rawH) = if (project.exportQuality == ExportQuality.CUSTOM) {
+            project.customExportWidth.coerceIn(320, 3840) to project.customExportHeight.coerceIn(320, 3840)
+        } else {
+            when (project.canvasAspect) {
+                CanvasAspect.ORIGINAL -> resolveOriginalDimensions(shortEdge, sourceWidth, sourceHeight)
+                CanvasAspect.RATIO_16_9 -> (shortEdge * 16 / 9) to shortEdge
+                CanvasAspect.RATIO_9_16 -> shortEdge to (shortEdge * 16 / 9)
+                CanvasAspect.RATIO_1_1 -> shortEdge to shortEdge
+                CanvasAspect.RATIO_4_5 -> shortEdge to (shortEdge * 5 / 4)
+                CanvasAspect.RATIO_5_4 -> (shortEdge * 5 / 4) to shortEdge
+                CanvasAspect.RATIO_3_4 -> shortEdge to (shortEdge * 4 / 3)
+                CanvasAspect.RATIO_4_3 -> (shortEdge * 4 / 3) to shortEdge
+                CanvasAspect.RATIO_21_9 -> (shortEdge * 21 / 9) to shortEdge
+                CanvasAspect.CUSTOM -> {
+                    val cw = project.customAspectWidth.coerceAtLeast(1)
+                    val ch = project.customAspectHeight.coerceAtLeast(1)
+                    val ratio = cw.toDouble() / ch.toDouble()
+                    if (cw >= ch) {
+                        (shortEdge * ratio).roundToInt() to shortEdge
+                    } else {
+                        shortEdge to (shortEdge / ratio).roundToInt()
+                    }
+                }
+            }
         }
         val maxDim = maxOf(rawW, rawH)
         val minDim = minOf(rawW, rawH)
@@ -77,15 +101,35 @@ object ExportResolutionPlanner {
         val fps = when (project.exportFrameRate) {
             ExportFrameRate.AUTO, ExportFrameRate.FPS_30 -> 30
             ExportFrameRate.FPS_60 -> 60
+            ExportFrameRate.FPS_90 -> 90
+            ExportFrameRate.FPS_120 -> 120
+            ExportFrameRate.FPS_144 -> 144
         }
 
         val baseBps = when (project.exportQuality) {
+            ExportQuality.SD_360P -> 1_800_000
+            ExportQuality.SD_480P -> 3_000_000
             ExportQuality.HD_720P -> 5_000_000
             ExportQuality.FULL_HD_1080P -> 10_000_000
             ExportQuality.QHD_1440P -> 18_000_000
             ExportQuality.UHD_4K -> 32_000_000
+            ExportQuality.CUSTOM -> {
+                val pixels = width.toLong() * height.toLong()
+                when {
+                    pixels <= 640L * 480L -> 3_000_000
+                    pixels <= 1280L * 720L -> 5_000_000
+                    pixels <= 1920L * 1080L -> 10_000_000
+                    pixels <= 2560L * 1440L -> 18_000_000
+                    else -> 32_000_000
+                }
+            }
         }
-        val fpsMultiplier = if (fps >= 60) 1.45f else 1.0f
+        val fpsMultiplier = when {
+            fps >= 120 -> 2.1f
+            fps >= 90 -> 1.75f
+            fps >= 60 -> 1.45f
+            else -> 1.0f
+        }
         val bitrateMultiplier = when (project.exportBitrate) {
             ExportBitrate.FAST_SMALL -> 0.65f
             ExportBitrate.STANDARD -> 1.0f
@@ -94,7 +138,7 @@ object ExportResolutionPlanner {
         val codecEfficiency = if (project.exportCodec == ExportCodec.HEVC) 0.78f else 1.0f
         val bitrateBps = (baseBps * fpsMultiplier * bitrateMultiplier * codecEfficiency)
             .roundToInt()
-            .coerceIn(1_500_000, 60_000_000)
+            .coerceIn(1_000_000, 80_000_000)
 
         val primaryMime = when (project.exportCodec) {
             ExportCodec.HEVC -> ExportSpec.MIME_HEVC

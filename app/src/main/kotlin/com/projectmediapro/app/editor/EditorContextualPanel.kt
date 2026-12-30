@@ -59,6 +59,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -85,13 +90,12 @@ object EditorContextualPanelPolicy {
             "speed", "volume", "mute", "extract_audio",
             "effects", "animate", "mask", "crop",
             "transform", "freeze", "silence", "duplicate",
-            "copy_from", "copy_till", "earlier", "later",
+            "copy_from", "copy_till",
             "replace", "snapshot", "beats", "delete",
         )
         ToolbarSelectionKind.VIDEO_STILL -> listOf(
             "duration", "animate", "effects", "mask",
-            "crop", "transform", "duplicate", "earlier",
-            "later", "replace", "snapshot", "delete",
+            "crop", "transform", "duplicate", "replace", "snapshot", "delete",
         )
         ToolbarSelectionKind.AUDIO -> listOf(
             "split_audio", "audition", "volume", "mute_audio",
@@ -152,6 +156,9 @@ fun EditorContextualPanel(
     val selected = loaded.selectedLocation()
     val clip = selected?.clip
     val isBusy = loaded.isBusy
+    var activeCategory by remember(clip?.id, loaded.isCaptionsSelected, loaded.selectedNewsOverlayId) {
+        mutableStateOf("All")
+    }
 
     val (badgeLabel, badgeColor, clipTitle) = remember(
         selected?.trackType,
@@ -237,8 +244,6 @@ fun EditorContextualPanel(
                     add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { onEvent(EditorEvent.OpenCrop) })
                     add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
                     add(ContextualToolItem("duplicate", "Duplicate", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.DuplicateSelected) })
-                    add(ContextualToolItem("earlier", "Move Left", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
-                    add(ContextualToolItem("later", "Move Right", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
                     add(ContextualToolItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
                     add(ContextualToolItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
                     add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
@@ -270,8 +275,6 @@ fun EditorContextualPanel(
                     add(ContextualToolItem("duplicate", "Duplicate", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.DuplicateSelected) })
                     add(ContextualToolItem("copy_from", "Copy From", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyFromHere(playheadProvider())) })
                     add(ContextualToolItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
-                    add(ContextualToolItem("earlier", "Move Left", Icons.AutoMirrored.Rounded.ArrowBack) { onEvent(EditorEvent.MoveSelected(-1)) })
-                    add(ContextualToolItem("later", "Move Right", Icons.AutoMirrored.Rounded.ArrowForward) { onEvent(EditorEvent.MoveSelected(1)) })
                     add(ContextualToolItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
                     add(ContextualToolItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
                     add(ContextualToolItem("beats", "Beats", Icons.Rounded.GraphicEq, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenBeats) })
@@ -355,9 +358,9 @@ fun EditorContextualPanel(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Done editing clip",
-                        tint = EditorStudioTokens.SelectionGold,
-                        modifier = Modifier.size(18.dp),
+                        contentDescription = "Apply and close inspector",
+                        tint = EditorStudioTokens.AccentConfirmGreen,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 Spacer(modifier = Modifier.width(2.dp))
@@ -401,6 +404,62 @@ fun EditorContextualPanel(
             }
             HorizontalDivider(color = EditorStudioTokens.Hairline)
 
+            // Fantom Studio v2 focused inspector category tabs inside existing panel
+            val categories = listOf("All", "Animation", "Speed", "Trim", "Effects")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EditorStudioTokens.ChromeBar)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                categories.forEach { cat ->
+                    val selectedCat = activeCategory == cat
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                if (selectedCat) {
+                                    EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.22f)
+                                } else {
+                                    EditorStudioTokens.ChromeElevated
+                                },
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (selectedCat) {
+                                    EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.7f)
+                                } else {
+                                    EditorStudioTokens.Hairline
+                                },
+                                shape = RoundedCornerShape(4.dp),
+                            )
+                            .clickable { activeCategory = cat }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = cat,
+                            fontSize = 10.sp,
+                            fontWeight = if (selectedCat) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selectedCat) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = EditorStudioTokens.Hairline)
+
+            val filteredTools = remember(tools, activeCategory) {
+                when (activeCategory) {
+                    "Animation" -> tools.filter { it.id in setOf("animate", "keyframes", "transform", "ov_pos", "txt_pos") }
+                    "Speed" -> tools.filter { it.id in setOf("speed", "duration", "ov_timing", "txt_timing") }
+                    "Trim" -> tools.filter { it.id in setOf("split", "split_audio", "trim", "from_here", "till_here", "duration", "ov_timing", "txt_timing", "freeze", "silence") }
+                    "Effects" -> tools.filter { it.id in setOf("effects", "mask", "crop", "chroma", "edit_text", "edit_shape", "edit_draw", "edit_captions", "edit_news") }
+                    else -> tools
+                }.ifEmpty { tools }
+            }
+
             // Compact 2-column contextual tool grid
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
@@ -412,7 +471,7 @@ fun EditorContextualPanel(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 items(
-                    items = tools,
+                    items = filteredTools,
                     key = { it.id },
                 ) { item ->
                     Column(
