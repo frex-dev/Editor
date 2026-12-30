@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -29,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +67,10 @@ import androidx.lifecycle.viewModelScope
 import com.projectmediapro.app.R
 import com.projectmediapro.app.data.project.ProjectRepository
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.model.CanvasAspect
+import com.projectmediapro.core.model.CanvasBackground
+import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
@@ -85,7 +93,15 @@ sealed interface HomeEffect {
 }
 
 sealed interface HomeEvent {
-    data class CreateProject(val title: String) : HomeEvent
+    data class CreateProject(
+        val title: String,
+        val canvasAspect: CanvasAspect = CanvasAspect.RATIO_16_9,
+        val customAspectWidth: Int = 16,
+        val customAspectHeight: Int = 9,
+        val exportQuality: ExportQuality = ExportQuality.FULL_HD_1080P,
+        val exportFrameRate: ExportFrameRate = ExportFrameRate.FPS_30,
+        val canvasBackground: CanvasBackground = CanvasBackground.BLACK,
+    ) : HomeEvent
     data class RenameProject(val projectId: String, val newTitle: String) : HomeEvent
     data class DuplicateProject(val projectId: String) : HomeEvent
     data class DeleteProject(val projectId: String) : HomeEvent
@@ -147,7 +163,7 @@ class HomeViewModel(
 
     fun onEvent(event: HomeEvent) {
         when (event) {
-            is HomeEvent.CreateProject -> createProject(event.title)
+            is HomeEvent.CreateProject -> createProject(event)
             is HomeEvent.RenameProject -> renameProject(event.projectId, event.newTitle)
             is HomeEvent.DuplicateProject -> duplicateProject(event.projectId)
             is HomeEvent.DeleteProject -> deleteProject(event.projectId)
@@ -155,11 +171,25 @@ class HomeViewModel(
         }
     }
 
-    private fun createProject(rawTitle: String) {
+    private fun createProject(event: HomeEvent.CreateProject) {
         viewModelScope.launch {
-            val title = rawTitle.trim().ifBlank { "Untitled Edit" }
+            val title = event.title.trim().ifBlank { "Untitled Edit" }
             try {
-                val created = withContext(ioDispatcher) { projectRepository.createProject(title) }
+                val created = withContext(ioDispatcher) {
+                    val base = projectRepository.createProject(title)
+                    val configured = base.copy(
+                        canvasAspect = event.canvasAspect,
+                        customAspectWidth = event.customAspectWidth.coerceIn(1, 64),
+                        customAspectHeight = event.customAspectHeight.coerceIn(1, 64),
+                        exportQuality = event.exportQuality,
+                        exportFrameRate = event.exportFrameRate,
+                        canvasBackground = event.canvasBackground,
+                    )
+                    if (configured != base) {
+                        projectRepository.saveProject(configured)
+                    }
+                    configured
+                }
                 refreshInternal()
                 _effects.send(HomeEffect.OpenProject(created.id))
             } catch (cancelled: CancellationException) {
@@ -409,23 +439,110 @@ fun HomeScreen(
 
     if (showCreateDialog) {
         var draftTitle by rememberSaveable { mutableStateOf("") }
+        var draftAspect by rememberSaveable { mutableStateOf(CanvasAspect.RATIO_16_9) }
+        var draftCustomW by rememberSaveable { mutableStateOf("16") }
+        var draftCustomH by rememberSaveable { mutableStateOf("9") }
+        var draftQuality by rememberSaveable { mutableStateOf(ExportQuality.FULL_HD_1080P) }
+        var draftFps by rememberSaveable { mutableStateOf(ExportFrameRate.FPS_30) }
+        var draftBg by rememberSaveable { mutableStateOf(CanvasBackground.BLACK) }
+
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             title = { Text(stringResource(R.string.home_new_project)) },
             text = {
-                OutlinedTextField(
-                    value = draftTitle,
-                    onValueChange = { draftTitle = it },
-                    label = { Text(stringResource(R.string.home_project_title_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = draftTitle,
+                        onValueChange = { draftTitle = it },
+                        label = { Text(stringResource(R.string.home_project_title_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Aspect Ratio", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(items = CanvasAspect.entries, key = { it.name }) { item ->
+                            FilterChip(
+                                selected = draftAspect == item,
+                                onClick = { draftAspect = item },
+                                label = { Text(item.displayLabel) },
+                            )
+                        }
+                    }
+                    if (draftAspect == CanvasAspect.CUSTOM) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = draftCustomW,
+                                onValueChange = { draftCustomW = it.filter(Char::isDigit).take(2) },
+                                label = { Text("Ratio W") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = draftCustomH,
+                                onValueChange = { draftCustomH = it.filter(Char::isDigit).take(2) },
+                                label = { Text("Ratio H") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Text("Resolution", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(items = ExportQuality.entries, key = { it.name }) { q ->
+                            FilterChip(
+                                selected = draftQuality == q,
+                                onClick = { draftQuality = q },
+                                label = { Text(q.name.replace('_', ' ')) },
+                            )
+                        }
+                    }
+                    Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(items = ExportFrameRate.entries, key = { it.name }) { fps ->
+                            FilterChip(
+                                selected = draftFps == fps,
+                                onClick = { draftFps = fps },
+                                label = { Text(fps.name.replace('_', ' ')) },
+                            )
+                        }
+                    }
+                    Text("Background", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(items = CanvasBackground.entries, key = { it.name }) { bg ->
+                            FilterChip(
+                                selected = draftBg == bg,
+                                onClick = { draftBg = bg },
+                                label = { Text(bg.name.replace('_', ' ')) },
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showCreateDialog = false
-                        onEvent(HomeEvent.CreateProject(draftTitle))
+                        val w = draftCustomW.toIntOrNull()?.coerceIn(1, 64) ?: 16
+                        val h = draftCustomH.toIntOrNull()?.coerceIn(1, 64) ?: 9
+                        onEvent(
+                            HomeEvent.CreateProject(
+                                title = draftTitle,
+                                canvasAspect = draftAspect,
+                                customAspectWidth = w,
+                                customAspectHeight = h,
+                                exportQuality = draftQuality,
+                                exportFrameRate = draftFps,
+                                canvasBackground = draftBg,
+                            ),
+                        )
                     },
                 ) {
                     Text(stringResource(R.string.home_create_confirm))

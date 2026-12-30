@@ -290,6 +290,7 @@ internal fun SpeedSheet(
     var speed by remember(clip.id, clip.playbackSpeed) { mutableFloatStateOf(TimelineSanitizer.effectiveSpeed(clip)) }
     var ramp by remember(clip.id, clip.speedRamp) { mutableStateOf(if (isOverlay) SpeedRampPreset.NONE else clip.speedRamp) }
     var preservePitch by remember(clip.id, clip.preservePitch) { mutableStateOf(clip.preservePitch) }
+    val speedPresets = remember { listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 8.0f) }
 
     Column(
         modifier = Modifier
@@ -299,14 +300,130 @@ internal fun SpeedSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SheetHeaderRow(title = "Speed & Ramp", onDismiss = onDismiss)
-        LabeledSlider(
-            label = "Playback Speed",
-            valueText = String.format(Locale.US, "%.2fx", speed),
-            value = speed,
-            range = 0.1f..8.0f,
-            onValueChange = { speed = it },
-        )
+        SheetHeaderRow(title = "Speed & Curve", onDismiss = onDismiss)
+
+        val curveColor = MaterialTheme.colorScheme.primary
+        val gridColor = MaterialTheme.colorScheme.outlineVariant
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF0E1015))
+                .border(1.dp, gridColor, RoundedCornerShape(8.dp))
+                .padding(8.dp),
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                for (i in 1..3) {
+                    val gy = h * (i / 4f)
+                    drawLine(
+                        color = gridColor.copy(alpha = 0.45f),
+                        start = Offset(0f, gy),
+                        end = Offset(w, gy),
+                        strokeWidth = 1f,
+                    )
+                }
+                val path = Path()
+                val fillPath = Path()
+                val segments = com.projectmediapro.core.model.SpeedRampEvaluator.segmentSpeeds(ramp)
+                val samples = 40
+                for (i in 0..samples) {
+                    val t = i / samples.toFloat()
+                    val curveFactor = if (segments.size == 1) {
+                        segments[0]
+                    } else {
+                        val pos = t * (segments.size - 1)
+                        val idx0 = pos.toInt().coerceIn(0, segments.lastIndex)
+                        val idx1 = (idx0 + 1).coerceIn(0, segments.lastIndex)
+                        val frac = pos - idx0
+                        segments[idx0] + (segments[idx1] - segments[idx0]) * frac
+                    }
+                    val norm = (((speed * curveFactor) - 0.1f) / 7.9f).coerceIn(0.05f, 0.95f)
+                    val x = t * w
+                    val y = h - norm * h
+                    if (i == 0) {
+                        path.moveTo(x, y)
+                        fillPath.moveTo(x, h)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        path.lineTo(x, y)
+                        fillPath.lineTo(x, y)
+                    }
+                }
+                fillPath.lineTo(w, h)
+                fillPath.close()
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        listOf(curveColor.copy(alpha = 0.28f), Color.Transparent),
+                    ),
+                )
+                drawPath(
+                    path = path,
+                    color = curveColor,
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+            Text(
+                text = String.format(Locale.US, "%.2fx · %s", speed, ramp.name.replace('_', ' ')),
+                style = MediaProTimecodeStyle,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { speed = (speed - 0.1f).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("−0.1x")
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1.2f),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.2fx", speed),
+                        style = MediaProTimecodeStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = { speed = (speed + 0.1f).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("+0.1x")
+            }
+        }
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(items = speedPresets, key = { it.toString() }) { p ->
+                val isSelected = kotlin.math.abs(speed - p) < 0.02f
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { speed = p },
+                    label = { Text(if (p % 1f == 0f) "${p.toInt()}x" else "${p}x") },
+                )
+            }
+        }
+
         if (!isOverlay) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -323,7 +440,7 @@ internal fun SpeedSheet(
                 }
                 Switch(checked = preservePitch, onCheckedChange = { preservePitch = it })
             }
-            Text("Speed Ramp Preset", style = MaterialTheme.typography.labelMedium)
+            Text("Speed Curve Preset", style = MaterialTheme.typography.labelMedium)
             LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = SpeedRampPreset.entries, key = { it.name }) { preset ->
                     FilterChip(
