@@ -278,6 +278,9 @@ fun EditorLandscapeWorkspace(
     onReplaceClip: () -> Unit,
     onSaveAsTemplate: () -> Unit,
 ) {
+    val hasSelection = loaded.selectedClipId != null ||
+        loaded.isCaptionsSelected ||
+        loaded.selectedNewsOverlayId != null
     val selectedTrackType = loaded.selectedLocation()?.trackType
     val isOverlayLayerSelected = selectedTrackType == TrackType.OVERLAY ||
         selectedTrackType == TrackType.TEXT ||
