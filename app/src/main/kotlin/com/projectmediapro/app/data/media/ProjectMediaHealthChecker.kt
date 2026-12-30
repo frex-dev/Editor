@@ -22,7 +22,7 @@ object ProjectMediaHealthChecker {
             if (track.type == TrackType.TEXT) continue
             for (clip in track.clips) {
                 if (clip.mediaUri.isBlank()) continue
-                if (!isHealthyMediaFile(mediaStorage.resolve(clip.mediaUri))) {
+                if (!mediaStorage.isContentUri(clip.mediaUri) &&     !isHealthyMediaFile(mediaStorage.resolve(clip.mediaUri)) ) {
                     issues.add(MissingMediaIssue(clip.id, track.type, clip.mediaUri))
                 }
             }
