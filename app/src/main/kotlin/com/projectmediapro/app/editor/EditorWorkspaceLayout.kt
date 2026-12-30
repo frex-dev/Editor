@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,10 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.GridOn
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -59,7 +57,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.projectmediapro.core.model.TrackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -274,8 +278,9 @@ fun EditorLandscapeWorkspace(
     onReplaceClip: () -> Unit,
     onSaveAsTemplate: () -> Unit,
 ) {
-    val hasSelection = loaded.selectedClipId != null ||
-        loaded.isCaptionsSelected ||
+    val selectedTrackType = loaded.selectedLocation()?.trackType
+    val isOverlayLayerSelected = selectedTrackType == TrackType.OVERLAY ||
+        selectedTrackType == TrackType.TEXT ||
         loaded.selectedNewsOverlayId != null
     val isPlaying by isPlayingFlow.collectAsState()
     // Slightly wider right panel towards the left per Fantom Studio v2 workspace spec
@@ -286,7 +291,7 @@ fun EditorLandscapeWorkspace(
 
     Row(modifier = Modifier.fillMaxSize()) {
         EditorLeftVerticalToolbar(
-            hasSelection = hasSelection,
+            hasKeyframeTarget = isOverlayLayerSelected,
             canUndo = loaded.canUndo && !loaded.isBusy,
             canRedo = loaded.canRedo && !loaded.isBusy,
             snapEnabled = magneticSnapEnabled,
@@ -585,7 +590,7 @@ private fun StudioTimelineResizeBar(
  */
 @Composable
 private fun EditorLeftVerticalToolbar(
-    hasSelection: Boolean,
+    hasKeyframeTarget: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
     snapEnabled: Boolean,
@@ -601,6 +606,7 @@ private fun EditorLeftVerticalToolbar(
     onNext: () -> Unit,
     onToggleSnap: () -> Unit,
 ) {
+    val accent = MaterialTheme.colorScheme.primary
     Column(
         modifier = Modifier
             .width(48.dp)
@@ -610,100 +616,242 @@ private fun EditorLeftVerticalToolbar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
-        IconButton(onClick = onCapture, modifier = Modifier.size(30.dp)) {
+        IconButton(
+            onClick = onCapture,
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+        ) {
             Icon(
                 imageVector = Icons.Rounded.CameraAlt,
                 contentDescription = "Capture frame",
                 tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
-        IconButton(onClick = onSettings, modifier = Modifier.size(30.dp)) {
+        IconButton(
+            onClick = onSettings,
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = "Project settings",
                 tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
-        if (hasSelection) {
-            IconButton(onClick = onAddKeyframe, modifier = Modifier.size(30.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Add keyframe",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp),
+        if (hasKeyframeTarget) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAddKeyframe),
+                contentAlignment = Alignment.Center,
+            ) {
+                KeyframeDiamondSymbol(
+                    isAdd = true,
+                    color = accent,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(onClick = onRemoveKeyframe, modifier = Modifier.size(30.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Remove,
-                    contentDescription = "Remove keyframe",
-                    tint = EditorStudioTokens.AccentDestructive,
-                    modifier = Modifier.size(19.dp),
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(EditorStudioTokens.AccentDestructive.copy(alpha = 0.14f))
+                    .border(1.dp, EditorStudioTokens.AccentDestructive.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onRemoveKeyframe),
+                contentAlignment = Alignment.Center,
+            ) {
+                KeyframeDiamondSymbol(
+                    isAdd = false,
+                    color = EditorStudioTokens.AccentDestructive,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         } else {
-            IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(30.dp)) {
+            IconButton(
+                onClick = onUndo,
+                enabled = canUndo,
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = "Undo",
                     tint = if (canUndo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
-            IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(30.dp)) {
+            IconButton(
+                onClick = onRedo,
+                enabled = canRedo,
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Redo,
                     contentDescription = "Redo",
                     tint = if (canRedo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
-        IconButton(onClick = onToggleTopAlign, modifier = Modifier.size(30.dp)) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (topLayersExpanded) accent.copy(alpha = 0.16f) else Color.Transparent)
+                .clickable(onClick = onToggleTopAlign),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 imageVector = Icons.Rounded.VerticalAlignTop,
                 contentDescription = "Expand layers to top",
-                tint = if (topLayersExpanded) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(17.dp),
+                tint = if (topLayersExpanded) accent else EditorStudioTokens.TextSecondary,
+                modifier = Modifier.size(18.dp),
             )
         }
-        IconButton(onClick = onPrev, modifier = Modifier.size(30.dp)) {
+        IconButton(
+            onClick = onPrev,
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+        ) {
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
                 contentDescription = "Previous clip or start",
                 tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
-        IconButton(onClick = onNext, modifier = Modifier.size(30.dp)) {
+        IconButton(
+            onClick = onNext,
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+        ) {
             Icon(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = "Next clip or end",
                 tint = EditorStudioTokens.TextSecondary,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (snapEnabled) accent.copy(alpha = 0.16f) else Color.Transparent)
+                .border(
+                    width = if (snapEnabled) 1.dp else 0.dp,
+                    color = if (snapEnabled) accent.copy(alpha = 0.45f) else Color.Transparent,
+                    shape = RoundedCornerShape(8.dp),
+                )
                 .clickable(onClick = onToggleSnap)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(horizontal = 5.dp, vertical = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.GridOn,
-                contentDescription = "Toggle magnetic snap",
-                tint = if (snapEnabled) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextMuted,
-                modifier = Modifier.size(17.dp),
+            HorseshoeMagnetSymbol(
+                color = if (snapEnabled) accent else EditorStudioTokens.TextMuted,
+                modifier = Modifier.size(16.dp),
             )
             Text(
                 text = "Snap",
                 fontSize = 8.sp,
-                color = if (snapEnabled) MaterialTheme.colorScheme.primary else EditorStudioTokens.TextMuted,
+                fontWeight = if (snapEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (snapEnabled) accent else EditorStudioTokens.TextMuted,
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun KeyframeDiamondSymbol(
+    isAdd: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = minOf(w, h) * 0.42f
+        val diamond = Path().apply {
+            moveTo(cx, cy - r)
+            lineTo(cx + r, cy)
+            lineTo(cx, cy + r)
+            lineTo(cx - r, cy)
+            close()
+        }
+        drawPath(
+            path = diamond,
+            color = color.copy(alpha = 0.16f),
+        )
+        drawPath(
+            path = diamond,
+            color = color,
+            style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Round),
+        )
+        val arm = r * 0.42f
+        val strokeW = 1.9.dp.toPx()
+        drawLine(
+            color = color,
+            start = Offset(cx - arm, cy),
+            end = Offset(cx + arm, cy),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round,
+        )
+        if (isAdd) {
+            drawLine(
+                color = color,
+                start = Offset(cx, cy - arm),
+                end = Offset(cx, cy + arm),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorseshoeMagnetSymbol(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = 2.0.dp.toPx()
+        val leftX = w * 0.24f
+        val rightX = w * 0.76f
+        val topY = h * 0.16f
+        val curveTopY = h * 0.50f
+        val bottomY = h * 0.84f
+        val path = Path().apply {
+            moveTo(leftX, topY)
+            lineTo(leftX, curveTopY)
+            cubicTo(
+                leftX, bottomY,
+                rightX, bottomY,
+                rightX, curveTopY,
+            )
+            lineTo(rightX, topY)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = strokeW, cap = StrokeCap.Butt, join = StrokeJoin.Round),
+        )
+        // Pole tips
+        drawLine(
+            color = color,
+            start = Offset(leftX - strokeW * 0.4f, topY + strokeW * 0.7f),
+            end = Offset(leftX + strokeW * 0.4f, topY + strokeW * 0.7f),
+            strokeWidth = strokeW * 1.1f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(rightX - strokeW * 0.4f, topY + strokeW * 0.7f),
+            end = Offset(rightX + strokeW * 0.4f, topY + strokeW * 0.7f),
+            strokeWidth = strokeW * 1.1f,
+            cap = StrokeCap.Round,
+        )
     }
 }

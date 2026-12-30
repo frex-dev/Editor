@@ -16,6 +16,11 @@ enum class SpeedRampPreset {
     SLOW_MO_CURVE,
     SPEED_UP_RAMP,
     PULSE_BEAT,
+    FLASH_CUT,
+    DRAMATIC_DIP,
+    SMOOTH_BOUNCE,
+    HERO_FREEZE,
+    WAVE_FLOW,
 }
 
 object SpeedRampEvaluator {
@@ -30,6 +35,11 @@ object SpeedRampEvaluator {
     private val SLOW_MO_CURVE_ARRAY = floatArrayOf(1.0f, 0.65f, 0.4f, 0.25f, 0.25f, 0.4f, 0.65f, 1.0f)
     private val SPEED_UP_RAMP_CURVE = floatArrayOf(0.5f, 0.8f, 1.2f, 1.8f, 2.4f, 3.0f, 3.2f, 2.0f)
     private val PULSE_BEAT_CURVE = floatArrayOf(1.8f, 0.6f, 1.8f, 0.6f, 2.2f, 0.5f, 2.2f, 0.5f)
+    private val FLASH_CUT_CURVE = floatArrayOf(3.0f, 2.4f, 0.6f, 0.6f, 2.4f, 3.0f, 0.9f, 1.0f)
+    private val DRAMATIC_DIP_CURVE = floatArrayOf(1.2f, 0.9f, 0.45f, 0.25f, 0.25f, 0.45f, 1.2f, 1.6f)
+    private val SMOOTH_BOUNCE_CURVE = floatArrayOf(0.8f, 1.3f, 1.8f, 1.3f, 0.7f, 1.2f, 1.7f, 1.0f)
+    private val HERO_FREEZE_CURVE = floatArrayOf(2.0f, 1.6f, 0.35f, 0.25f, 0.25f, 0.35f, 1.8f, 2.4f)
+    private val WAVE_FLOW_CURVE = floatArrayOf(0.6f, 1.0f, 1.6f, 1.0f, 0.6f, 1.0f, 1.6f, 1.0f)
 
     fun segmentSpeeds(preset: SpeedRampPreset): FloatArray = when (preset) {
         SpeedRampPreset.NONE -> floatArrayOf(Clip.DEFAULT_PLAYBACK_SPEED)
@@ -43,6 +53,11 @@ object SpeedRampEvaluator {
         SpeedRampPreset.SLOW_MO_CURVE -> SLOW_MO_CURVE_ARRAY.copyOf()
         SpeedRampPreset.SPEED_UP_RAMP -> SPEED_UP_RAMP_CURVE.copyOf()
         SpeedRampPreset.PULSE_BEAT -> PULSE_BEAT_CURVE.copyOf()
+        SpeedRampPreset.FLASH_CUT -> FLASH_CUT_CURVE.copyOf()
+        SpeedRampPreset.DRAMATIC_DIP -> DRAMATIC_DIP_CURVE.copyOf()
+        SpeedRampPreset.SMOOTH_BOUNCE -> SMOOTH_BOUNCE_CURVE.copyOf()
+        SpeedRampPreset.HERO_FREEZE -> HERO_FREEZE_CURVE.copyOf()
+        SpeedRampPreset.WAVE_FLOW -> WAVE_FLOW_CURVE.copyOf()
     }
 
     fun speedAt(

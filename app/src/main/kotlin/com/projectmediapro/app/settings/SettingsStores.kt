@@ -28,6 +28,12 @@ enum class ThemePreference(
     AMBER_FILM("Amber Film", isDarkOverride = true, palette = StudioAccentPalette.AMBER_FILM),
     VIOLET_FX("Violet FX", isDarkOverride = true, palette = StudioAccentPalette.VIOLET_FX),
     ARCTIC_SLATE("Arctic Slate", isDarkOverride = true, palette = StudioAccentPalette.ARCTIC_SLATE),
+    NEON_LIME("Neon Lime", isDarkOverride = true, palette = StudioAccentPalette.NEON_LIME),
+    ROSE_QUARTZ("Rose Quartz", isDarkOverride = true, palette = StudioAccentPalette.ROSE_QUARTZ),
+    COBALT_PRO("Cobalt Pro", isDarkOverride = true, palette = StudioAccentPalette.COBALT_PRO),
+    SOLAR_GOLD("Solar Gold", isDarkOverride = true, palette = StudioAccentPalette.SOLAR_GOLD),
+    OBSIDIAN_TEAL("Obsidian Teal", isDarkOverride = true, palette = StudioAccentPalette.OBSIDIAN_TEAL),
+    CHERRY_RED("Cherry Red", isDarkOverride = true, palette = StudioAccentPalette.CHERRY_RED),
     SYSTEM("System", isDarkOverride = null, palette = StudioAccentPalette.DEFAULT),
     LIGHT("Light", isDarkOverride = false, palette = StudioAccentPalette.DEFAULT),
 }

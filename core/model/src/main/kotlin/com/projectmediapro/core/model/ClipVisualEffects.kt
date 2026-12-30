@@ -27,6 +27,12 @@ enum class VideoFilterPreset {
     SEPIA_CLASSIC,
     TOKYO_NIGHT,
     PASTEL_SOFT,
+    CINEMATIC_COOL,
+    SUNSET_WARM,
+    FILM_NOIR,
+    MINT_FRESH,
+    AURORA_GLOW,
+    MOODY_FOREST,
 }
 
 @Serializable

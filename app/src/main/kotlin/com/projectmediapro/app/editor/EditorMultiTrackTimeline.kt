@@ -1221,23 +1221,26 @@ private fun TimelineTrackRow(
                                         modifier = Modifier.size(11.dp),
                                     )
                                 }
-                                Text(
-                                    text = when {
-                                        isTrimmingEdge -> TimeFormat.standard(previewTrimDurMs)
-                                        isResizingStill -> TimeFormat.standard(previewStillDurMs)
-                                        isDragging && isFreeTimedLane -> TimeFormat.standard(previewStartMs)
-                                        else -> label
-                                    },
-                                    style = if (isTrimmingEdge || isResizingStill || (isDragging && isFreeTimedLane)) {
-                                        MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 11.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 11.sp)
-                                    },
-                                    color = if (isDragging || isResizingStill || isTrimmingEdge) EditorStudioTokens.SelectionGold else Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
+                                val showClipLabel = isTrimmingEdge || isResizingStill || (isDragging && isFreeTimedLane) || !showFilmstrip
+                                if (showClipLabel) {
+                                    Text(
+                                        text = when {
+                                            isTrimmingEdge -> TimeFormat.standard(previewTrimDurMs)
+                                            isResizingStill -> TimeFormat.standard(previewStillDurMs)
+                                            isDragging && isFreeTimedLane -> TimeFormat.standard(previewStartMs)
+                                            else -> label
+                                        },
+                                        style = if (isTrimmingEdge || isResizingStill || (isDragging && isFreeTimedLane)) {
+                                            MediaProTimecodeStyle.copy(fontSize = 9.sp, lineHeight = 11.sp)
+                                        } else {
+                                            MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 11.sp)
+                                        },
+                                        color = if (isDragging || isResizingStill || isTrimmingEdge) EditorStudioTokens.SelectionGold else Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                }
                                 if (abs(clip.playbackSpeed - 1f) > 0.01f) {
                                     Text(
                                         text = String.format(Locale.US, "%.1fx", clip.playbackSpeed),

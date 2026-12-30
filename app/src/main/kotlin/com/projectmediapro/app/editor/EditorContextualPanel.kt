@@ -62,8 +62,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -156,9 +154,7 @@ fun EditorContextualPanel(
     val selected = loaded.selectedLocation()
     val clip = selected?.clip
     val isBusy = loaded.isBusy
-    var activeCategory by remember(clip?.id, loaded.isCaptionsSelected, loaded.selectedNewsOverlayId) {
-        mutableStateOf("All")
-    }
+
 
     val (badgeLabel, badgeColor, clipTitle) = remember(
         selected?.trackType,
@@ -378,20 +374,16 @@ fun EditorContextualPanel(
                         maxLines = 1,
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = clipTitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = EditorStudioTokens.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Spacer(modifier = Modifier.weight(1f))
                 if (deleteAction != null) {
                     IconButton(
                         onClick = deleteAction,
                         enabled = !isBusy,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier
+                            .padding(end = EditorStudioTokens.CurvedDisplaySafeEnd)
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(EditorStudioTokens.AccentDestructive.copy(alpha = 0.14f)),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Delete,
@@ -404,74 +396,18 @@ fun EditorContextualPanel(
             }
             HorizontalDivider(color = EditorStudioTokens.Hairline)
 
-            // Fantom Studio v2 focused inspector category tabs inside existing panel
-            val categories = listOf("All", "Animation", "Speed", "Trim", "Effects")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(EditorStudioTokens.ChromeBar)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                categories.forEach { cat ->
-                    val selectedCat = activeCategory == cat
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(
-                                if (selectedCat) {
-                                    EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.22f)
-                                } else {
-                                    EditorStudioTokens.ChromeElevated
-                                },
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (selectedCat) {
-                                    EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.7f)
-                                } else {
-                                    EditorStudioTokens.Hairline
-                                },
-                                shape = RoundedCornerShape(4.dp),
-                            )
-                            .clickable { activeCategory = cat }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = cat,
-                            fontSize = 10.sp,
-                            fontWeight = if (selectedCat) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selectedCat) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TextSecondary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(color = EditorStudioTokens.Hairline)
-
-            val filteredTools = remember(tools, activeCategory) {
-                when (activeCategory) {
-                    "Animation" -> tools.filter { it.id in setOf("animate", "keyframes", "transform", "ov_pos", "txt_pos") }
-                    "Speed" -> tools.filter { it.id in setOf("speed", "duration", "ov_timing", "txt_timing") }
-                    "Trim" -> tools.filter { it.id in setOf("split", "split_audio", "trim", "from_here", "till_here", "duration", "ov_timing", "txt_timing", "freeze", "silence") }
-                    "Effects" -> tools.filter { it.id in setOf("effects", "mask", "crop", "chroma", "edit_text", "edit_shape", "edit_draw", "edit_captions", "edit_news") }
-                    else -> tools
-                }.ifEmpty { tools }
-            }
-
-            // Compact 2-column contextual tool grid
+            // Compact 2-column contextual tool grid (all Trim/Speed/Animation/Effects inside side panel)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(6.dp),
+                contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 items(
-                    items = filteredTools,
+                    items = tools,
                     key = { it.id },
                 ) { item ->
                     Column(
