@@ -1059,8 +1059,8 @@ private fun LeftToolbarLiveStereoMeter(
                     for ((idx, c) in activeClips.withIndex()) {
                         val vol = c.volume.coerceIn(0f, 2f)
                         val enh = c.audioEnhance
-                        val chL = enh.safeLeftChannelGain.coerceIn(0f, 2f)
-                        val chR = enh.safeRightChannelGain.coerceIn(0f, 2f)
+                        val chL = (enh?.safeLeftChannelGain ?: 1f).coerceIn(0f, 2f)
+                        val chR = (enh?.safeRightChannelGain ?: 1f).coerceIn(0f, 2f)
                         val seed = (c.id.hashCode() and 0xFF) * 0.07f + idx * 1.13f
                         val envL = (0.42f + 0.30f * abs(sin(t * 7.3f + seed + phase)) + 0.22f * abs(sin(t * 17.9f + seed * 1.7f)))
                         val envR = (0.42f + 0.30f * abs(sin(t * 6.9f + seed + 0.9f + phase)) + 0.22f * abs(sin(t * 19.1f + seed * 1.3f)))
