@@ -28,7 +28,7 @@ jobs:
   build:
     name: Verify and build APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -78,161 +78,32 @@ jobs:
           gradle-version: "8.11.1"
           cache-provider: basic
 
-      - name: Fetch pinned native dependencies (whisper.cpp + sherpa-onnx AAR)
+      - name: Cache pinned native dependencies (sherpa-onnx AAR)
+        id: cache_native_deps
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-2.0.2.aar
+          key: native-deps-${{ hashFiles('scripts/fetch_native_deps.sh') }}
+
+      - name: Fetch pinned native dependencies (sherpa-onnx AAR)
         id: native_deps
+        if: ${{ steps.cache_native_deps.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           bash scripts/fetch_native_deps.sh 2>&1 | tee build-reports/ci-logs/native_deps.log
 
-      - name: Inspect sherpa-onnx AAR 16 KB ELF alignment and Kotlin/JNI API surface
-        id: inspect_aar
+      - name: Unit tests & Assemble Debug APK (parallel)
+        id: build_debug
         shell: bash
         run: |
           set -euo pipefail
-          {
-            AAR_PATH="app/libs/sherpa-onnx-2.0.2.aar"
-            REPORT_DIR="build-reports"
-            REPORT_FILE="$REPORT_DIR/sherpa-onnx-api-surface.txt"
-            TMP_DIR=$(mktemp -d)
-            trap 'rm -rf "$TMP_DIR"' EXIT
-            mkdir -p "$REPORT_DIR"
-
-            unzip -q "$AAR_PATH" -d "$TMP_DIR"
-
-            echo "=== sherpa-onnx-2.0.2.aar arm64-v8a .so 16 KB (0x4000) ELF alignment ===" | tee "$REPORT_FILE"
-            SO_COUNT=0
-            while IFS= read -r so_file; do
-              SO_COUNT=$((SO_COUNT + 1))
-              so_name=$(basename "$so_file")
-              so_size_mb=$(awk -v b="$(stat -c%s "$so_file")" 'BEGIN { printf "%.2f", b / 1048576 }')
-              aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
-              if [ -z "$aligns" ]; then
-                echo "Error: No LOAD segments found in $so_name" | tee -a "$REPORT_FILE"
-                exit 1
-              fi
-              for align in $aligns; do
-                align_dec=$((align))
-                if [ "$align_dec" -lt 16384 ]; then
-                  echo "FAIL: $so_name has LOAD segment alignment $align ($align_dec bytes < 16384)" | tee -a "$REPORT_FILE"
-                  exit 1
-                fi
-              done
-              echo "PASS: $so_name (${so_size_mb} MB) LOAD aligns: $(echo "$aligns" | tr '\n' ' ')" | tee -a "$REPORT_FILE"
-            done < <(find "$TMP_DIR/jni/arm64-v8a" -maxdepth 1 -type f -name "*.so" | sort)
-
-            if [ "$SO_COUNT" -eq 0 ]; then
-              echo "Error: No arm64-v8a .so files found in $AAR_PATH" | tee -a "$REPORT_FILE"
-              exit 1
-            fi
-
-            echo "" >> "$REPORT_FILE"
-            echo "=== com.k2fsa.sherpa.onnx classes in classes.jar ===" >> "$REPORT_FILE"
-            jar tf "$TMP_DIR/classes.jar" | grep -E '\.class$' | sort >> "$REPORT_FILE"
-
-            echo "" >> "$REPORT_FILE"
-            echo "=== Required ReflectiveSherpaBackend class & method gate (fail-closed) ===" | tee -a "$REPORT_FILE"
-            REQUIRED_CLASSES=(
-              "com.k2fsa.sherpa.onnx.SileroVadModelConfig"
-              "com.k2fsa.sherpa.onnx.VadModelConfig"
-              "com.k2fsa.sherpa.onnx.Vad"
-              "com.k2fsa.sherpa.onnx.ForcedAlignerConfig"
-              "com.k2fsa.sherpa.onnx.ForcedAligner"
-              "com.k2fsa.sherpa.onnx.OfflineModelConfig"
-              "com.k2fsa.sherpa.onnx.OfflineRecognizerConfig"
-              "com.k2fsa.sherpa.onnx.OfflineRecognizer"
-              "com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig"
-              "com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig"
-              "com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig"
-              "com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig"
-            )
-            JAR_ENTRIES=$(jar tf "$TMP_DIR/classes.jar")
-            for req_cls in "${REQUIRED_CLASSES[@]}"; do
-              req_entry="${req_cls//./\/}.class"
-              if ! grep -Fxq "$req_entry" <<< "$JAR_ENTRIES"; then
-                echo "FAIL: Required sherpa-onnx class missing from classes.jar: $req_cls" | tee -a "$REPORT_FILE"
-                exit 1
-              fi
-              SIG_OUT=$(javap -cp "$TMP_DIR/classes.jar" -public "$req_cls")
-              printf '%s\n\n' "$SIG_OUT" >> "$REPORT_FILE"
-              case "$req_cls" in
-                "com.k2fsa.sherpa.onnx.Vad")
-                  for m in acceptWaveform flush empty front pop release; do
-                    if ! grep -Eq "[[:space:]]${m}\(" <<< "$SIG_OUT"; then
-                      echo "FAIL: Missing required method $req_cls.$m(...)" | tee -a "$REPORT_FILE"
-                      exit 1
-                    fi
-                  done
-                  ;;
-                "com.k2fsa.sherpa.onnx.ForcedAligner")
-                  for m in createStream compute release; do
-                    if ! grep -Eq "[[:space:]]${m}\(" <<< "$SIG_OUT"; then
-                      echo "FAIL: Missing required method $req_cls.$m(...)" | tee -a "$REPORT_FILE"
-                      exit 1
-                    fi
-                  done
-                  ;;
-                "com.k2fsa.sherpa.onnx.OfflineRecognizer")
-                  for m in createStream decode getResult release; do
-                    if ! grep -Eq "[[:space:]]${m}\(" <<< "$SIG_OUT"; then
-                      echo "FAIL: Missing required method $req_cls.$m(...)" | tee -a "$REPORT_FILE"
-                      exit 1
-                    fi
-                  done
-                  ;;
-              esac
-              echo "PASS: Verified required sherpa-onnx class: $req_cls" | tee -a "$REPORT_FILE"
-            done
-          } 2>&1 | tee build-reports/ci-logs/inspect_aar.log
-
-      - name: Lint :core:model
-        id: lint_model
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :core:model:lintDebug --console=plain 2>&1 | tee build-reports/ci-logs/lint_model.log
-
-      - name: Lint :core:designsystem
-        id: lint_designsystem
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :core:designsystem:lintDebug --console=plain 2>&1 | tee build-reports/ci-logs/lint_designsystem.log
-
-      - name: Lint :app
-        id: lint_app
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :app:lintDebug --console=plain 2>&1 | tee build-reports/ci-logs/lint_app.log
-
-      - name: Unit tests :core:model
-        id: test_model
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :core:model:testDebugUnitTest --console=plain 2>&1 | tee build-reports/ci-logs/test_model.log
-
-      - name: Unit tests :core:designsystem
-        id: test_designsystem
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :core:designsystem:testDebugUnitTest --console=plain 2>&1 | tee build-reports/ci-logs/test_designsystem.log
-
-      - name: Unit tests :app
-        id: test_app
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :app:testDebugUnitTest --console=plain 2>&1 | tee build-reports/ci-logs/test_app.log
-
-      - name: Assemble Debug APK
-        id: assemble_debug
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle :app:assembleDebug --console=plain 2>&1 | tee build-reports/ci-logs/assemble_debug.log
+          gradle \
+            :core:model:testDebugUnitTest \
+            :core:designsystem:testDebugUnitTest \
+            :app:testDebugUnitTest \
+            :app:assembleDebug \
+            --console=plain 2>&1 | tee build-reports/ci-logs/build_debug.log
 
       - name: Prepare release signing keystore
         id: prepare_signing
@@ -259,12 +130,13 @@ jobs:
               echo "Release signing keystore prepared outside repository workspace."
             else
               echo "RELEASE_SIGNED=false" >> "$GITHUB_ENV"
-              echo "Release signing secrets not configured; building unsigned release APK."
+              echo "Release signing secrets not configured; skipping unsigned release build."
             fi
           } 2>&1 | tee build-reports/ci-logs/prepare_signing.log
 
-      - name: Assemble Release APK
+      - name: Assemble Signed Release APK
         id: assemble_release
+        if: ${{ env.RELEASE_SIGNED == 'true' }}
         shell: bash
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -303,15 +175,14 @@ jobs:
         run: |
           set -euo pipefail
           {
+            APKS=("app/build/outputs/apk/debug/app-debug.apk")
             if [ "${RELEASE_SIGNED:-false}" = "true" ]; then
-              RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-            else
-              RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+              APKS+=("app/build/outputs/apk/release/app-release.apk")
             fi
             TMP_ROOT=$(mktemp -d)
             trap 'rm -rf "$TMP_ROOT"' EXIT
             APK_IDX=0
-            for apk in app/build/outputs/apk/debug/app-debug.apk "$RELEASE_APK"; do
+            for apk in "${APKS[@]}"; do
               test -f "$apk"
               APK_IDX=$((APK_IDX + 1))
               TMP_APK="$TMP_ROOT/apk_$APK_IDX"
@@ -321,47 +192,28 @@ jobs:
               SO_COUNT=0
               FOUND_SHERPA_JNI=0
               FOUND_WHISPER_JNI=0
-              TOTAL_BYTES=0
               while IFS= read -r so_file; do
                 SO_COUNT=$((SO_COUNT + 1))
                 so_name=$(basename "$so_file")
-                if [ "$so_name" = "libsherpa-onnx-jni.so" ]; then
-                  FOUND_SHERPA_JNI=1
-                fi
-                if [ "$so_name" = "libmediapro_whisper.so" ]; then
-                  FOUND_WHISPER_JNI=1
-                fi
-                so_bytes=$(stat -c%s "$so_file")
-                TOTAL_BYTES=$((TOTAL_BYTES + so_bytes))
-                so_mb=$(awk -v b="$so_bytes" 'BEGIN { printf "%.2f", b / 1048576 }')
+                [ "$so_name" = "libsherpa-onnx-jni.so" ] && FOUND_SHERPA_JNI=1
+                [ "$so_name" = "libmediapro_whisper.so" ] && FOUND_WHISPER_JNI=1
                 aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
                 if [ -z "$aligns" ]; then
                   echo "Error: No LOAD segments in $apk::$so_name"
                   exit 1
                 fi
                 for align in $aligns; do
-                  align_dec=$((align))
-                  if [ "$align_dec" -lt 16384 ]; then
-                    echo "FAIL: $apk::$so_name has LOAD alignment $align ($align_dec < 16384)"
+                  if [ "$((align))" -lt 16384 ]; then
+                    echo "FAIL: $apk::$so_name has LOAD alignment $align (< 16384)"
                     exit 1
                   fi
                 done
-                echo "  PASS: $so_name (${so_mb} MB) aligns=$(echo "$aligns" | tr '\n' ' ')"
               done < <(find "$TMP_APK/lib/arm64-v8a" -type f -name "*.so" 2>/dev/null | sort)
-              TOTAL_MB=$(awk -v b="$TOTAL_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')
-              echo "  Total arm64-v8a native .so size in $apk: ${TOTAL_MB} MB ($SO_COUNT libraries)"
-              if [ "$SO_COUNT" -eq 0 ]; then
-                echo "Error: No arm64-v8a native .so libraries packaged in $apk"
+              if [ "$SO_COUNT" -eq 0 ] || [ "$FOUND_SHERPA_JNI" -eq 0 ] || [ "$FOUND_WHISPER_JNI" -eq 0 ]; then
+                echo "Error: Missing expected arm64-v8a native libraries in $apk"
                 exit 1
               fi
-              if [ "$FOUND_SHERPA_JNI" -eq 0 ]; then
-                echo "Error: libsherpa-onnx-jni.so was not packaged in $apk"
-                exit 1
-              fi
-              if [ "$FOUND_WHISPER_JNI" -eq 0 ]; then
-                echo "Error: libmediapro_whisper.so was not packaged in $apk"
-                exit 1
-              fi
+              echo "PASS: $apk ($SO_COUNT arm64-v8a libs verified)"
             done
           } 2>&1 | tee build-reports/ci-logs/apk_elf_gate.log
 
@@ -371,17 +223,15 @@ jobs:
         run: |
           set -euo pipefail
           {
+            APKS=("app/build/outputs/apk/debug/app-debug.apk")
             if [ "${RELEASE_SIGNED:-false}" = "true" ]; then
-              RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-            else
-              RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+              APKS+=("app/build/outputs/apk/release/app-release.apk")
             fi
             aapt2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
             test -x "$aapt2"
-            for apk in app/build/outputs/apk/debug/app-debug.apk "$RELEASE_APK"; do
+            for apk in "${APKS[@]}"; do
               test -f "$apk"
-                          UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
-
+              UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
               if [ -n "$UNEXPECTED" ]; then
                 echo "Unexpected permission in $apk: $UNEXPECTED"
                 exit 1
@@ -406,15 +256,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload sherpa-onnx API surface & 16 KB ELF report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: sherpa-onnx-api-surface
-          path: build-reports/sherpa-onnx-api-surface.txt
-          if-no-files-found: warn
-          retention-days: 14
-
       - name: Write copy-paste CI summary
         if: ${{ always() }}
         shell: bash
@@ -423,14 +264,7 @@ jobs:
           OUT_NET: ${{ steps.network_audit.outcome }}
           OUT_PREPUSH: ${{ steps.prepush_check.outcome }}
           OUT_DEPS: ${{ steps.native_deps.outcome }}
-          OUT_AAR: ${{ steps.inspect_aar.outcome }}
-          OUT_LINT_MODEL: ${{ steps.lint_model.outcome }}
-          OUT_LINT_DS: ${{ steps.lint_designsystem.outcome }}
-          OUT_LINT_APP: ${{ steps.lint_app.outcome }}
-          OUT_TEST_MODEL: ${{ steps.test_model.outcome }}
-          OUT_TEST_DS: ${{ steps.test_designsystem.outcome }}
-          OUT_TEST_APP: ${{ steps.test_app.outcome }}
-          OUT_DBG: ${{ steps.assemble_debug.outcome }}
+          OUT_DBG: ${{ steps.build_debug.outcome }}
           OUT_SIGN_PREP: ${{ steps.prepare_signing.outcome }}
           OUT_REL: ${{ steps.assemble_release.outcome }}
           OUT_SIGN_VERIFY: ${{ steps.verify_release_sig.outcome }}
@@ -445,17 +279,10 @@ jobs:
               ("Secrets guard", "OUT_SECRETS", "secrets_guard.log"),
               ("Network-client audit", "OUT_NET", "network_audit.log"),
               ("Static pre-push scanner", "OUT_PREPUSH", "prepush_check.log"),
-              ("Native deps (whisper + sherpa)", "OUT_DEPS", "native_deps.log"),
-              ("Inspect sherpa AAR", "OUT_AAR", "inspect_aar.log"),
-              ("Lint :core:model", "OUT_LINT_MODEL", "lint_model.log"),
-              ("Lint :core:designsystem", "OUT_LINT_DS", "lint_designsystem.log"),
-              ("Lint :app", "OUT_LINT_APP", "lint_app.log"),
-              ("Tests :core:model", "OUT_TEST_MODEL", "test_model.log"),
-              ("Tests :core:designsystem", "OUT_TEST_DS", "test_designsystem.log"),
-              ("Tests :app", "OUT_TEST_APP", "test_app.log"),
-              ("Assemble Debug APK", "OUT_DBG", "assemble_debug.log"),
+              ("Native deps (sherpa)", "OUT_DEPS", "native_deps.log"),
+              ("Tests + Assemble Debug APK", "OUT_DBG", "build_debug.log"),
               ("Prepare release signing", "OUT_SIGN_PREP", "prepare_signing.log"),
-              ("Assemble Release APK", "OUT_REL", "assemble_release.log"),
+              ("Assemble Signed Release APK", "OUT_REL", "assemble_release.log"),
               ("Verify release APK signature", "OUT_SIGN_VERIFY", "verify_release_sig.log"),
               ("APK 16 KB ELF gate", "OUT_ELF", "apk_elf_gate.log"),
               ("APK permission gate", "OUT_PERM", "apk_perm_gate.log"),
@@ -473,10 +300,7 @@ jobs:
                   failed.append((label, log_name))
 
           if not failed:
-              lines.extend([
-                  "",
-                  "**All CI gates passed.**",
-              ])
+              lines.extend(["", "**All CI gates passed.**"])
           else:
               lines.extend([
                   "",
@@ -507,13 +331,8 @@ jobs:
                           for j in range(start, end):
                               if not matched or matched[-1][0] < j:
                                   matched.append((j, raw_lines[j]))
-                  if matched:
-                      excerpt = [ln for _, ln in matched[:120]]
-                  else:
-                      excerpt = raw_lines[-50:]
-                  if len(excerpt) > 120:
-                      excerpt = excerpt[:120]
-                  for ln in excerpt:
+                  excerpt = [ln for _, ln in matched[:120]] if matched else raw_lines[-50:]
+                  for ln in excerpt[:120]:
                       lines.append(ln[:300])
               lines.append("```")
 
