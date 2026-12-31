@@ -29,6 +29,7 @@ import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsOverlayItem
 import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayVisualStyle
+import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.feature.captions.CaptionStyle
@@ -214,6 +215,7 @@ sealed interface EditorEvent {
     data class ApplyOverlayTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ApplyText(val text: String, val style: TextOverlayStyle, val clipId: String? = null) : EditorEvent
     data class ApplyMorphShape(val config: MorphShapeConfig, val clipId: String? = null) : EditorEvent
+    data class ApplyPanZoom(val panZoom: PanZoomConfig?, val clipId: String? = null) : EditorEvent
     data class ApplyBrushStroke(val config: BrushStrokeConfig, val clipId: String? = null) : EditorEvent
     data class ApplyTextPosition(
         val centerX: Float,

@@ -31,6 +31,24 @@ class AndroidAudioImporter(
         onProgress: (percent: Int) -> Unit,
     ): ImportedAudio =
         withContext(ioDispatcher) {
+            val localFile = when {
+                sourceUri.startsWith("file://") -> runCatching { java.io.File(Uri.parse(sourceUri).path.orEmpty()) }.getOrNull()
+                sourceUri.startsWith("/") -> java.io.File(sourceUri)
+                else -> null
+            }
+            if (localFile != null && localFile.isFile) {
+                val probed = MediaProbe.probeAudio(localFile)
+                if (probed != null && probed.durationMs > 0L) {
+                    onProgress(100)
+                    return@withContext ImportedAudio(
+                        relativePath = localFile.absolutePath,
+                        durationMs = probed.durationMs,
+                        sampleRateHz = probed.sampleRateHz,
+                        channelCount = probed.channelCount,
+                        displayName = localFile.name,
+                    )
+                }
+            }
             val uri = runCatching { Uri.parse(sourceUri) }.getOrNull()
             if (uri != null && uri.scheme.equals("content", ignoreCase = true)) {
                 runCatching {
@@ -57,7 +75,7 @@ class AndroidAudioImporter(
                 storage = storage,
                 projectId = projectId,
                 sourceUri = sourceUri,
-                allowedMimePrefixes = listOf("audio/"),
+                allowedMimePrefixes = listOf("audio/", "video/"),
                 fallbackExtension = "m4a",
                 clipIdProvider = idProvider,
                 extensionForMime = ::audioExtensionFor,

@@ -107,7 +107,7 @@ object CanvasDirectManipulation {
     const val EDGE_MARGIN_FRAC = 0.08f
 
     const val MIN_TEXT_WIDTH_FRAC = 0.25f
-    const val MAX_TEXT_WIDTH_FRAC = 0.95f
+    const val MAX_TEXT_WIDTH_FRAC = 4.0f
     const val MIN_NEWS_SCALE = 0.4f
     const val MAX_NEWS_SCALE = 2.5f
 
@@ -431,8 +431,8 @@ object CanvasDirectManipulation {
             is CanvasTransformTarget.OverlayClip,
             is CanvasTransformTarget.TextClip,
             is CanvasTransformTarget.NewsOverlay -> CanvasPoint(
-                x = centerX.coerceIn(0.0f, 1.0f),
-                y = centerY.coerceIn(0.0f, 1.0f),
+                x = centerX.coerceIn(-1.5f, 2.5f),
+                y = centerY.coerceIn(-1.5f, 2.5f),
             )
             CanvasTransformTarget.CaptionLayer -> CanvasPoint(
                 x = centerX.coerceIn(CaptionStyle.MIN_X_FRACTION, CaptionStyle.MAX_X_FRACTION),
@@ -510,14 +510,16 @@ object CanvasDirectManipulation {
     ): Pair<CanvasLiveOverride, SnapGuideResult> {
         val delta = mapScreenDeltaToCanvasDelta(panDeltaXPx, panDeltaYPx, viewport)
         val clampedCenter = clampCenter(target, currentCenterX + delta.x, currentCenterY + delta.y)
-        val nextSize = clampSizeValue(target, currentSizeValue * zoomFactor.coerceIn(0.5f, 2.0f))
-        val rawRot = currentRotationDegrees + rotationDeltaDegrees
+        val safeZoom = if (zoomFactor.isNaN() || zoomFactor.isInfinite()) 1f else zoomFactor.coerceIn(0.75f, 1.35f)
+        val nextSize = clampSizeValue(target, currentSizeValue * safeZoom)
+        val rawRot = currentRotationDegrees + (if (rotationDeltaDegrees.isNaN() || rotationDeltaDegrees.isInfinite()) 0f else rotationDeltaDegrees)
+        val isActivelyZooming = abs(safeZoom - 1f) > 0.008f
         val snapped = applySnapGuides(
             rawCenterX = clampedCenter.x,
             rawCenterY = clampedCenter.y,
             rawRotationDegrees = rawRot,
-            snapPosition = abs(panDeltaXPx) > 0.5f || abs(panDeltaYPx) > 0.5f,
-            snapRotation = abs(rotationDeltaDegrees) > 0.1f,
+            snapPosition = !isActivelyZooming && (abs(panDeltaXPx) > 0.5f || abs(panDeltaYPx) > 0.5f),
+            snapRotation = !isActivelyZooming && abs(rotationDeltaDegrees) > 0.25f,
         )
         val finalCenter = clampCenter(target, snapped.centerX, snapped.centerY)
         return CanvasLiveOverride(
@@ -542,7 +544,7 @@ object CanvasDirectManipulation {
         currentPointerDistPx: Float,
         currentRotationDegrees: Float,
     ): CanvasLiveOverride {
-        val ratio = (currentPointerDistPx / startPointerDistPx.coerceAtLeast(12f)).coerceIn(0.2f, 4.0f)
+        val ratio = (currentPointerDistPx / startPointerDistPx.coerceAtLeast(18f)).coerceIn(0.15f, 8.0f)
         return CanvasLiveOverride(
             target = target,
             centerX = centerX,

@@ -83,6 +83,7 @@ import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.MorphShapePreset
 import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
+import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TrackType
@@ -107,6 +108,7 @@ enum class ContextualSubpage(val title: String) {
     ANIMATION("Animation"),
     SPEED("Speed"),
     CROP("Crop"),
+    PAN_ZOOM("Pan & Zoom"),
     TRANSFORM("Transform"),
     SHAPE_PICKER("Shapes"),
     SHAPE_COLOR("Color"),
@@ -1045,6 +1047,189 @@ internal fun ContextualShapePickerSubpage(
                     clipId = clip.id,
                 ),
             )
+        }
+    }
+}
+
+/**
+ * KineMaster-style Pan & Zoom inspector: lets the user set Start Position and End Position
+ * (zoom up to 4.0x + pan X/Y) independently, or lock them equal with the "=" toggle.
+ */
+@Composable
+internal fun ContextualPanZoomSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val initial = remember(clip.id, clip.panZoom) { (clip.panZoom ?: PanZoomConfig()).sanitized() }
+    var editingEnd by remember(clip.id) { mutableStateOf(false) }
+    var linked by remember(clip.id, initial.linked) { mutableStateOf(initial.linked) }
+    var startScale by remember(clip.id, initial.startScale) { mutableFloatStateOf(initial.startScale) }
+    var startX by remember(clip.id, initial.startOffsetX) { mutableFloatStateOf(initial.startOffsetX) }
+    var startY by remember(clip.id, initial.startOffsetY) { mutableFloatStateOf(initial.startOffsetY) }
+    var endScale by remember(clip.id, initial.endScale) { mutableFloatStateOf(initial.endScale) }
+    var endX by remember(clip.id, initial.endOffsetX) { mutableFloatStateOf(initial.endOffsetX) }
+    var endY by remember(clip.id, initial.endOffsetY) { mutableFloatStateOf(initial.endOffsetY) }
+
+    fun emit(
+        sScale: Float = startScale,
+        sX: Float = startX,
+        sY: Float = startY,
+        eScale: Float = endScale,
+        eX: Float = endX,
+        eY: Float = endY,
+        isLinked: Boolean = linked,
+    ) {
+        val cfg = PanZoomConfig(
+            startScale = sScale,
+            startOffsetX = sX,
+            startOffsetY = sY,
+            endScale = if (isLinked) sScale else eScale,
+            endOffsetX = if (isLinked) sX else eX,
+            endOffsetY = if (isLinked) sY else eY,
+            linked = isLinked,
+        ).sanitized()
+        onEvent(EditorEvent.ApplyPanZoom(cfg, clip.id))
+    }
+
+    val activeScale = if (editingEnd && !linked) endScale else startScale
+    val activeX = if (editingEnd && !linked) endX else startX
+    val activeY = if (editingEnd && !linked) endY else startY
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // KineMaster-style Start / = / End selector row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (!editingEnd || linked) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated)
+                    .border(
+                        width = if (!editingEnd || linked) 1.5.dp else 1.dp,
+                        color = if (!editingEnd || linked) EditorStudioTokens.SelectionGold else EditorStudioTokens.BorderSubtle,
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    .clickable {
+                        editingEnd = false
+                        onEvent(EditorEvent.SeekTimeline(clip.startTimeMs, isScrubbing = false))
+                    }
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Start", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EditorStudioTokens.TextPrimary)
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (linked) EditorStudioTokens.AccentExport else EditorStudioTokens.ChromeElevated)
+                    .border(1.dp, if (linked) EditorStudioTokens.AccentExport else EditorStudioTokens.BorderSubtle, RoundedCornerShape(6.dp))
+                    .clickable {
+                        val nextLinked = !linked
+                        linked = nextLinked
+                        if (nextLinked) {
+                            endScale = startScale
+                            endX = startX
+                            endY = startY
+                        }
+                        emit(isLinked = nextLinked)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("=", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (editingEnd && !linked) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated)
+                    .border(
+                        width = if (editingEnd && !linked) 1.5.dp else 1.dp,
+                        color = if (editingEnd && !linked) EditorStudioTokens.SelectionGold else EditorStudioTokens.BorderSubtle,
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    .clickable {
+                        editingEnd = true
+                        val endMs = (clip.startTimeMs + clip.durationMs - 33L).coerceAtLeast(clip.startTimeMs)
+                        onEvent(EditorEvent.SeekTimeline(endMs, isScrubbing = false))
+                    }
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("End", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EditorStudioTokens.TextPrimary)
+            }
+        }
+
+        CompactMenuSlider(
+            label = if (linked) "Zoom (Start = End)" else if (editingEnd) "End Zoom" else "Start Zoom",
+            valueText = String.format(Locale.US, "%.2fx", activeScale),
+            value = activeScale,
+            range = PanZoomConfig.MIN_SCALE..PanZoomConfig.MAX_SCALE,
+        ) { next ->
+            if (editingEnd && !linked) {
+                endScale = next
+                emit(eScale = next)
+            } else {
+                startScale = next
+                if (linked) endScale = next
+                emit(sScale = next, eScale = if (linked) next else endScale)
+            }
+        }
+
+        CompactMenuSlider(
+            label = "Pan X",
+            valueText = "${(activeX * 100f).roundToInt()}%",
+            value = activeX,
+            range = PanZoomConfig.MIN_OFFSET..PanZoomConfig.MAX_OFFSET,
+        ) { next ->
+            if (editingEnd && !linked) {
+                endX = next
+                emit(eX = next)
+            } else {
+                startX = next
+                if (linked) endX = next
+                emit(sX = next, eX = if (linked) next else endX)
+            }
+        }
+
+        CompactMenuSlider(
+            label = "Pan Y",
+            valueText = "${(activeY * 100f).roundToInt()}%",
+            value = activeY,
+            range = PanZoomConfig.MIN_OFFSET..PanZoomConfig.MAX_OFFSET,
+        ) { next ->
+            if (editingEnd && !linked) {
+                endY = next
+                emit(eY = next)
+            } else {
+                startY = next
+                if (linked) endY = next
+                emit(sY = next, eY = if (linked) next else endY)
+            }
+        }
+
+        SubpageActionRow(
+            label = "Reset Pan & Zoom",
+            icon = Icons.Rounded.Refresh,
+            tint = EditorStudioTokens.TextSecondary,
+        ) {
+            linked = false
+            startScale = 1f
+            startX = 0f
+            startY = 0f
+            endScale = 1f
+            endX = 0f
+            endY = 0f
+            onEvent(EditorEvent.ApplyPanZoom(null, clip.id))
         }
     }
 }

@@ -74,21 +74,46 @@ internal object MediaProbe {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
                 if (!mime.startsWith("audio/")) continue
-                val durationMs = resolveDurationMs(file, audioOnly = true)
-                if (durationMs <= 0L) return null
+                val formatDurMs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    (runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L) / MICROS_PER_MS)
+                        .coerceAtLeast(0L)
+                } else 0L
+                val durationMs = resolveDurationMs(file, audioOnly = true).takeIf { it > 0L } ?: formatDurMs
+                if (durationMs <= 0L) continue
                 return AudioInfo(
                     durationMs = durationMs,
                     sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
                     channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
                 )
             }
-            return null
         } catch (ignored: IOException) {
-            return null
+            // Fall through to MediaMetadataRetriever fallback below.
         } catch (ignored: RuntimeException) {
-            return null
+            // Fall through to MediaMetadataRetriever fallback below.
         } finally {
             runCatching { extractor.release() }
+        }
+        // Fallback for OEM/container formats (e.g. .opus, .amr, .wav, .m4a) where MediaExtractor fails.
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            if (durationMs <= 0L) return null
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+            val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
+            if (hasAudio == null && mime.isNotEmpty() && !mime.startsWith("audio/") && !mime.startsWith("video/") && mime != "application/ogg") {
+                return null
+            }
+            AudioInfo(
+                durationMs = durationMs,
+                sampleRateHz = DEFAULT_SAMPLE_RATE,
+                channelCount = 2,
+            )
+        } catch (ignored: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
@@ -274,29 +299,59 @@ internal object MediaProbe {
         val extractor = MediaExtractor()
         val retriever = MediaMetadataRetriever()
         try {
-            extractor.setDataSource(context, uri, null)
-            for (index in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(index)
-                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                if (!mime.startsWith("audio/")) continue
-                var durationMs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                    (runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L) / MICROS_PER_MS)
-                        .coerceAtLeast(0L)
-                } else 0L
-                if (durationMs <= 0L) {
-                    durationMs = try {
-                        retriever.setDataSource(context, uri)
-                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                            ?.toLongOrNull() ?: 0L
-                    } catch (ignored: Exception) {
-                        0L
+            val attached = runCatching {
+                extractor.setDataSource(context, uri, null)
+                true
+            }.getOrElse {
+                runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        extractor.setDataSource(pfd.fileDescriptor)
+                        true
+                    } ?: false
+                }.getOrDefault(false)
+            }
+            if (attached) {
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (!mime.startsWith("audio/")) continue
+                    var durationMs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                        (runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L) / MICROS_PER_MS)
+                            .coerceAtLeast(0L)
+                    } else 0L
+                    if (durationMs <= 0L) {
+                        durationMs = runCatching {
+                            retriever.setDataSource(context, uri)
+                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                ?.toLongOrNull() ?: 0L
+                        }.getOrDefault(0L)
+                    }
+                    if (durationMs > 0L) {
+                        return AudioInfo(
+                            durationMs = durationMs,
+                            sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
+                            channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
+                        )
                     }
                 }
-                if (durationMs <= 0L) return null
+            }
+            // Direct MediaMetadataRetriever fallback for audio URIs MediaExtractor cannot parse directly.
+            val fallbackDurMs = runCatching {
+                retriever.setDataSource(context, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            }.getOrElse {
+                runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        retriever.setDataSource(pfd.fileDescriptor)
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    } ?: 0L
+                }.getOrDefault(0L)
+            }
+            if (fallbackDurMs > 0L) {
                 return AudioInfo(
-                    durationMs = durationMs,
-                    sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
-                    channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
+                    durationMs = fallbackDurMs,
+                    sampleRateHz = DEFAULT_SAMPLE_RATE,
+                    channelCount = 2,
                 )
             }
             return null

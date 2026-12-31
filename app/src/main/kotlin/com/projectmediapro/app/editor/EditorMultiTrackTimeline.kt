@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -692,7 +691,7 @@ private fun TimeRulerBar(
                 BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> EditorStudioTokens.TrackVideo
                 BeatEffectKind.GLITCH -> EditorStudioTokens.TrackCaptions
                 BeatEffectKind.SHAKE -> Color(0xFFFB923C)
-                BeatEffectKind.NONE -> EditorStudioTokens.TextSecondary
+                BeatEffectKind.NONE -> EditorStudioTokens.MarkerPink
             }
             Box(
                 modifier = Modifier
@@ -1048,7 +1047,7 @@ private fun TimelineTrackRow(
                                 val (_, nd) = TimelineEdgeTrimMath.computeTimedTrim(
                                     startTimeMs = baseStartMs,
                                     durationMs = durMs,
-                                    maxEndMs = if (clip.loopEnabled) null else maxTimedEndMs,
+                                    maxEndMs = if (activeTrimEdge == TimelineTrimEdge.RIGHT) null else maxTimedEndMs,
                                     edge = activeTrimEdge ?: TimelineTrimEdge.RIGHT,
                                     deltaTimelineMs = trimDeltaTimelineMs,
                                 )
@@ -1104,11 +1103,14 @@ private fun TimelineTrackRow(
                                 .padding(vertical = 2.dp)
                                 .clip(clipCorner)
                                 .background(
-                                    when {
-                                        showFilmstrip -> Color(0xFF1D2430)
-                                        isDragging -> laneColor.copy(alpha = 0.52f)
-                                        isSelected -> laneColor.copy(alpha = 0.32f)
-                                        else -> laneColor.copy(alpha = 0.22f)
+                                    run {
+                                        val effectiveColor = if (clip.isFxLayer) EditorStudioTokens.TrackFx else laneColor
+                                        when {
+                                            showFilmstrip -> Color(0xFF1D2430)
+                                            isDragging -> effectiveColor.copy(alpha = 0.55f)
+                                            isSelected -> effectiveColor.copy(alpha = 0.36f)
+                                            else -> effectiveColor.copy(alpha = 0.24f)
+                                        }
                                     },
                                 )
                                 .clickable { onSelectClip(clip.id) }
@@ -1228,7 +1230,7 @@ private fun TimelineTrackRow(
                                     .fillMaxSize()
                                     .border(
                                         width = if (isDragging || isSelected) 2.dp else 1.dp,
-                                        color = if (isDragging || isSelected) EditorStudioTokens.SelectionGold else laneColor.copy(alpha = 0.65f),
+                                        color = if (isDragging || isSelected) EditorStudioTokens.SelectionGold else (if (clip.isFxLayer) EditorStudioTokens.TrackFx else laneColor).copy(alpha = 0.72f),
                                         shape = clipCorner,
                                     ),
                             )
@@ -1313,15 +1315,15 @@ private fun TimelineTrackRow(
                                             RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
                                         )
                                         .pointerInput(clip.id, TimelineTrimEdge.LEFT) {
-                                            detectHorizontalDragGestures(
+                                            detectDragGesturesAfterLongPress(
                                                 onDragStart = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     activeTrimEdge = TimelineTrimEdge.LEFT
                                                     trimDeltaPx = 0f
                                                 },
-                                                onHorizontalDrag = { change, dragAmount ->
+                                                onDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    trimDeltaPx += dragAmount
+                                                    trimDeltaPx += dragAmount.x
                                                 },
                                                 onDragEnd = {
                                                     val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
@@ -1375,15 +1377,15 @@ private fun TimelineTrackRow(
                                             RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                                         )
                                         .pointerInput(clip.id, TimelineTrimEdge.RIGHT) {
-                                            detectHorizontalDragGestures(
+                                            detectDragGesturesAfterLongPress(
                                                 onDragStart = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     activeTrimEdge = TimelineTrimEdge.RIGHT
                                                     trimDeltaPx = 0f
                                                 },
-                                                onHorizontalDrag = { change, dragAmount ->
+                                                onDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    trimDeltaPx += dragAmount
+                                                    trimDeltaPx += dragAmount.x
                                                 },
                                                 onDragEnd = {
                                                     val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
@@ -1400,7 +1402,7 @@ private fun TimelineTrackRow(
                                                         val (ns, nd) = TimelineEdgeTrimMath.computeTimedTrim(
                                                             startTimeMs = latestBaseStartMs,
                                                             durationMs = latestDurMs,
-                                                            maxEndMs = if (latestClip.loopEnabled) null else latestMaxTimedEndMs,
+                                                            maxEndMs = null,
                                                             edge = TimelineTrimEdge.RIGHT,
                                                             deltaTimelineMs = deltaMs,
                                                         )
@@ -1437,15 +1439,15 @@ private fun TimelineTrackRow(
                                             RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                                         )
                                         .pointerInput(clip.id) {
-                                            detectHorizontalDragGestures(
+                                            detectDragGesturesAfterLongPress(
                                                 onDragStart = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     isResizingStill = true
                                                     resizeDeltaPx = 0f
                                                 },
-                                                onHorizontalDrag = { change, dragAmount ->
+                                                onDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    resizeDeltaPx += dragAmount
+                                                    resizeDeltaPx += dragAmount.x
                                                 },
                                                 onDragEnd = {
                                                     val deltaMs = (resizeDeltaPx / latestPxPerMs).toLong()

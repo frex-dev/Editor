@@ -103,13 +103,13 @@ object EditorContextualPanelPolicy {
         ToolbarSelectionKind.VIDEO -> listOf(
             "trim", "copy", "volume", "speed",
             "adjustments", "filters", "fx", "animate",
-            "crop", "transform", "mask", "chroma", "loop",
+            "pan_zoom", "crop", "transform", "mask", "chroma", "loop",
             "extract_audio", "freeze", "silence", "replace",
             "snapshot", "beats", "delete",
         )
         ToolbarSelectionKind.VIDEO_STILL -> listOf(
             "trim", "copy", "animate", "speed",
-            "adjustments", "filters", "crop",
+            "adjustments", "filters", "pan_zoom", "crop",
             "transform", "mask", "loop", "replace",
             "snapshot", "delete",
         )
@@ -332,6 +332,9 @@ fun EditorContextualPanel(
                             add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
                             if (selected.trackType == TrackType.VIDEO && !clip.isStillImage) {
                                 add(ContextualToolItem("fx", "FX Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.FX })
+                            }
+                            if (selected.trackType == TrackType.VIDEO) {
+                                add(ContextualToolItem("pan_zoom", "Pan & Zoom", Icons.Rounded.CropFree, EditorStudioTokens.SelectionGold, clip.hasActivePanZoom) { activeSubpage = ContextualSubpage.PAN_ZOOM })
                             }
                             add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { activeSubpage = ContextualSubpage.CROP })
                             add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { activeSubpage = ContextualSubpage.TRANSFORM })
@@ -579,6 +582,7 @@ fun EditorContextualPanel(
                         ContextualSubpage.ANIMATION -> ContextualAnimationSubpage(clip, onEvent)
                         ContextualSubpage.SPEED -> ContextualSpeedSubpage(clip, onEvent)
                         ContextualSubpage.CROP -> ContextualCropSubpage(clip, onEvent)
+                        ContextualSubpage.PAN_ZOOM -> ContextualPanZoomSubpage(clip, onEvent)
                         ContextualSubpage.TRANSFORM -> ContextualTransformSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_PICKER -> ContextualShapePickerSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_COLOR -> ContextualShapeColorSubpage(clip, onEvent)

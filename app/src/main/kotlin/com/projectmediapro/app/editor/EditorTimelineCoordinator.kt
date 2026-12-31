@@ -27,6 +27,7 @@ import com.projectmediapro.core.model.NewsOverlayItem
 import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayTrackEngine
 import com.projectmediapro.core.model.OverlayVisualStyle
+import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -649,6 +650,25 @@ class EditorTimelineCoordinator(
      * delta > 0 moves forward (+1, higher/on top), delta < 0 moves backward (-1, lower/behind),
      * delta >= 999 brings straight to front.
      */
+    suspend fun applyPanZoom(panZoom: PanZoomConfig?, clipId: String? = null): EditorEditOutcome =
+        store.transition(keepActiveDialog = true, undoable = true) { project ->
+            val targetId = clipId ?: store.loadedOrNull?.selectedClipId ?: return@transition null
+            val clean = panZoom?.sanitized()?.takeUnless { it.isIdentity }
+            var changed = false
+            val nextTracks = project.tracks.map { track ->
+                val nextClips = track.clips.map { clip ->
+                    if (clip.id == targetId) {
+                        if (clip.panZoom != clean) changed = true
+                        clip.copy(panZoom = clean)
+                    } else {
+                        clip
+                    }
+                }
+                track.copy(clips = nextClips)
+            }
+            if (changed) project.copy(tracks = nextTracks) else null
+        }
+
     suspend fun reorderLayerZ(clipId: String, delta: Int): EditorEditOutcome {
         if (delta == 0) return EditorEditOutcome.NO_CHANGE
         return store.transition(preferredSelectedClipId = clipId, undoable = true) { project ->

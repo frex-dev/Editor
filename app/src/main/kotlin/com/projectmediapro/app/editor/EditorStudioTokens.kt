@@ -55,9 +55,11 @@ object EditorStudioTokens {
 
     // Track identity colors (tuned for dark charcoal legibility)
     val TrackVideo = Color(0xFF38BDF8)
-    val TrackAudio = Color(0xFF2EC4B6)
-    val TrackOverlay = Color(0xFF9B87F5)
-    val TrackText = Color(0xFFF5C518)
+    val TrackAudio = Color(0xFFF9A8D4)
+    val TrackOverlay = Color(0xFFEF4444)
+    val TrackText = Color(0xFFFFFFFF)
+    val TrackFx = Color(0xFF22C55E)
+    val MarkerPink = Color(0xFFF9A8D4)
     val TrackCaptions = Color(0xFFF472B6)
     val TrackNews = Color(0xFFEF5350)
     val TrackVoice = Color(0xFFA78BFA)
@@ -70,6 +72,6 @@ object EditorStudioTokens {
     val TimelineHeaderWidth = 40.dp
     val ResizeHandleTouchHeight = 20.dp
     val ResizeHandleVisualHeight = 14.dp
-    val TrimHandleWidth = 18.dp
+    val TrimHandleWidth = 24.dp
     val CurvedDisplaySafeEnd = 18.dp
 }

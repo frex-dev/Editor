@@ -833,7 +833,7 @@ private fun PreviewDynamicLayers(
                         it.target == CanvasTransformTarget.TextClip(textClip.id)
                     }
                     val density = LocalDensity.current
-                    val widthFrac = (activeTextOverride?.sizeValue ?: textClip.overlayWidthFraction).coerceIn(0.25f, 0.95f)
+                    val widthFrac = (activeTextOverride?.sizeValue ?: textClip.overlayWidthFraction).coerceIn(CanvasDirectManipulation.MIN_TEXT_WIDTH_FRAC, CanvasDirectManipulation.MAX_TEXT_WIDTH_FRAC)
                     val boxW = stageMaxWidth * widthFrac
                     val clampedX = (activeTextOverride?.centerX ?: resolved.centerX).coerceIn(-0.5f, 1.5f)
                     val clampedY = (activeTextOverride?.centerY ?: resolved.centerY).coerceIn(-0.5f, 1.5f)
@@ -1035,6 +1035,11 @@ private fun MainVideoTransformLayer(
     // Transitions and clip animations preview in Compose using the same ClipTransitionTransform /
     // ClipAnimationEvaluator math as export, avoiding a GL effect mount or ExoPlayer rebuild for
     // every transition edit. Still clips are rendered above by MainStillImageLayer.
+    val clipProgress = if (activeWindow != null) {
+        val durMs = activeWindow.durationMs.coerceAtLeast(1L)
+        ((playheadMs - activeWindow.startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val panZoomEval = activeClip?.panZoom?.evaluateAt(clipProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
     val stageTrans = if (activeWindow != null && activeClip?.isStillImage != true) {
         val durMs = activeWindow.durationMs.coerceAtLeast(1L)
         val posInClipMs = (playheadMs - activeWindow.startMs).coerceIn(0L, durMs)
@@ -1060,10 +1065,10 @@ private fun MainVideoTransformLayer(
                 .fillMaxSize()
                 .graphicsLayer {
                     rotationZ = stageTrans.rotationDegrees
-                    scaleX = stageTrans.scale
-                    scaleY = stageTrans.scale
-                    translationX = stageTrans.translationXFraction * size.width
-                    translationY = -stageTrans.translationYFraction * size.height
+                    scaleX = stageTrans.scale * panZoomEval.scale
+                    scaleY = stageTrans.scale * panZoomEval.scale
+                    translationX = (stageTrans.translationXFraction + panZoomEval.offsetXFraction) * size.width
+                    translationY = (-stageTrans.translationYFraction + panZoomEval.offsetYFraction) * size.height
                 },
         ) {
             // Outer layer applies rotation/flip; inner layer applies normalized crop first (matches Media3VideoExporter).
@@ -1288,6 +1293,8 @@ private fun MainStillImageLayer(
     val clipStartMs = activeWindow.startMs
     val clipDurMs = activeWindow.durationMs.coerceAtLeast(1L)
     val posInClipMs = (playheadMs - clipStartMs).coerceIn(0L, clipDurMs)
+    val stillProgress = (posInClipMs.toFloat() / clipDurMs.toFloat()).coerceIn(0f, 1f)
+    val stillPanZoom = activeClip.panZoom?.evaluateAt(stillProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
     val stageTrans = evaluateSafeStageTransition(activeClip, posInClipMs, clipDurMs)
     val activeFxLayer = remember(project, playheadMs) {
         FloraFxRuntime.activeFxAt(project, playheadMs)
@@ -1379,10 +1386,10 @@ private fun MainStillImageLayer(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = stageTrans.rotationDegrees
-                        scaleX = stageTrans.scale
-                        scaleY = stageTrans.scale
-                        translationX = stageTrans.translationXFraction * stageWidthPx
-                        translationY = -stageTrans.translationYFraction * stageHeightPx
+                        scaleX = stageTrans.scale * stillPanZoom.scale
+                        scaleY = stageTrans.scale * stillPanZoom.scale
+                        translationX = (stageTrans.translationXFraction + stillPanZoom.offsetXFraction) * stageWidthPx
+                        translationY = (-stageTrans.translationYFraction + stillPanZoom.offsetYFraction) * stageHeightPx
                     },
                 contentAlignment = Alignment.Center,
             ) {

@@ -136,8 +136,8 @@ object TimelineSanitizer {
         defaultCenterY: Float,
         defaultWidthFraction: Float,
     ): Triple<Float, Float, Float> {
-        val clampedX = if (centerX.isNaN() || centerX.isInfinite()) defaultCenterX else centerX.coerceIn(0f, 1f)
-        val clampedY = if (centerY.isNaN() || centerY.isInfinite()) defaultCenterY else centerY.coerceIn(0f, 1f)
+        val clampedX = if (centerX.isNaN() || centerX.isInfinite()) defaultCenterX else centerX.coerceIn(-1.5f, 2.5f)
+        val clampedY = if (centerY.isNaN() || centerY.isInfinite()) defaultCenterY else centerY.coerceIn(-1.5f, 2.5f)
         val clampedWidth = if (widthFraction.isNaN() || widthFraction.isInfinite()) {
             defaultWidthFraction
         } else {

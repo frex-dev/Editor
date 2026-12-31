@@ -46,11 +46,13 @@ data class Clip(
     val audioPitchSemitones: Float = 0f,
     val isReversed: Boolean = false,
     val loopEnabled: Boolean = false,
+    val panZoom: PanZoomConfig? = null,
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity
     val hasActiveMask: Boolean get() = mask != null && !mask.isIdentity
     val hasActiveCrop: Boolean get() = crop != null && !crop.sanitized().isIdentity
+    val hasActivePanZoom: Boolean get() = panZoom != null && !panZoom.sanitized().isIdentity
     val hasKeyframes: Boolean get() = keyframes.isNotEmpty()
     val hasCustomAudioMix: Boolean
         get() = muted || volume < 1.0f || audioBoost > DEFAULT_AUDIO_BOOST ||
@@ -76,7 +78,7 @@ data class Clip(
         const val DEFAULT_OVERLAY_CENTER_Y: Float = 0.2f
         const val DEFAULT_OVERLAY_WIDTH_FRACTION: Float = 0.3f
         const val MIN_OVERLAY_WIDTH_FRACTION: Float = 0.1f
-        const val MAX_OVERLAY_WIDTH_FRACTION: Float = 1.0f
+        const val MAX_OVERLAY_WIDTH_FRACTION: Float = 4.0f
         const val DEFAULT_TEXT_CENTER_X: Float = 0.5f
         const val DEFAULT_TEXT_CENTER_Y: Float = 0.8f
         const val DEFAULT_TEXT_WIDTH_FRACTION: Float = 0.85f

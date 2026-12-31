@@ -537,6 +537,9 @@ class EditorViewModel(
                     )
                 }
             }
+            is EditorEvent.ApplyPanZoom -> launchSerial {
+                timelineCoordinator.applyPanZoom(event.panZoom, event.clipId)
+            }
             is EditorEvent.ApplyMorphShape -> {
                 val targetClipId = event.clipId ?: (store.loadedOrNull?.activeDialog as? EditorDialog.MorphShapeEdit)?.clipId
                 launchSerial {
