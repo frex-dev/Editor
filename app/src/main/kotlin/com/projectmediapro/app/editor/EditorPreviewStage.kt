@@ -1602,7 +1602,7 @@ private fun decodeSampledBitmap(
     } else {
         BitmapFactory.decodeFile(path, opts)
     } ?: return null
-    val oriented = applyExifOrientation(context, path, raw)
+    val oriented = applyExifOrientationWithContext(context, path, raw)
     val cropped = if (crop != null) applyNormalizedCrop(oriented, crop) else oriented
     val finalBitmap = if (blendMode != OverlayBlendMode.NORMAL) {
         applyOverlayBlendMode(cropped, blendMode).also {
@@ -1656,7 +1656,7 @@ private fun applyNormalizedCrop(bitmap: Bitmap, crop: ClipCrop): Bitmap {
     }.getOrDefault(bitmap)
 }
 
-private fun applyExifOrientation(context: Context, path: String, bitmap: Bitmap): Bitmap {
+private fun applyExifOrientationWithContext(context: Context, path: String, bitmap: Bitmap): Bitmap {
     val orientation = runCatching {
         val exif = if (path.startsWith("content://")) {
             val stream = context.contentResolver.openInputStream(Uri.parse(path)) ?: return@runCatching ExifInterface.ORIENTATION_NORMAL
