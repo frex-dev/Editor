@@ -429,19 +429,29 @@ fun EditorScreen(
     }
 
     val errorState = loadedState?.error
+    val errorDetail = loadedState?.errorDetail
     val isBeatsDialogOpen = loadedState?.activeDialog == EditorDialog.Beats
-    LaunchedEffect(errorState, isBeatsDialogOpen) {
+    LaunchedEffect(errorState, errorDetail, isBeatsDialogOpen) {
         if (errorState != null) {
             // BeatsSheet renders BEATS_DETECT_FAILED inline so the user can read it while the sheet is open.
             if (errorState == EditorError.BEATS_DETECT_FAILED && isBeatsDialogOpen) {
                 return@LaunchedEffect
             }
-            val duration = if (errorState == EditorError.CAPTIONS_NON_ENGLISH_DRIFT || errorState == EditorError.CAPTIONS_FAILED) {
+            val duration = if (
+                errorState == EditorError.CAPTIONS_NON_ENGLISH_DRIFT ||
+                errorState == EditorError.CAPTIONS_FAILED ||
+                !errorDetail.isNullOrBlank()
+            ) {
                 SnackbarDuration.Long
             } else {
                 SnackbarDuration.Short
             }
-            snackbarHostState.showSnackbar(message = editorErrorLabel(errorState), duration = duration)
+            val fullMsg = if (!errorDetail.isNullOrBlank()) {
+                "${editorErrorLabel(errorState)} ($errorDetail)"
+            } else {
+                editorErrorLabel(errorState)
+            }
+            snackbarHostState.showSnackbar(message = fullMsg, duration = duration)
             onClearError()
         }
     }

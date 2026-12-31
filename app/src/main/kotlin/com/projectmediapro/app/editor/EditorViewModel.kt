@@ -133,7 +133,7 @@ class EditorViewModel(
     }
 
     fun clearError() {
-        store.updateLoaded { it.copy(error = null) }
+        store.updateLoaded { it.copy(error = null, errorDetail = null) }
     }
 
     fun onEvent(event: EditorEvent) {
@@ -841,8 +841,20 @@ class EditorViewModel(
             EditorEvent.DismissExportDone -> exportCoordinator.dismissExportDone()
 
             // ---- History ----
-            EditorEvent.Undo -> launchSerial { store.stepHistory(forward = false) }
-            EditorEvent.Redo -> launchSerial { store.stepHistory(forward = true) }
+            EditorEvent.Undo -> launchSerial {
+                val outcome = store.stepHistory(forward = false)
+                if (outcome == EditorEditOutcome.APPLIED) {
+                    val desc = store.lastHistoryActionLabel ?: "last change"
+                    effectChannel.trySend(EditorEffect.ShowMessage("Undid: $desc"))
+                }
+            }
+            EditorEvent.Redo -> launchSerial {
+                val outcome = store.stepHistory(forward = true)
+                if (outcome == EditorEditOutcome.APPLIED) {
+                    val desc = store.lastHistoryActionLabel ?: "change"
+                    effectChannel.trySend(EditorEffect.ShowMessage("Redid: $desc"))
+                }
+            }
         }
     }
 

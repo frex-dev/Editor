@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -77,6 +78,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +102,7 @@ import com.projectmediapro.core.model.TextFontFamily
 import com.projectmediapro.core.model.TextAnimatorOrder
 import com.projectmediapro.core.model.TextAnimatorPreset
 import com.projectmediapro.core.model.TextAnimatorUnit
+import com.projectmediapro.core.model.TextAlignment
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TextRangeAnimatorConfig
 import com.projectmediapro.core.model.TimeFormat
@@ -767,6 +772,16 @@ internal fun OverlayTimingSheet(
     }
 }
 
+private data class FontGalleryPreset(
+    val id: String,
+    val label: String,
+    val category: String,
+    val family: TextFontFamily,
+    val bold: Boolean,
+    val italic: Boolean,
+    val letterSpacingEm: Float = 0f,
+)
+
 @Composable
 internal fun TextEditSheet(
     existing: Clip?,
@@ -774,7 +789,12 @@ internal fun TextEditSheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val initStyle = existing?.textStyle ?: TextOverlayStyle()
+    val initStyle = existing?.textStyle?.sanitized() ?: TextOverlayStyle(
+        strokeWidthFraction = 0f,
+        hasBackground = false,
+        hasShadow = true,
+        shadowColorArgb = TextOverlayStyle.COLOR_SHADOW_TRANSLUCENT,
+    )
     var text by remember(existing?.id) { mutableStateOf(existing?.textContent.orEmpty()) }
     var fontSize by remember(existing?.id) { mutableFloatStateOf(initStyle.fontSizeSp) }
     var textColorArgb by remember(existing?.id) { mutableLongStateOf(initStyle.textColorArgb) }
@@ -790,7 +810,11 @@ internal fun TextEditSheet(
     }
     var isBold by remember(existing?.id) { mutableStateOf(initStyle.isBold) }
     var isItalic by remember(existing?.id) { mutableStateOf(initStyle.isItalic) }
-    var hasBackground by remember(existing?.id) { mutableStateOf(initStyle.hasBackground) }
+    var letterSpacingEm by remember(existing?.id) { mutableFloatStateOf(initStyle.letterSpacingEm) }
+    var alignment by remember(existing?.id) { mutableStateOf(initStyle.alignment) }
+    var fontGalleryTab by remember { mutableStateOf("All") } // All, Built-in, Custom
+    var showTextColorWheel by remember { mutableStateOf(false) }
+
     val initAnimator = remember(existing?.id, initStyle.rangeAnimator) {
         (initStyle.rangeAnimator ?: TextRangeAnimatorConfig()).sanitized()
     }
@@ -801,286 +825,491 @@ internal fun TextEditSheet(
     var rangeDurationMs by remember(existing?.id, initStyle.rangeAnimator) { mutableFloatStateOf(initAnimator.elementDurationMs.toFloat()) }
     var rangeEasing by remember(existing?.id, initStyle.rangeAnimator) { mutableStateOf(initAnimator.easing) }
 
+    val builtInPresets = remember {
+        listOf(
+            FontGalleryPreset("sans_clean", "Clean Sans", "Built-in", TextFontFamily.SANS, bold = false, italic = false),
+            FontGalleryPreset("sans_bold", "Bold Sans", "Built-in", TextFontFamily.SANS, bold = true, italic = false),
+            FontGalleryPreset("sans_italic", "Italic Sans", "Built-in", TextFontFamily.SANS, bold = false, italic = true),
+            FontGalleryPreset("serif_classic", "Classic Serif", "Built-in", TextFontFamily.SERIF, bold = false, italic = false),
+            FontGalleryPreset("serif_bold", "Editorial", "Built-in", TextFontFamily.SERIF, bold = true, italic = false),
+            FontGalleryPreset("serif_italic", "Elegant", "Built-in", TextFontFamily.SERIF, bold = false, italic = true),
+            FontGalleryPreset("condensed_bold", "Poster", "Built-in", TextFontFamily.CONDENSED, bold = true, italic = false),
+            FontGalleryPreset("condensed_clean", "Narrow", "Built-in", TextFontFamily.CONDENSED, bold = false, italic = false),
+            FontGalleryPreset("mono_code", "Mono", "Built-in", TextFontFamily.MONOSPACE, bold = false, italic = false),
+            FontGalleryPreset("mono_bold", "Tech Mono", "Built-in", TextFontFamily.MONOSPACE, bold = true, italic = false),
+            FontGalleryPreset("cinema_wide", "Cinema", "Built-in", TextFontFamily.SANS, bold = true, italic = false, letterSpacingEm = 0.14f),
+            FontGalleryPreset("headline_italic", "Impact", "Built-in", TextFontFamily.CONDENSED, bold = true, italic = true, letterSpacingEm = 0.04f),
+        )
+    }
+
+    val context = LocalContext.current
+    val resolvedPreviewFontFamily = remember(context, fontFamily, customFontPath, isBold, isItalic) {
+        val tfStyle = when {
+            isBold && isItalic -> android.graphics.Typeface.BOLD_ITALIC
+            isBold -> android.graphics.Typeface.BOLD
+            isItalic -> android.graphics.Typeface.ITALIC
+            else -> android.graphics.Typeface.NORMAL
+        }
+        val customTf = customFontPath?.takeIf { it.isNotBlank() }?.let { path ->
+            runCatching {
+                val f = java.io.File(path)
+                if (f.isFile) android.graphics.Typeface.create(android.graphics.Typeface.createFromFile(f), tfStyle) else null
+            }.getOrNull()
+        }
+        when {
+            customTf != null -> FontFamily(customTf)
+            fontFamily == TextFontFamily.SERIF -> FontFamily.Serif
+            fontFamily == TextFontFamily.MONOSPACE -> FontFamily.Monospace
+            fontFamily == TextFontFamily.CONDENSED -> FontFamily(android.graphics.Typeface.create("sans-serif-condensed", tfStyle))
+            else -> FontFamily.SansSerif
+        }
+    }
+
+    fun submitText() {
+        val resolvedAnimator = if (rangePreset == TextAnimatorPreset.NONE) {
+            null
+        } else {
+            TextRangeAnimatorConfig(
+                preset = rangePreset,
+                unit = rangeUnit,
+                order = rangeOrder,
+                staggerMs = rangeStaggerMs.roundToLong(),
+                elementDurationMs = rangeDurationMs.roundToLong(),
+                easing = rangeEasing,
+            ).sanitized()
+        }
+        val updatedStyle = initStyle.copy(
+            fontFamily = fontFamily,
+            customFontPath = customFontPath,
+            textSizeFraction = (fontSize / 360f).coerceIn(
+                TextOverlayStyle.MIN_TEXT_SIZE_FRACTION,
+                TextOverlayStyle.MAX_TEXT_SIZE_FRACTION,
+            ),
+            textColorArgb = textColorArgb,
+            isBold = isBold,
+            isItalic = isItalic,
+            alignment = alignment,
+            letterSpacingEm = letterSpacingEm,
+            rangeAnimator = resolvedAnimator,
+        )
+        onEvent(EditorEvent.ApplyText(text.trim(), updatedStyle, clipId = existing?.id))
+    }
+
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp)
-            .padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .fillMaxSize()
+            .background(EditorStudioTokens.PreviewVoid),
     ) {
-        SheetHeaderRow(title = if (existing == null) "Add Text" else "Edit Text", onDismiss = onDismiss)
-        // Compact live styled text preview box
-        Box(
+        // Full-window top bar
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(EditorStudioTokens.PreviewVoid)
-                .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp)),
-            contentAlignment = Alignment.Center,
+                .background(EditorStudioTokens.ChromeBar)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val previewFamily = when (fontFamily) {
-                TextFontFamily.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
-                TextFontFamily.MONOSPACE -> androidx.compose.ui.text.font.FontFamily.Monospace
-                TextFontFamily.SANS, TextFontFamily.CONDENSED -> androidx.compose.ui.text.font.FontFamily.SansSerif
-            }
-            Box(
-                modifier = Modifier
-                    .then(
-                        if (hasBackground) {
-                            Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        } else {
-                            Modifier.padding(horizontal = 8.dp)
-                        },
-                    ),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close text editor", tint = EditorStudioTokens.TextPrimary)
+                }
                 Text(
-                    text = text.ifBlank { "Sample Text Preview" },
-                    color = Color(textColorArgb.toInt()),
-                    fontFamily = previewFamily,
-                    fontWeight = if (isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
-                    fontStyle = if (isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                    fontSize = (fontSize * 0.65f).coerceIn(13f, 26f).sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    text = if (existing == null) "Add Text" else "Edit Text",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EditorStudioTokens.TextPrimary,
                 )
             }
+            Button(
+                onClick = ::submitText,
+                enabled = text.isNotBlank(),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+            ) {
+                Text(if (existing == null) "Add" else "Save")
+            }
         }
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            label = { Text("Text content") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        LabeledSlider("Size", "${fontSize.roundToInt()} sp", fontSize, 14f..48f) { fontSize = it }
-        val textPalette = remember {
-            listOf(
-                "White" to 0xFFFFFFFFL,
-                "Gold" to 0xFFFACC15L,
-                "Cyan" to 0xFF38BDF8L,
-                "Rose" to 0xFFFB7185L,
-                "Black" to 0xFF000000L,
-            )
-        }
-        var showTextColorWheel by remember { mutableStateOf(false) }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            StudioCustomColorButton(
-                selectedArgb = textColorArgb,
-                onClick = { showTextColorWheel = true },
-                size = 28.dp,
-            )
-            LazyRow(modifier = Modifier.weight(1f).horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(items = textPalette, key = { it.first }) { (label, argb) ->
-                    FilterChip(
-                        selected = textColorArgb == argb,
-                        onClick = { textColorArgb = argb },
-                        label = { Text(label) },
+            // Large live styled text preview stage
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EditorStudioTokens.ChromePanel)
+                    .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val previewShadow = if (initStyle.hasShadow) {
+                    Shadow(
+                        color = Color(initStyle.shadowColorArgb.toInt()),
+                        offset = Offset(initStyle.shadowOffsetX, initStyle.shadowOffsetY),
+                        blurRadius = initStyle.shadowBlurRadius,
+                    )
+                } else {
+                    null
+                }
+                val previewAlign = when (alignment) {
+                    TextAlignment.LEFT -> TextAlign.Start
+                    TextAlignment.CENTER -> TextAlign.Center
+                    TextAlignment.RIGHT -> TextAlign.End
+                }
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (initStyle.hasBackground) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(initStyle.backgroundColorArgb.toInt()))
+                                    .padding(
+                                        horizontal = (initStyle.backgroundPaddingHFraction * 260f).dp.coerceIn(4.dp, 40.dp),
+                                        vertical = (initStyle.backgroundPaddingVFraction * 260f).dp.coerceIn(2.dp, 28.dp),
+                                    )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    Text(
+                        text = text.ifBlank { "Type your text here..." },
+                        style = TextStyle(
+                            color = Color(textColorArgb.toInt()).copy(alpha = if (text.isBlank()) 0.45f else 1f),
+                            fontFamily = resolvedPreviewFontFamily,
+                            fontWeight = if (isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                            fontStyle = if (isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                            fontSize = fontSize.coerceIn(14f, 40f).sp,
+                            letterSpacing = (letterSpacingEm * fontSize).sp,
+                            textAlign = previewAlign,
+                            shadow = previewShadow,
+                        ),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-        }
-        if (showTextColorWheel) {
-            StudioColorWheelDialog(
-                title = "Text Color",
-                initialArgb = textColorArgb,
-                onDismiss = { showTextColorWheel = false },
-                onColorSelected = { argb ->
-                    showTextColorWheel = false
-                    textColorArgb = argb
-                },
+
+            // Multi-line text input
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Text content") },
+                placeholder = { Text("Enter text...") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = isBold, onClick = { isBold = !isBold }, label = { Text("Bold") })
-            FilterChip(selected = isItalic, onClick = { isItalic = !isItalic }, label = { Text("Italic") })
-            FilterChip(selected = hasBackground, onClick = { hasBackground = !hasBackground }, label = { Text("Pill BG") })
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Font", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { onEvent(EditorEvent.RequestImportCustomFont) }) {
-                Text("Import .ttf / .otf")
-            }
-        }
-        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = TextFontFamily.entries, key = { "builtin_${it.name}" }) { fam ->
-                val famLabel = when (fam) {
-                    TextFontFamily.SANS -> "Sans"
-                    TextFontFamily.SERIF -> "Serif"
-                    TextFontFamily.MONOSPACE -> "Mono"
-                    TextFontFamily.CONDENSED -> "Condensed"
-                }
-                FilterChip(
-                    selected = customFontPath == null && fontFamily == fam,
-                    onClick = {
-                        fontFamily = fam
-                        customFontPath = null
-                    },
-                    label = { Text(famLabel) },
+
+            // Size & quick style row
+            LabeledSlider("Size", "${fontSize.roundToInt()} sp", fontSize, 14f..52f) { fontSize = it }
+
+            val textPalette = remember {
+                listOf(
+                    "White" to 0xFFFFFFFFL,
+                    "Gold" to 0xFFFACC15L,
+                    "Cyan" to 0xFF38BDF8L,
+                    "Rose" to 0xFFFB7185L,
+                    "Mint" to 0xFF34D399L,
+                    "Black" to 0xFF000000L,
                 )
             }
-            items(items = customFontPaths, key = { "custom_$it" }) { path ->
-                val displayName = remember(path) { java.io.File(path).nameWithoutExtension.ifBlank { "Custom" } }
-                FilterChip(
-                    selected = customFontPath == path,
-                    onClick = { customFontPath = path },
-                    label = { Text(displayName) },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                if (customFontPath == path) customFontPath = null
-                                onEvent(EditorEvent.DeleteCustomFont(path))
-                            },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Delete font", modifier = Modifier.size(16.dp))
-                        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                StudioCustomColorButton(
+                    selectedArgb = textColorArgb,
+                    onClick = { showTextColorWheel = true },
+                    size = 30.dp,
+                )
+                LazyRow(modifier = Modifier.weight(1f).horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = textPalette, key = { it.first }) { (label, argb) ->
+                        FilterChip(
+                            selected = textColorArgb == argb,
+                            onClick = { textColorArgb = argb },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+            if (showTextColorWheel) {
+                StudioColorWheelDialog(
+                    title = "Text Color",
+                    initialArgb = textColorArgb,
+                    onDismiss = { showTextColorWheel = false },
+                    onColorSelected = { argb ->
+                        showTextColorWheel = false
+                        textColorArgb = argb
                     },
                 )
             }
-        }
-        Text(
-            text = "Text Range Animator",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = TextAnimatorPreset.entries, key = { "txt_anim_${it.name}" }) { preset ->
-                val presetLabel = when (preset) {
-                    TextAnimatorPreset.NONE -> "None"
-                    TextAnimatorPreset.FADE_UP -> "Fade Up"
-                    TextAnimatorPreset.POP_SCALE -> "Pop Scale"
-                    TextAnimatorPreset.SLIDE_LEFT -> "Slide Left"
-                    TextAnimatorPreset.TYPEWRITER -> "Typewriter"
-                    TextAnimatorPreset.WAVE_BOUNCE -> "Wave"
-                    TextAnimatorPreset.TRACKING_EXPAND -> "Tracking"
-                    TextAnimatorPreset.DROP_IN -> "Drop In"
-                }
-                FilterChip(
-                    selected = rangePreset == preset,
-                    onClick = { rangePreset = preset },
-                    label = { Text(presetLabel) },
-                )
-            }
-        }
-        if (rangePreset != TextAnimatorPreset.NONE) {
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Unit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FilterChip(
-                    selected = rangeUnit == TextAnimatorUnit.WORD,
-                    onClick = { rangeUnit = TextAnimatorUnit.WORD },
-                    label = { Text("Word") },
-                )
-                FilterChip(
-                    selected = rangeUnit == TextAnimatorUnit.CHARACTER,
-                    onClick = { rangeUnit = TextAnimatorUnit.CHARACTER },
-                    label = { Text("Character") },
-                )
+                FilterChip(selected = isBold, onClick = { isBold = !isBold }, label = { Text("Bold") })
+                FilterChip(selected = isItalic, onClick = { isItalic = !isItalic }, label = { Text("Italic") })
+                FilterChip(selected = alignment == TextAlignment.LEFT, onClick = { alignment = TextAlignment.LEFT }, label = { Text("Left") })
+                FilterChip(selected = alignment == TextAlignment.CENTER, onClick = { alignment = TextAlignment.CENTER }, label = { Text("Center") })
+                FilterChip(selected = alignment == TextAlignment.RIGHT, onClick = { alignment = TextAlignment.RIGHT }, label = { Text("Right") })
             }
+
+            // Font Picker & Font Gallery (3-column browser like Audio/Media gallery)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Font Gallery", style = MaterialTheme.typography.titleSmall, color = EditorStudioTokens.TextPrimary)
+                OutlinedButton(
+                    onClick = { onEvent(EditorEvent.RequestImportCustomFont) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("Import .ttf / .otf", fontSize = 11.sp)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("All", "Built-in", "Custom (${customFontPaths.size})").forEach { tabLabel ->
+                    val key = tabLabel.substringBefore(" ")
+                    FilterChip(
+                        selected = fontGalleryTab == key,
+                        onClick = { fontGalleryTab = key },
+                        label = { Text(tabLabel, fontSize = 11.sp) },
+                    )
+                }
+            }
+
+            if (fontGalleryTab == "All" || fontGalleryTab == "Built-in") {
+                builtInPresets.chunked(3).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rowItems.forEach { preset ->
+                            val selected = customFontPath == null &&
+                                fontFamily == preset.family &&
+                                isBold == preset.bold &&
+                                isItalic == preset.italic &&
+                                kotlin.math.abs(letterSpacingEm - preset.letterSpacingEm) < 0.02f
+                            val cardFam = when (preset.family) {
+                                TextFontFamily.SERIF -> FontFamily.Serif
+                                TextFontFamily.MONOSPACE -> FontFamily.Monospace
+                                TextFontFamily.CONDENSED -> FontFamily(
+                                    android.graphics.Typeface.create(
+                                        "sans-serif-condensed",
+                                        when {
+                                            preset.bold && preset.italic -> android.graphics.Typeface.BOLD_ITALIC
+                                            preset.bold -> android.graphics.Typeface.BOLD
+                                            preset.italic -> android.graphics.Typeface.ITALIC
+                                            else -> android.graphics.Typeface.NORMAL
+                                        },
+                                    ),
+                                )
+                                TextFontFamily.SANS -> FontFamily.SansSerif
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (selected) EditorStudioTokens.SelectionGold.copy(alpha = 0.18f)
+                                        else EditorStudioTokens.ChromeElevated,
+                                    )
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                                        shape = RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable {
+                                        customFontPath = null
+                                        fontFamily = preset.family
+                                        isBold = preset.bold
+                                        isItalic = preset.italic
+                                        letterSpacingEm = preset.letterSpacingEm
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    text = "AaBb",
+                                    fontFamily = cardFam,
+                                    fontWeight = if (preset.bold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                    fontStyle = if (preset.italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                                    fontSize = 18.sp,
+                                    color = EditorStudioTokens.TextPrimary,
+                                    maxLines = 1,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 10.sp,
+                                    color = EditorStudioTokens.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        repeat(3 - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            if (fontGalleryTab == "All" || fontGalleryTab == "Custom") {
+                if (customFontPaths.isEmpty() && fontGalleryTab == "Custom") {
+                    Text(
+                        text = "No custom fonts yet. Tap 'Import .ttf / .otf' to add fonts to your gallery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EditorStudioTokens.TextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else if (customFontPaths.isNotEmpty()) {
+                    customFontPaths.chunked(3).forEach { rowPaths ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rowPaths.forEach { path ->
+                                val displayName = remember(path) { java.io.File(path).nameWithoutExtension.ifBlank { "Custom" } }
+                                val customFam = remember(path) {
+                                    runCatching { FontFamily(android.graphics.Typeface.createFromFile(java.io.File(path))) }
+                                        .getOrDefault(FontFamily.SansSerif)
+                                }
+                                val selected = customFontPath == path
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (selected) EditorStudioTokens.SelectionGold.copy(alpha = 0.18f)
+                                            else EditorStudioTokens.ChromeElevated,
+                                        )
+                                        .border(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                                            shape = RoundedCornerShape(8.dp),
+                                        )
+                                        .clickable { customFontPath = path }
+                                        .padding(6.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.align(Alignment.Center),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = "AaBb",
+                                            fontFamily = customFam,
+                                            fontSize = 18.sp,
+                                            color = EditorStudioTokens.TextPrimary,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = displayName,
+                                            fontSize = 10.sp,
+                                            color = EditorStudioTokens.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Delete font",
+                                        tint = EditorStudioTokens.TextMuted,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(16.dp)
+                                            .clickable {
+                                                if (customFontPath == path) customFontPath = null
+                                                onEvent(EditorEvent.DeleteCustomFont(path))
+                                            },
+                                    )
+                                }
+                            }
+                            repeat(3 - rowPaths.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+
+            // Text Range Animator (preserved)
+            Text(
+                text = "Text Range Animator",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(items = TextAnimatorOrder.entries, key = { "txt_ord_${it.name}" }) { ord ->
-                    val ordLabel = when (ord) {
-                        TextAnimatorOrder.FORWARD -> "Forward"
-                        TextAnimatorOrder.REVERSE -> "Reverse"
-                        TextAnimatorOrder.CENTER_OUT -> "Center Out"
+                items(items = TextAnimatorPreset.entries, key = { "txt_anim_${it.name}" }) { preset ->
+                    val presetLabel = when (preset) {
+                        TextAnimatorPreset.NONE -> "None"
+                        TextAnimatorPreset.FADE_UP -> "Fade Up"
+                        TextAnimatorPreset.POP_SCALE -> "Pop Scale"
+                        TextAnimatorPreset.SLIDE_LEFT -> "Slide Left"
+                        TextAnimatorPreset.TYPEWRITER -> "Typewriter"
+                        TextAnimatorPreset.WAVE_BOUNCE -> "Wave"
+                        TextAnimatorPreset.TRACKING_EXPAND -> "Tracking"
+                        TextAnimatorPreset.DROP_IN -> "Drop In"
                     }
                     FilterChip(
-                        selected = rangeOrder == ord,
-                        onClick = { rangeOrder = ord },
-                        label = { Text(ordLabel) },
+                        selected = rangePreset == preset,
+                        onClick = { rangePreset = preset },
+                        label = { Text(presetLabel) },
                     )
                 }
             }
-            PrecisionSliderRow(
-                label = "Stagger",
-                valueText = "${rangeStaggerMs.roundToInt()} ms",
-                value = rangeStaggerMs,
-                defaultValue = TextRangeAnimatorConfig.DEFAULT_STAGGER_MS.toFloat(),
-                range = TextRangeAnimatorConfig.MIN_STAGGER_MS.toFloat()..TextRangeAnimatorConfig.MAX_STAGGER_MS.toFloat(),
-                displayMultiplier = 1f,
-                valueUnitSuffix = "ms",
-                onValueChange = { rangeStaggerMs = it },
-            )
-            PrecisionSliderRow(
-                label = "Element Duration",
-                valueText = "${rangeDurationMs.roundToInt()} ms",
-                value = rangeDurationMs,
-                defaultValue = TextRangeAnimatorConfig.DEFAULT_ELEMENT_DURATION_MS.toFloat(),
-                range = TextRangeAnimatorConfig.MIN_ELEMENT_DURATION_MS.toFloat()..TextRangeAnimatorConfig.MAX_ELEMENT_DURATION_MS.toFloat(),
-                displayMultiplier = 1f,
-                valueUnitSuffix = "ms",
-                onValueChange = { rangeDurationMs = it },
-            )
-            if (rangePreset != TextAnimatorPreset.TYPEWRITER) {
-                val rangeEasingModes = remember {
-                    listOf(
-                        KeyframeEasing.EASE_OUT to "Ease Out",
-                        KeyframeEasing.EASE_IN_OUT to "Smooth",
-                        KeyframeEasing.EASE_IN to "Ease In",
-                        KeyframeEasing.LINEAR to "Linear",
-                        KeyframeEasing.HOLD to "Hold",
-                    )
+            if (rangePreset != TextAnimatorPreset.NONE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Unit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FilterChip(selected = rangeUnit == TextAnimatorUnit.WORD, onClick = { rangeUnit = TextAnimatorUnit.WORD }, label = { Text("Word") })
+                    FilterChip(selected = rangeUnit == TextAnimatorUnit.CHARACTER, onClick = { rangeUnit = TextAnimatorUnit.CHARACTER }, label = { Text("Character") })
                 }
                 LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(items = rangeEasingModes, key = { "txt_ease_${it.first.name}" }) { (mode, lbl) ->
-                        FilterChip(
-                            selected = rangeEasing == mode,
-                            onClick = { rangeEasing = mode },
-                            label = { Text(lbl) },
-                        )
+                    items(items = TextAnimatorOrder.entries, key = { "txt_ord_${it.name}" }) { ord ->
+                        val ordLabel = when (ord) {
+                            TextAnimatorOrder.FORWARD -> "Forward"
+                            TextAnimatorOrder.REVERSE -> "Reverse"
+                            TextAnimatorOrder.CENTER_OUT -> "Center Out"
+                        }
+                        FilterChip(selected = rangeOrder == ord, onClick = { rangeOrder = ord }, label = { Text(ordLabel) })
                     }
                 }
-            }
-        }
-        Button(
-            onClick = {
-                val resolvedAnimator = if (rangePreset == TextAnimatorPreset.NONE) {
-                    null
-                } else {
-                    TextRangeAnimatorConfig(
-                        preset = rangePreset,
-                        unit = rangeUnit,
-                        order = rangeOrder,
-                        staggerMs = rangeStaggerMs.roundToLong(),
-                        elementDurationMs = rangeDurationMs.roundToLong(),
-                        easing = rangeEasing,
-                    ).sanitized()
-                }
-                val updatedStyle = initStyle.copy(
-                    fontFamily = fontFamily,
-                    customFontPath = customFontPath,
-                    textSizeFraction = (fontSize / 360f).coerceIn(
-                        TextOverlayStyle.MIN_TEXT_SIZE_FRACTION,
-                        TextOverlayStyle.MAX_TEXT_SIZE_FRACTION,
-                    ),
-                    textColorArgb = textColorArgb,
-                    isBold = isBold,
-                    isItalic = isItalic,
-                    hasBackground = hasBackground,
-                    rangeAnimator = resolvedAnimator,
+                PrecisionSliderRow(
+                    label = "Stagger",
+                    valueText = "${rangeStaggerMs.roundToInt()} ms",
+                    value = rangeStaggerMs,
+                    defaultValue = TextRangeAnimatorConfig.DEFAULT_STAGGER_MS.toFloat(),
+                    range = TextRangeAnimatorConfig.MIN_STAGGER_MS.toFloat()..TextRangeAnimatorConfig.MAX_STAGGER_MS.toFloat(),
+                    displayMultiplier = 1f,
+                    valueUnitSuffix = "ms",
+                    onValueChange = { rangeStaggerMs = it },
                 )
-                onEvent(EditorEvent.ApplyText(text.trim(), updatedStyle, clipId = existing?.id))
-            },
-            enabled = text.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (existing == null) "Add Text" else "Save Text")
+                PrecisionSliderRow(
+                    label = "Element Duration",
+                    valueText = "${rangeDurationMs.roundToInt()} ms",
+                    value = rangeDurationMs,
+                    defaultValue = TextRangeAnimatorConfig.DEFAULT_ELEMENT_DURATION_MS.toFloat(),
+                    range = TextRangeAnimatorConfig.MIN_ELEMENT_DURATION_MS.toFloat()..TextRangeAnimatorConfig.MAX_ELEMENT_DURATION_MS.toFloat(),
+                    displayMultiplier = 1f,
+                    valueUnitSuffix = "ms",
+                    onValueChange = { rangeDurationMs = it },
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

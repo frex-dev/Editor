@@ -121,6 +121,7 @@ import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.TextAlignment
 import com.projectmediapro.core.model.TextFontFamily
+import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
@@ -924,20 +925,33 @@ private fun PreviewDynamicLayers(
                         TextAlignment.RIGHT -> TextAlign.End
                     }
                     val shadow = if (style?.hasShadow != false) {
-                        val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
-                        Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(shadowOff, shadowOff), blurRadius = 2f)
+                        val sColor = if (style != null) Color(style.shadowColorArgb.toInt()) else Color(TextOverlayStyle.COLOR_SHADOW_TRANSLUCENT.toInt())
+                        val sx = (style?.shadowOffsetX ?: TextOverlayStyle.DEFAULT_SHADOW_OFFSET) * scaleFactor
+                        val sy = (style?.shadowOffsetY ?: TextOverlayStyle.DEFAULT_SHADOW_OFFSET) * scaleFactor
+                        val sBlur = ((style?.shadowBlurRadius ?: TextOverlayStyle.DEFAULT_SHADOW_BLUR_RADIUS) * scaleFactor).coerceAtLeast(0f)
+                        Shadow(color = sColor, offset = Offset(sx, sy), blurRadius = sBlur)
                     } else {
                         null
                     }
                     val strokePx = (style?.strokeWidthFraction ?: 0f) * textSizePx
+                    val bgPadH = if (style?.hasBackground == true) {
+                        (style.backgroundPaddingHFraction * stageMaxWidth.value).dp.coerceIn(4.dp, 64.dp)
+                    } else {
+                        6.dp
+                    }
+                    val bgPadV = if (style?.hasBackground == true) {
+                        (style.backgroundPaddingVFraction * stageMaxWidth.value).dp.coerceIn(2.dp, 48.dp)
+                    } else {
+                        4.dp
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .offset { IntOffset(offsetXPx, offsetYPx) }
                             .width(boxW)
                             .graphicsLayer {
-                                scaleX = resolved.scale
-                                scaleY = resolved.scale
+                                scaleX = resolved.scale * (style?.scaleX ?: 1f)
+                                scaleY = resolved.scale * (style?.scaleY ?: 1f)
                                 rotationZ = effTextRotation
                                 alpha = resolved.opacity
                             }
@@ -958,7 +972,7 @@ private fun PreviewDynamicLayers(
                                     Modifier
                                 },
                             )
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = bgPadH, vertical = bgPadV),
                     ) {
                         val activeRangeAnimator = style?.rangeAnimator?.takeIf { it.isActive }
                         if (activeRangeAnimator != null && style != null) {
@@ -999,34 +1013,110 @@ private fun PreviewDynamicLayers(
                                 }
                             }
                         } else {
+                            val txt = textClip.textContent.orEmpty()
+                            val letterSp = (style?.letterSpacingEm ?: 0f).em
+                            // 1. 3D Text extrusion layers behind main text
+                            if (style?.is3dEnabled == true) {
+                                val steps = style.depth3d.roundToInt().coerceIn(1, 16)
+                                val rad = Math.toRadians(style.angle3dDegrees.toDouble())
+                                val dxStep = (kotlin.math.cos(rad) * scaleFactor * 0.9f).toFloat()
+                                val dyStep = (kotlin.math.sin(rad) * scaleFactor * 0.9f).toFloat()
+                                val col3d = Color(style.color3dArgb.toInt())
+                                for (step in steps downTo 1) {
+                                    val ox = (dxStep * step).roundToInt()
+                                    val oy = (dyStep * step).roundToInt()
+                                    Text(
+                                        text = txt,
+                                        color = col3d.copy(alpha = (0.95f - (step.toFloat() / (steps + 3)) * 0.35f).coerceIn(0.4f, 1f)),
+                                        fontSize = fontSp,
+                                        fontWeight = fontWeight,
+                                        fontStyle = fontStyle,
+                                        fontFamily = fontFamily,
+                                        textAlign = textAlign,
+                                        letterSpacing = letterSp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .offset { IntOffset(ox, oy) },
+                                    )
+                                }
+                            }
+                            // 2. Outer Glow behind main text
+                            if (style?.outerGlowEnabled == true && style.outerGlowStrength > 0.01f) {
+                                val glowColor = Color(style.outerGlowColorArgb.toInt()).copy(
+                                    alpha = style.outerGlowStrength.coerceIn(0f, 1f),
+                                )
+                                val glowRadius = (style.outerGlowRadius * scaleFactor).coerceAtLeast(1f)
+                                Text(
+                                    text = txt,
+                                    color = glowColor.copy(alpha = 0.02f),
+                                    fontSize = fontSp,
+                                    fontWeight = fontWeight,
+                                    fontStyle = fontStyle,
+                                    fontFamily = fontFamily,
+                                    textAlign = textAlign,
+                                    letterSpacing = letterSp,
+                                    style = TextStyle(
+                                        shadow = Shadow(color = glowColor, offset = Offset.Zero, blurRadius = glowRadius),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            // 3. Border / Stroke (only when strokePx > 0.5f; default is 0 = no border)
                             if (strokePx > 0.5f && style != null) {
                                 Text(
-                                    text = textClip.textContent.orEmpty(),
+                                    text = txt,
                                     color = Color(style.strokeColorArgb.toInt()),
                                     fontSize = fontSp,
                                     fontWeight = fontWeight,
                                     fontStyle = fontStyle,
                                     fontFamily = fontFamily,
                                     textAlign = textAlign,
-                                    letterSpacing = (style.letterSpacingEm).em,
+                                    letterSpacing = letterSp,
                                     style = TextStyle(
                                         drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round),
                                     ),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                            // 4. Main fill + Shadow
                             Text(
-                                text = textClip.textContent.orEmpty(),
+                                text = txt,
                                 color = textColor,
                                 fontSize = fontSp,
                                 fontWeight = fontWeight,
                                 fontStyle = fontStyle,
                                 fontFamily = fontFamily,
                                 textAlign = textAlign,
-                                letterSpacing = (style?.letterSpacingEm ?: 0f).em,
+                                letterSpacing = letterSp,
                                 style = TextStyle(shadow = shadow),
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            // 5. Inner Glow highlight pass
+                            if (style?.innerGlowEnabled == true && style.innerGlowStrength > 0.01f) {
+                                val innerColor = Color(style.innerGlowColorArgb.toInt()).copy(
+                                    alpha = (style.innerGlowStrength * 0.6f).coerceIn(0f, 0.85f),
+                                )
+                                val innerStroke = (style.innerGlowRadius * 0.25f * scaleFactor).coerceIn(1f, textSizePx * 0.14f)
+                                Text(
+                                    text = txt,
+                                    color = innerColor,
+                                    fontSize = fontSp,
+                                    fontWeight = fontWeight,
+                                    fontStyle = fontStyle,
+                                    fontFamily = fontFamily,
+                                    textAlign = textAlign,
+                                    letterSpacing = letterSp,
+                                    style = TextStyle(
+                                        drawStyle = Stroke(width = innerStroke, join = StrokeJoin.Round),
+                                        shadow = Shadow(
+                                            color = innerColor,
+                                            offset = Offset.Zero,
+                                            blurRadius = (style.innerGlowRadius * 0.5f * scaleFactor).coerceAtLeast(1f),
+                                        ),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }

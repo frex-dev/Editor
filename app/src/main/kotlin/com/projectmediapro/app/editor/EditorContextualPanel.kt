@@ -151,9 +151,12 @@ object EditorContextualPanelPolicy {
             }
         }
         ToolbarSelectionKind.TEXT -> listOf(
-            "edit_text", "trim", "copy", "animate",
-            "speed", "crop", "transform", "opacity",
-            "blending", "keyframes", "loop", "delete",
+            "edit_text", "text_color", "text_shadow",
+            "text_background", "text_transform", "text_border",
+            "text_glow", "text_alignment", "text_3d",
+            "animate", "opacity", "blending",
+            "trim", "copy", "keyframes",
+            "loop", "delete",
         )
         ToolbarSelectionKind.CAPTIONS -> listOf(
             "edit_captions", "reset_xform", "delete_captions",
@@ -341,10 +344,34 @@ fun EditorContextualPanel(
                         add(ContextualToolItem("loop", if (clip.loopEnabled) "Loop ON" else "Loop", Icons.Rounded.Loop, EditorStudioTokens.TrackAudio, clip.loopEnabled) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) })
                         add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
                         add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
+                    } else if (selected.trackType == TrackType.TEXT) {
+                        val tStyle = clip.textStyle?.sanitized()
+                        add(ContextualToolItem("edit_text", "Edit Text", Icons.Rounded.Title, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenEditText) })
+                        add(ContextualToolItem("text_color", "Color", Icons.Rounded.ColorLens, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.TEXT_COLOR })
+                        add(ContextualToolItem("text_shadow", "Shadows", Icons.Rounded.FilterBAndW, EditorStudioTokens.TextSecondary, tStyle?.hasShadow == true) { activeSubpage = ContextualSubpage.TEXT_SHADOW })
+                        add(ContextualToolItem("text_background", "Background", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, tStyle?.hasBackground == true) { activeSubpage = ContextualSubpage.TEXT_BACKGROUND })
+                        add(ContextualToolItem("text_transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.TextPrimary) { activeSubpage = ContextualSubpage.TEXT_TRANSFORM })
+                        add(ContextualToolItem("text_border", "Border", Icons.Rounded.BorderColor, EditorStudioTokens.TextPrimary, (tStyle?.strokeWidthFraction ?: 0f) > 0.001f) { activeSubpage = ContextualSubpage.TEXT_BORDER })
+                        add(ContextualToolItem("text_glow", "Glow", Icons.Rounded.WbSunny, EditorStudioTokens.SelectionGold, tStyle?.outerGlowEnabled == true || tStyle?.innerGlowEnabled == true) { activeSubpage = ContextualSubpage.TEXT_GLOW })
+                        add(ContextualToolItem("text_alignment", "Alignment", Icons.Rounded.Tune, EditorStudioTokens.TrackText) { activeSubpage = ContextualSubpage.TEXT_ALIGNMENT })
+                        add(ContextualToolItem("text_3d", "3D Text", Icons.Rounded.Category, EditorStudioTokens.SelectionGold, tStyle?.is3dEnabled == true) { activeSubpage = ContextualSubpage.TEXT_3D })
+                        add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { activeSubpage = ContextualSubpage.ANIMATION })
+                        add(ContextualToolItem("opacity", "Opacity", Icons.Rounded.Opacity, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.SHAPE_OPACITY })
+                        add(ContextualToolItem("blending", "Blending", Icons.Rounded.Layers, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_BLEND })
+                        add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
+                        add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
+                        add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
+                        add(
+                            ContextualToolItem(
+                                id = "loop",
+                                label = if (clip.loopEnabled) "Loop ON" else "Loop",
+                                icon = Icons.Rounded.Loop,
+                                tint = if (clip.loopEnabled) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TrackAudio,
+                                highlighted = clip.loopEnabled,
+                            ) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) },
+                        )
+                        add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
                     } else {
-                        if (selected.trackType == TrackType.TEXT) {
-                            add(ContextualToolItem("edit_text", "Edit Text", Icons.Rounded.Title, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenEditText) })
-                        }
                         if (selected.trackType == TrackType.OVERLAY && clip.isBrushStroke) {
                             add(ContextualToolItem("edit_draw", "Edit Draw", Icons.Rounded.Edit, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.OpenEditBrushStroke) })
                         }
@@ -660,6 +687,14 @@ fun EditorContextualPanel(
                         ContextualSubpage.SHAPE_BORDER -> ContextualShapeBorderSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_GLOW -> ContextualShapeGlowSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_SHADOW -> ContextualShapeShadowSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_COLOR -> ContextualTextColorSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_SHADOW -> ContextualTextShadowSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_BACKGROUND -> ContextualTextBackgroundSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_TRANSFORM -> ContextualTextTransformSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_BORDER -> ContextualTextBorderSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_GLOW -> ContextualTextGlowSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_ALIGNMENT -> ContextualTextAlignmentSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_3D -> ContextualText3dSubpage(clip, onEvent)
                         ContextualSubpage.ROOT -> Unit
                     }
                 }

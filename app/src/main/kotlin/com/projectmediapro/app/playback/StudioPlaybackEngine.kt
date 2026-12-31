@@ -307,6 +307,7 @@ class StudioPlaybackEngine(
     private var transportPlaying = false
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekDeadlineMs: Long = 0L
+    private var lastScrubVideoSeekAtMs: Long = 0L
     private var bufferingStallStartMs: Long = 0L
     private var bufferingRecoveryCount: Int = 0
     private var lifecycleObserver: LifecycleEventObserver? = null
@@ -848,16 +849,32 @@ class StudioPlaybackEngine(
 
     private fun seekInternal(timelineMs: Long, isScrubbing: Boolean) {
         val clamped = timelineMs.coerceIn(0L, timeline.totalDurationMs.coerceAtLeast(0L))
+        val now = nowMs()
         if (isScrubbing) {
             resumeAfterTransientLoss = false
-            setTransport(false)
-            focus.abandon()
+            if (_isPlaying.value || videoPlayer.playWhenReady) {
+                setTransport(false)
+                focus.abandon()
+            }
+            _playheadMs.value = clamped
+            pendingSeekTargetMs = clamped
+            pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
+            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= 48L &&
+                videoPlayer.playbackState != Player.STATE_BUFFERING
+            if (canSeekVideoNow) {
+                lastScrubVideoSeekAtMs = now
+                videoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                val target = clock.timelineToSource(clamped)
+                if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
+                    videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)
+                }
+            }
+            return
         }
+        lastScrubVideoSeekAtMs = 0L
         pendingSeekTargetMs = clamped
-        pendingSeekDeadlineMs = nowMs() + SEEK_SETTLE_TIMEOUT_MS
-        videoPlayer.setSeekParameters(
-            if (isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT,
-        )
+        pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
+        videoPlayer.setSeekParameters(SeekParameters.EXACT)
         val target = clock.timelineToSource(clamped)
         if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
             videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)

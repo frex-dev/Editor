@@ -61,6 +61,10 @@ class EditorProjectStore(
     )
 
 
+    @Volatile
+    var lastHistoryActionLabel: String? = null
+        private set
+
     val loadedOrNull: EditorUiState.Loaded?
         get() = _uiState.value as? EditorUiState.Loaded
 
@@ -307,6 +311,13 @@ class EditorProjectStore(
         val targetCaptions = stepped.captionDocument
         val projectChanged = targetProject != previousProject
         val captionsChanged = targetCaptions != previousCaptions
+        val stepDescription = describeHistoryDiff(
+            fromProject = previousProject,
+            toProject = targetProject,
+            fromCaptions = previousCaptions,
+            toCaptions = targetCaptions,
+            isRedo = forward,
+        )
 
         var projectSaved = false
         var captionsSaved = false
@@ -406,7 +417,73 @@ class EditorProjectStore(
                 )
             }
         }
+        lastHistoryActionLabel = stepDescription
         EditorEditOutcome.APPLIED
+    }
+
+    private fun describeHistoryDiff(
+        fromProject: Project,
+        toProject: Project,
+        fromCaptions: CaptionDocument?,
+        toCaptions: CaptionDocument?,
+        isRedo: Boolean,
+    ): String {
+        if (fromCaptions != toCaptions) {
+            return when {
+                fromCaptions == null && toCaptions != null -> if (isRedo) "Add captions" else "Clear captions"
+                fromCaptions != null && toCaptions == null -> if (isRedo) "Clear captions" else "Add captions"
+                else -> "Edit captions"
+            }
+        }
+        val before = if (isRedo) fromProject else toProject
+        val after = if (isRedo) toProject else fromProject
+        val beforeClips = before.tracks.flatMap { t -> t.clips.map { it to t.type } }.associateBy { it.first.id }
+        val afterClips = after.tracks.flatMap { t -> t.clips.map { it to t.type } }.associateBy { it.first.id }
+        val added = afterClips.keys - beforeClips.keys
+        val removed = beforeClips.keys - afterClips.keys
+        if (added.isNotEmpty() && removed.isEmpty()) {
+            val typeLabel = afterClips[added.first()]?.second?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Clip"
+            return if (added.size == 1) "Add $typeLabel" else "Add ${added.size} clips"
+        }
+        if (removed.isNotEmpty() && added.isEmpty()) {
+            val typeLabel = beforeClips[removed.first()]?.second?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Clip"
+            return if (removed.size == 1) "Remove $typeLabel" else "Remove ${removed.size} clips"
+        }
+        if (added.size >= 2 && removed.size == 1) return "Split clip"
+        if (added.isNotEmpty() && removed.isNotEmpty()) return "Replace clip"
+        for ((id, afterPair) in afterClips) {
+            val beforeClip = beforeClips[id]?.first ?: continue
+            val afterClip = afterPair.first
+            if (beforeClip != afterClip) {
+                return when {
+                    beforeClip.textContent != afterClip.textContent -> "Edit text"
+                    beforeClip.textStyle != afterClip.textStyle -> "Text style"
+                    beforeClip.animation != afterClip.animation -> "Animation"
+                    beforeClip.trimStartMs != afterClip.trimStartMs || beforeClip.trimEndMs != afterClip.trimEndMs -> "Trim clip"
+                    beforeClip.startTimeMs != afterClip.startTimeMs -> "Move clip"
+                    beforeClip.playbackSpeed != afterClip.playbackSpeed || beforeClip.speedRamp != afterClip.speedRamp -> "Speed"
+                    beforeClip.volume != afterClip.volume || beforeClip.muted != afterClip.muted -> "Audio volume"
+                    beforeClip.visualEffects != afterClip.visualEffects -> "Color / Filter"
+                    beforeClip.crop != afterClip.crop -> "Crop"
+                    beforeClip.rotationDegrees != afterClip.rotationDegrees ||
+                        beforeClip.overlayWidthFraction != afterClip.overlayWidthFraction ||
+                        beforeClip.overlayCenterX != afterClip.overlayCenterX ||
+                        beforeClip.overlayCenterY != afterClip.overlayCenterY -> "Transform"
+                    beforeClip.keyframes != afterClip.keyframes -> "Keyframes"
+                    beforeClip.chromaKey != afterClip.chromaKey -> "Chroma key"
+                    beforeClip.mask != afterClip.mask -> "Mask"
+                    beforeClip.loopEnabled != afterClip.loopEnabled -> "Loop toggle"
+                    beforeClip.isReversed != afterClip.isReversed -> "Reverse clip"
+                    else -> "Edit clip"
+                }
+            }
+        }
+        return when {
+            before.beatMarkers != after.beatMarkers -> "Beat markers"
+            before.canvasAspect != after.canvasAspect || before.canvasBackground != after.canvasBackground -> "Canvas settings"
+            before.newsOverlays != after.newsOverlays -> "News overlay"
+            else -> "Project edit"
+        }
     }
 
 

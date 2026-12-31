@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,6 +61,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.media.VoiceoverRecorder
@@ -133,6 +136,28 @@ fun EditorDialogHost(
     }
 
     if (EditorDialogPresentation.isDocked(dialog, hasCaptions = loaded.captionDocument != null)) {
+        return
+    }
+    if (dialog is EditorDialog.TextEdit) {
+        Dialog(
+            onDismissRequest = dismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
+                color = EditorStudioTokens.PreviewVoid,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                TextEditSheet(
+                    existing = resolvedClip,
+                    customFontPaths = loaded.customFontPaths,
+                    onEvent = onEvent,
+                    onDismiss = dismiss,
+                )
+            }
+        }
         return
     }
     val modalHeightFraction = when (dialog) {

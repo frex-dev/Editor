@@ -102,6 +102,7 @@ sealed interface EditorUiState {
         val customMotionPacks: List<com.projectmediapro.app.data.media.InstalledMotionLyricPack> = emptyList(),
         val isSavingTemplate: Boolean = false,
         val error: EditorError? = null,
+        val errorDetail: String? = null,
     ) : EditorUiState {
         val isImporting: Boolean get() = importingTrack != null
         val isImportingAudio: Boolean get() = importingTrack == TrackType.AUDIO

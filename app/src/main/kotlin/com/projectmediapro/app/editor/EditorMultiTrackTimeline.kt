@@ -89,6 +89,7 @@ import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import com.projectmediapro.core.model.videoClips
 import kotlinx.coroutines.delay
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
@@ -590,6 +591,7 @@ fun EditorMultiTrackTimeline(
 
             // Fixed Center Playhead Line Overlay (tap cap to toggle marker at playhead)
             CenterFixedPlayheadBeam(
+                playheadFlow = playheadFlow,
                 onToggleMarker = {
                     onEvent(EditorEvent.ToggleMarkerAtPlayhead(playheadFlow.value))
                 },
@@ -600,8 +602,17 @@ fun EditorMultiTrackTimeline(
 
 @Composable
 private fun CenterFixedPlayheadBeam(
+    playheadFlow: StateFlow<Long>,
     onToggleMarker: () -> Unit,
 ) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val safeMs = playheadMs.coerceAtLeast(0L)
+    val totalSec = safeMs / 1_000L
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    val tenths = (safeMs % 1_000L) / 100L
+    val stampText = "%02d:%02d.%d".format(mins, secs, tenths)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -610,8 +621,8 @@ private fun CenterFixedPlayheadBeam(
         val capPath = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val x = size.width / 2f
-            val capHeight = 13.dp.toPx()
-            val capHalfW = 6.dp.toPx()
+            val capHeight = 16.dp.toPx()
+            val capHalfW = 5.dp.toPx()
             val red = EditorStudioTokens.PlayheadRed
 
             drawLine(
@@ -627,21 +638,33 @@ private fun CenterFixedPlayheadBeam(
                 strokeWidth = 1.75.dp.toPx(),
             )
             capPath.rewind()
-            capPath.moveTo(x - capHalfW, 0.5.dp.toPx())
-            capPath.lineTo(x + capHalfW, 0.5.dp.toPx())
-            capPath.lineTo(x + capHalfW, capHeight * 0.58f)
-            capPath.lineTo(x, capHeight)
-            capPath.lineTo(x - capHalfW, capHeight * 0.58f)
+            capPath.moveTo(x - capHalfW, capHeight - 4.dp.toPx())
+            capPath.lineTo(x + capHalfW, capHeight - 4.dp.toPx())
+            capPath.lineTo(x, capHeight + 3.dp.toPx())
             capPath.close()
             drawPath(path = capPath, color = red)
         }
-        // Generous clickable hit target over the playhead cap to mark/unmark this timestamp.
+        // Live timestamp pill right on the playhead cap; tapping toggles a beat marker.
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .size(width = 34.dp, height = 24.dp)
-                .clickable(onClick = onToggleMarker),
-        )
+                .padding(top = 1.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(EditorStudioTokens.PlayheadRed.copy(alpha = 0.94f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                .clickable(onClick = onToggleMarker)
+                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stampText,
+                color = Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

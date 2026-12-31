@@ -2,6 +2,7 @@ package com.projectmediapro.app.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,12 +68,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.projectmediapro.core.designsystem.theme.MediaProMotionEasing
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.videoClips
@@ -498,7 +502,9 @@ private fun RadialMainWheel(
                 modifier = Modifier.offset(y = quadrantOffset),
             )
 
-            // Center: Project Actions Menu
+            // Center: Project Actions Menu (spins smoothly on click)
+            val centerSpin = remember { Animatable(0f) }
+            val spinScope = rememberCoroutineScope()
             Box(
                 modifier = Modifier
                     .size(centerDiameter)
@@ -522,7 +528,17 @@ private fun RadialMainWheel(
                     .clickable(
                         enabled = enabled,
                         role = Role.Button,
-                        onClick = onCenterClick,
+                        onClick = {
+                            spinScope.launch {
+                                val startDeg = centerSpin.value % 360f
+                                centerSpin.snapTo(startDeg)
+                                centerSpin.animateTo(
+                                    targetValue = startDeg + 360f,
+                                    animationSpec = tween(durationMillis = 360),
+                                )
+                            }
+                            onCenterClick()
+                        },
                     )
                     .semantics { contentDescription = "Project menu actions" },
                 contentAlignment = Alignment.Center,
@@ -532,7 +548,9 @@ private fun RadialMainWheel(
                         imageVector = Icons.Rounded.Apps,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(if (compactWheel) 20.dp else 24.dp),
+                        modifier = Modifier
+                            .size(if (compactWheel) 20.dp else 24.dp)
+                            .rotate(centerSpin.value),
                     )
                     if (!compactWheel) {
                         Text(

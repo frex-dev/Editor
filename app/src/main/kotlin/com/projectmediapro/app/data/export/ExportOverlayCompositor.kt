@@ -37,6 +37,7 @@ import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TextAlignment
 import com.projectmediapro.core.model.TextFontFamily
+import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
@@ -883,13 +884,15 @@ class ExportOverlayCompositor(
         if (abs(totalTextRotation) > 0.01f) {
             canvas.rotate(totalTextRotation, cx, cy)
         }
-        if (abs(resolved.scale - 1f) > 0.005f) {
-            canvas.scale(resolved.scale, resolved.scale, cx, cy)
+        val totalScaleX = resolved.scale * (style?.scaleX ?: 1f)
+        val totalScaleY = resolved.scale * (style?.scaleY ?: 1f)
+        if (abs(totalScaleX - 1f) > 0.005f || abs(totalScaleY - 1f) > 0.005f) {
+            canvas.scale(totalScaleX, totalScaleY, cx, cy)
         }
 
         if (style?.hasBackground == true) {
-            val padX = 12f * scaleFactor
-            val padY = 8f * scaleFactor
+            val padX = (style.backgroundPaddingHFraction * safeW).coerceIn(4f * scaleFactor, 96f * scaleFactor)
+            val padY = (style.backgroundPaddingVFraction * safeW).coerceIn(2f * scaleFactor, 72f * scaleFactor)
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = style.backgroundColorArgb.toInt()
                 alpha = ((Color.alpha(style.backgroundColorArgb.toInt()) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
@@ -927,22 +930,77 @@ class ExportOverlayCompositor(
             return
         }
 
+        // 1. 3D Text extrusion layers
+        if (style?.is3dEnabled == true) {
+            val steps = style.depth3d.roundToInt().coerceIn(1, 16)
+            val rad = Math.toRadians(style.angle3dDegrees.toDouble())
+            val dxStep = (kotlin.math.cos(rad) * scaleFactor * 0.9f).toFloat()
+            val dyStep = (kotlin.math.sin(rad) * scaleFactor * 0.9f).toFloat()
+            val extrudePaint = TextPaint(clipTextPaint).apply {
+                color = style.color3dArgb.toInt()
+            }
+            val extrudeLayout = StaticLayout.Builder.obtain(content, 0, content.length, extrudePaint, maxLayoutW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .build()
+            for (step in steps downTo 1) {
+                val factor = (0.95f - (step.toFloat() / (steps + 3)) * 0.35f).coerceIn(0.4f, 1f)
+                extrudePaint.alpha = ((Color.alpha(style.color3dArgb.toInt()) / 255f) * alphaInt * factor).roundToInt().coerceIn(0, 255)
+                canvas.save()
+                canvas.translate(left + dxStep * step, top + dyStep * step)
+                extrudeLayout.draw(canvas)
+                canvas.restore()
+            }
+        }
+
+        // 2. Outer Glow pass
+        if (style?.outerGlowEnabled == true && style.outerGlowStrength > 0.01f) {
+            val glowArgb = style.outerGlowColorArgb.toInt()
+            val glowAlpha = ((Color.alpha(glowArgb) / 255f) * alphaInt * style.outerGlowStrength.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
+            val glowColorWithAlpha = Color.argb(glowAlpha, Color.red(glowArgb), Color.green(glowArgb), Color.blue(glowArgb))
+            val glowPaint = TextPaint(clipTextPaint).apply {
+                color = glowColorWithAlpha
+                setShadowLayer((style.outerGlowRadius * scaleFactor).coerceAtLeast(1f), 0f, 0f, glowColorWithAlpha)
+            }
+            val glowLayout = StaticLayout.Builder.obtain(content, 0, content.length, glowPaint, maxLayoutW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .build()
+            canvas.save()
+            canvas.translate(left, top)
+            glowLayout.draw(canvas)
+            canvas.restore()
+        }
+
+        // 3. Custom Shadow pass (default translucent shadow color)
         if (style?.hasShadow != false) {
+            val sArgb = style?.shadowColorArgb?.toInt() ?: TextOverlayStyle.COLOR_SHADOW_TRANSLUCENT.toInt()
+            val sAlpha = ((Color.alpha(sArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
+            val sColorWithAlpha = Color.argb(sAlpha, Color.red(sArgb), Color.green(sArgb), Color.blue(sArgb))
             clipShadowPaint.typeface = resolvedTypeface
             clipShadowPaint.textSize = textSizePx
             clipShadowPaint.letterSpacing = style?.letterSpacingEm ?: 0f
-            clipShadowPaint.alpha = (alphaInt * 0.72f).roundToInt().coerceIn(0, 255)
+            clipShadowPaint.color = sColorWithAlpha
+            val blurPx = ((style?.shadowBlurRadius ?: TextOverlayStyle.DEFAULT_SHADOW_BLUR_RADIUS) * scaleFactor).coerceAtLeast(0f)
+            if (blurPx > 0.5f) {
+                clipShadowPaint.setShadowLayer(blurPx, 0f, 0f, sColorWithAlpha)
+            } else {
+                clipShadowPaint.clearShadowLayer()
+            }
             val shadowLayout = StaticLayout.Builder.obtain(content, 0, content.length, clipShadowPaint, maxLayoutW)
                 .setAlignment(layoutAlign)
                 .setIncludePad(false)
                 .build()
-            val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
+            val sx = (style?.shadowOffsetX ?: TextOverlayStyle.DEFAULT_SHADOW_OFFSET) * scaleFactor
+            val sy = (style?.shadowOffsetY ?: TextOverlayStyle.DEFAULT_SHADOW_OFFSET) * scaleFactor
             canvas.save()
-            canvas.translate(left + shadowOff, top + shadowOff)
+            canvas.translate(left + sx, top + sy)
             shadowLayout.draw(canvas)
             canvas.restore()
+            clipShadowPaint.clearShadowLayer()
         }
 
+        // 4. Border / Stroke pass (default 0 = no border)
         val strokePx = (style?.strokeWidthFraction ?: 0f) * textSizePx
         if (strokePx > 0.5f && style != null) {
             val strokePaint = TextPaint(clipTextPaint).apply {
@@ -963,10 +1021,33 @@ class ExportOverlayCompositor(
             canvas.restore()
         }
 
+        // 5. Main fill
         canvas.save()
         canvas.translate(left, top)
         layout.draw(canvas)
         canvas.restore()
+
+        // 6. Inner Glow highlight pass
+        if (style?.innerGlowEnabled == true && style.innerGlowStrength > 0.01f) {
+            val igArgb = style.innerGlowColorArgb.toInt()
+            val igAlpha = ((Color.alpha(igArgb) / 255f) * alphaInt * style.innerGlowStrength.coerceIn(0f, 1f) * 0.6f).roundToInt().coerceIn(0, 255)
+            val igColor = Color.argb(igAlpha, Color.red(igArgb), Color.green(igArgb), Color.blue(igArgb))
+            val innerPaint = TextPaint(clipTextPaint).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = (style.innerGlowRadius * 0.25f * scaleFactor).coerceIn(1f, textSizePx * 0.14f)
+                strokeJoin = Paint.Join.ROUND
+                color = igColor
+                setShadowLayer((style.innerGlowRadius * 0.5f * scaleFactor).coerceAtLeast(1f), 0f, 0f, igColor)
+            }
+            val innerLayout = StaticLayout.Builder.obtain(content, 0, content.length, innerPaint, maxLayoutW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .build()
+            canvas.save()
+            canvas.translate(left, top)
+            innerLayout.draw(canvas)
+            canvas.restore()
+        }
         canvas.restore()
     }
 

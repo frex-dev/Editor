@@ -122,7 +122,7 @@ class EditorMediaCoordinator(
                     )
                     val outcome = store.transition(
                         preferredSelectedClipId = newClipId,
-                        resetHistoryOnSave = true,
+                        undoable = true,
                         allowBusy = true,
                     ) { project ->
                         VideoTrackEngine.appendClip(project, clip, newTrackId)
@@ -182,7 +182,7 @@ class EditorMediaCoordinator(
             )
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
-                resetHistoryOnSave = true,
+                undoable = true,
                 allowBusy = true,
             ) { project ->
                 VideoTrackEngine.appendClip(project, clip, newTrackId)
@@ -245,7 +245,7 @@ class EditorMediaCoordinator(
             val newTrackId = idProvider()
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
-                resetHistoryOnSave = true,
+                undoable = true,
                 allowBusy = true,
             ) { project ->
                 AudioTrackEngine.addMusicClip(
@@ -285,7 +285,7 @@ class EditorMediaCoordinator(
             val newTrackId = idProvider()
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
-                resetHistoryOnSave = true,
+                undoable = true,
                 allowBusy = true,
             ) { project ->
                 if (imported.isVideo) {
@@ -377,7 +377,7 @@ class EditorMediaCoordinator(
             val safeName = displayName.trim().ifEmpty { "Flora Asset" }
             val outcome = store.transition(
                 preferredSelectedClipId = newClipId,
-                resetHistoryOnSave = true,
+                undoable = true,
                 allowBusy = true,
             ) { project ->
                 if (asOverlay) {
@@ -511,7 +511,7 @@ class EditorMediaCoordinator(
             importedPath = imported.relativePath
             val outcome = store.transition(
                 preferredSelectedClipId = clipId,
-                resetHistoryOnSave = true,
+                undoable = true,
                 allowBusy = true,
             ) { project ->
                 VideoTrackEngine.replaceClipMedia(

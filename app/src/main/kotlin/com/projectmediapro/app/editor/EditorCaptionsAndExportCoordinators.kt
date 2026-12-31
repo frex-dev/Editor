@@ -902,8 +902,13 @@ class EditorExportCoordinator(
             throw cancelled
         } catch (failure: VideoExportException) {
             if (activeExportRunId.get() == runId) {
+                val detail = failure.message?.trim()?.takeIf { it.isNotEmpty() }
                 store.updateLoaded {
-                    it.copy(export = ExportUiState.Idle, error = mapExportError(failure.reason))
+                    it.copy(
+                        export = ExportUiState.Idle,
+                        error = mapExportError(failure.reason),
+                        errorDetail = detail,
+                    )
                 }
             }
         } catch (ignored: Exception) {

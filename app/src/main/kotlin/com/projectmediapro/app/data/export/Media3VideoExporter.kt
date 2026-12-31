@@ -12,6 +12,7 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
 import androidx.media3.effect.FrameDropEffect
@@ -22,6 +23,8 @@ import com.google.common.collect.ImmutableList
 import com.projectmediapro.core.model.CanvasBackground
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -144,27 +147,33 @@ class Media3VideoExporter(
                     primaryCompositor?.releaseHostResources()
                 }
             } catch (primaryErr: VideoExportException) {
-                val canFallback = primaryErr.reason != VideoExportException.Reason.NO_SPACE &&
-                    (spec.primaryVideoMimeType != spec.fallbackVideoMimeType || spec.enforceFrameRate || spec.videoBitrateBps > 4_000_000)
+                val canFallback = primaryErr.reason != VideoExportException.Reason.NO_SPACE
                 if (!canFallback) {
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     throw primaryErr
                 }
                 runCatching { if (outputFile.exists()) outputFile.delete() }
+                val alignedW = alignTo16(spec.width)
+                val alignedH = alignTo16(spec.height)
                 val fallbackSpec = spec.copy(
+                    width = alignedW,
+                    height = alignedH,
                     enforceFrameRate = false,
                     videoBitrateBps = spec.videoBitrateBps.coerceAtMost(4_000_000),
                     primaryVideoMimeType = spec.fallbackVideoMimeType,
                 )
                 val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, fallbackSpec, silentGapFile, captionDocument)
-                try {
+                val pass2Error: Throwable? = try {
                     runTransformer(
                         composition = fallbackComposition,
                         outputFile = outputFile,
                         spec = fallbackSpec,
                         videoMimeType = fallbackSpec.fallbackVideoMimeType,
                         onProgress = onProgress,
+                        useDefaultEncoderSettings = true,
+                        maxDelayBetweenMuxerSamplesMs = C.TIME_UNSET,
                     )
+                    null
                 } catch (cancelled: CancellationException) {
                     withContext(NonCancellable + Dispatchers.Main) {
                         kotlinx.coroutines.yield()
@@ -173,9 +182,46 @@ class Media3VideoExporter(
                     throw cancelled
                 } catch (fallbackErr: Throwable) {
                     runCatching { if (outputFile.exists()) outputFile.delete() }
-                    throw fallbackErr
+                    fallbackErr
                 } finally {
                     fallbackCompositor?.releaseHostResources()
+                }
+                if (pass2Error != null) {
+                    val pass2NoSpace = pass2Error is VideoExportException && pass2Error.reason == VideoExportException.Reason.NO_SPACE
+                    val (safeW, safeH) = scaleToShortEdge16(alignedW, alignedH, 540)
+                    val canTryPass3 = !pass2NoSpace && (safeW != alignedW || safeH != alignedH)
+                    if (!canTryPass3) {
+                        throw pass2Error
+                    }
+                    val ultraSafeSpec = fallbackSpec.copy(
+                        width = safeW,
+                        height = safeH,
+                        enforceFrameRate = false,
+                        videoBitrateBps = fallbackSpec.videoBitrateBps.coerceAtMost(2_500_000),
+                    )
+                    val (safeComposition, safeCompositor) = buildComposition(project, mediaStorage, ultraSafeSpec, silentGapFile, captionDocument)
+                    try {
+                        runTransformer(
+                            composition = safeComposition,
+                            outputFile = outputFile,
+                            spec = ultraSafeSpec,
+                            videoMimeType = ultraSafeSpec.fallbackVideoMimeType,
+                            onProgress = onProgress,
+                            useDefaultEncoderSettings = true,
+                            maxDelayBetweenMuxerSamplesMs = C.TIME_UNSET,
+                        )
+                    } catch (cancelled: CancellationException) {
+                        withContext(NonCancellable + Dispatchers.Main) {
+                            kotlinx.coroutines.yield()
+                        }
+                        runCatching { if (outputFile.exists()) outputFile.delete() }
+                        throw cancelled
+                    } catch (pass3Err: Throwable) {
+                        runCatching { if (outputFile.exists()) outputFile.delete() }
+                        throw pass3Err
+                    } finally {
+                        safeCompositor?.releaseHostResources()
+                    }
                 }
             } catch (primaryUnexpected: Throwable) {
                 if (primaryUnexpected !is CancellationException) {
@@ -248,7 +294,8 @@ class Media3VideoExporter(
         var hasAudioBearingVideoItem = false
         for (idx in resolvedVideoEntries.indices) {
             val (clip, mediaUri, clipDurMs) = resolvedVideoEntries[idx]
-            if (clip.isStillImage || clip.muted || !hasAudioTrack(mediaUri)) {
+            val clipHasAudio = !clip.isStillImage && !clip.muted && hasAudioTrack(mediaUri)
+            if (!clipHasAudio) {
                 hasAudioLessVideoItem = true
             } else {
                 hasAudioBearingVideoItem = true
@@ -263,6 +310,7 @@ class Media3VideoExporter(
                     spec = spec,
                     clipTimelineStartMs = videoCursorMs,
                     duckGainAtTimelineMs = duckGainAtTimelineMs,
+                    clipHasAudio = clipHasAudio,
                     morphAudioSeamIn = morphIn,
                     morphAudioSeamOut = morphOut,
                     deferCanvasBgToComposition = hasCompositionCanvasBg,
@@ -352,7 +400,7 @@ class Media3VideoExporter(
         }
 
         val compositionBuilder = Composition.Builder(sequences)
-        if (hasAudioLessVideoItem && hasAudioBearingVideoItem) {
+        if (hasAudioLessVideoItem && (hasAudioBearingVideoItem || sequences.size > 1)) {
             compositionBuilder.experimentalSetForceAudioTrack(true)
         }
         val memoryBudget = DeviceMemoryBudget.resolve(appContext)
@@ -636,6 +684,7 @@ class Media3VideoExporter(
         spec: ExportSpec,
         clipTimelineStartMs: Long,
         duckGainAtTimelineMs: ((Long) -> Float)?,
+        clipHasAudio: Boolean = true,
         morphAudioSeamIn: Boolean = false,
         morphAudioSeamOut: Boolean = false,
         deferCanvasBgToComposition: Boolean = false,
@@ -646,7 +695,9 @@ class Media3VideoExporter(
         val speed = TimelineSanitizer.effectiveSpeed(clip)
 
         val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
-        if (!clip.isStillImage && trimEnd > trimStart) {
+        val hasStartTrim = trimStart > 0L
+        val hasEndTrim = clip.sourceDurationMs > 0L && trimEnd < clip.sourceDurationMs - 50L
+        if (!clip.isStillImage && trimEnd > trimStart && (hasStartTrim || hasEndTrim)) {
             mediaItemBuilder.setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(trimStart)
@@ -668,7 +719,7 @@ class Media3VideoExporter(
                 constantSpeedProvider(speed)
             }
             val speedPair = Effects.createExperimentalSpeedChangingEffect(provider)
-            if (!clip.muted) {
+            if (clipHasAudio) {
                 audioProcessors.add(speedPair.first)
             }
             videoEffects.add(speedPair.second)
@@ -720,7 +771,7 @@ class Media3VideoExporter(
             )
         }
 
-        if (!clip.isStillImage && !clip.muted) {
+        if (clipHasAudio) {
             val baseDsp = EditorPlaybackMapper.toAudioDspConfig(clip, durMs)
             val effectiveDsp = if (morphAudioSeamIn || morphAudioSeamOut) {
                 baseDsp.copy(
@@ -741,7 +792,7 @@ class Media3VideoExporter(
 
         val builder = EditedMediaItem.Builder(mediaItemBuilder.build())
             .setEffects(Effects(audioProcessors, videoEffects))
-            .setRemoveAudio(clip.isStillImage || clip.muted)
+            .setRemoveAudio(!clipHasAudio)
 
         if (clip.isStillImage) {
             builder.setDurationUs(durMs.coerceAtLeast(1L) * 1_000L)
@@ -1026,20 +1077,24 @@ class Media3VideoExporter(
         spec: ExportSpec,
         videoMimeType: String,
         onProgress: (Int) -> Unit,
+        useDefaultEncoderSettings: Boolean = false,
+        maxDelayBetweenMuxerSamplesMs: Long = 60_000L,
     ): Unit = withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine<Unit> { cont ->
             val mainHandler = Handler(Looper.getMainLooper())
             val progressHolder = ProgressHolder()
             val finished = AtomicBoolean(false)
 
-            val encoderFactory = DefaultEncoderFactory.Builder(appContext)
-                .setRequestedVideoEncoderSettings(
+            val encoderFactoryBuilder = DefaultEncoderFactory.Builder(appContext)
+                .setEnableFallback(true)
+            if (!useDefaultEncoderSettings) {
+                encoderFactoryBuilder.setRequestedVideoEncoderSettings(
                     VideoEncoderSettings.Builder()
                         .setBitrate(spec.videoBitrateBps)
                         .build(),
                 )
-                .setEnableFallback(true)
-                .build()
+            }
+            val encoderFactory = encoderFactoryBuilder.build()
 
             val listener = object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -1059,10 +1114,13 @@ class Media3VideoExporter(
                     if (!finished.compareAndSet(false, true)) return
                     mainHandler.removeCallbacksAndMessages(null)
                     if (cont.isActive) {
+                        val codeName = exportException.errorCodeName
+                        val rawMsg = exportException.message.orEmpty()
+                        val detail = if (rawMsg.isNotBlank()) "$codeName: $rawMsg" else codeName
                         cont.resumeWithException(
                             VideoExportException(
                                 reason = mapExportExceptionReason(exportException),
-                                message = exportException.message,
+                                message = detail,
                                 cause = exportException,
                             ),
                         )
@@ -1070,10 +1128,21 @@ class Media3VideoExporter(
                 }
             }
 
+            val decoderFactory = DefaultDecoderFactory.Builder(appContext)
+                .setEnableDecoderFallback(true)
+                .build()
+            val assetLoaderFactory = DefaultAssetLoaderFactory(
+                appContext,
+                decoderFactory,
+                Clock.DEFAULT,
+            )
+
             val transformer = Transformer.Builder(appContext)
+                .setAssetLoaderFactory(assetLoaderFactory)
                 .setVideoMimeType(videoMimeType)
                 .setAudioMimeType(spec.audioMimeType)
                 .setEncoderFactory(encoderFactory)
+                .setMaxDelayBetweenMuxerSamplesMs(maxDelayBetweenMuxerSamplesMs)
                 .addListener(listener)
                 .build()
 
@@ -1135,6 +1204,20 @@ class Media3VideoExporter(
                 VideoExportException.Reason.UNSUPPORTED
             else -> VideoExportException.Reason.FAILED
         }
+    }
+
+    private fun alignTo16(px: Int): Int {
+        val aligned = ((px + 8) / 16) * 16
+        return aligned.coerceAtLeast(16)
+    }
+
+    private fun scaleToShortEdge16(width: Int, height: Int, maxShortEdge: Int): Pair<Int, Int> {
+        val shortEdge = minOf(width, height).coerceAtLeast(16)
+        if (shortEdge <= maxShortEdge) return alignTo16(width) to alignTo16(height)
+        val ratio = maxShortEdge.toFloat() / shortEdge.toFloat()
+        val newW = alignTo16((width * ratio).toInt())
+        val newH = alignTo16((height * ratio).toInt())
+        return newW to newH
     }
 
     private companion object {

@@ -91,6 +91,8 @@ import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.TextAlignment
+import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.VideoFilterPreset
 import java.util.Locale
@@ -123,6 +125,14 @@ enum class ContextualSubpage(val title: String) {
     SHAPE_BORDER("Border"),
     SHAPE_GLOW("Glow"),
     SHAPE_SHADOW("Shadow"),
+    TEXT_COLOR("Text Color"),
+    TEXT_SHADOW("Shadow"),
+    TEXT_BACKGROUND("Background"),
+    TEXT_TRANSFORM("Transform"),
+    TEXT_BORDER("Border"),
+    TEXT_GLOW("Glow"),
+    TEXT_ALIGNMENT("Alignment"),
+    TEXT_3D("3D Text"),
 }
 
 /**
@@ -689,10 +699,12 @@ internal fun ContextualAnimationSubpage(
     val initial = remember(clip.id, clip.animation) {
         (clip.animation ?: ClipAnimationConfig()).sanitized(clipDurMs)
     }
-    var tab by remember(clip.id) { mutableIntStateOf(0) } // 0=In, 1=On, 2=Out
+    var tab by remember(clip.id) { mutableIntStateOf(0) } // 0=In, 1=Overall, 2=Out
     var inPreset by remember(clip.id) { mutableStateOf(initial.inPreset) }
     var inDurMs by remember(clip.id) { mutableFloatStateOf(initial.inDurationMs.toFloat()) }
     var loopPreset by remember(clip.id) { mutableStateOf(initial.loopPreset) }
+    var loopSpeed by remember(clip.id) { mutableFloatStateOf(initial.loopSpeed) }
+    var loopIntensity by remember(clip.id) { mutableFloatStateOf(initial.loopIntensity) }
     var outPreset by remember(clip.id) { mutableStateOf(initial.outPreset) }
     var outDurMs by remember(clip.id) { mutableFloatStateOf(initial.outDurationMs.toFloat()) }
 
@@ -703,39 +715,35 @@ internal fun ContextualAnimationSubpage(
             outPreset = outPreset,
             outDurationMs = outDurMs.toLong(),
             loopPreset = loopPreset,
-            loopSpeed = initial.loopSpeed,
-            loopIntensity = initial.loopIntensity,
+            loopSpeed = loopSpeed,
+            loopIntensity = loopIntensity,
         ).sanitized(clipDurMs)
         onEvent(EditorEvent.ApplyClipAnimation(if (next.isIdentity) null else next))
     }
 
-    // Auto-playing looping preview clock for the selected animation
+    // Auto-playing combined preview demonstrating all active In + Overall + Out animations together
+    val previewSpanMs = (inDurMs.toLong().coerceAtLeast(300L) + outDurMs.toLong().coerceAtLeast(300L) + 1_200L)
+        .coerceIn(1_800L, 4_000L)
     var previewElapsedMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(tab, inPreset, inDurMs, loopPreset, outPreset, outDurMs) {
+    LaunchedEffect(inPreset, inDurMs, loopPreset, loopSpeed, loopIntensity, outPreset, outDurMs) {
         var startNs = 0L
-        val cycleMs = when (tab) {
-            0 -> (inDurMs.toLong().coerceAtLeast(250L) + 450L)
-            2 -> (outDurMs.toLong().coerceAtLeast(250L) + 450L)
-            else -> 1_600L
-        }
         while (true) {
             withFrameNanos { ns ->
                 if (startNs == 0L) startNs = ns
-                previewElapsedMs = ((ns - startNs) / 1_000_000L) % cycleMs
+                previewElapsedMs = ((ns - startNs) / 1_000_000L) % previewSpanMs
             }
         }
     }
 
-    val previewConfig = when (tab) {
-        0 -> ClipAnimationConfig(inPreset = inPreset, inDurationMs = inDurMs.toLong().coerceAtLeast(150L))
-        2 -> ClipAnimationConfig(outPreset = outPreset, outDurationMs = outDurMs.toLong().coerceAtLeast(150L))
-        else -> ClipAnimationConfig(loopPreset = loopPreset, loopSpeed = 1.2f, loopIntensity = 0.75f)
-    }
-    val previewSpanMs = when (tab) {
-        0 -> inDurMs.toLong().coerceAtLeast(250L) + 400L
-        2 -> outDurMs.toLong().coerceAtLeast(250L) + 400L
-        else -> 1_600L
-    }
+    val previewConfig = ClipAnimationConfig(
+        inPreset = inPreset,
+        inDurationMs = inDurMs.toLong().coerceAtLeast(150L),
+        loopPreset = loopPreset,
+        loopSpeed = loopSpeed,
+        loopIntensity = loopIntensity,
+        outPreset = outPreset,
+        outDurationMs = outDurMs.toLong().coerceAtLeast(150L),
+    ).sanitized(previewSpanMs)
     val eval = ClipAnimationEvaluator.evaluate(previewConfig, previewElapsedMs.coerceAtMost(previewSpanMs), previewSpanMs)
 
     Column(
@@ -745,7 +753,7 @@ internal fun ContextualAnimationSubpage(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Live looping animation preview box
+        // Live looping combined animation preview box
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -757,7 +765,7 @@ internal fun ContextualAnimationSubpage(
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 52.dp, height = 28.dp)
+                    .size(width = 56.dp, height = 28.dp)
                     .graphicsLayer {
                         scaleX = eval.scale
                         scaleY = eval.scale
@@ -774,21 +782,58 @@ internal fun ContextualAnimationSubpage(
             }
         }
 
-        // In / On / Out tabs
+        // 3 main animation type buttons — all 3 can be active simultaneously
+        val typeTabs = listOf(
+            Triple("In Anim", inPreset != ClipInAnimation.NONE, 0),
+            Triple("Overall", loopPreset != ClipLoopAnimation.NONE, 1),
+            Triple("Out Anim", outPreset != ClipOutAnimation.NONE, 2),
+        )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("In", "On", "Out").forEachIndexed { idx, label ->
+            typeTabs.forEach { (label, active, idx) ->
                 val sel = tab == idx
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (sel) EditorStudioTokens.TrackVoice.copy(alpha = 0.25f) else EditorStudioTokens.ChromeElevated)
-                        .border(1.dp, if (sel) EditorStudioTokens.TrackVoice else EditorStudioTokens.Hairline, RoundedCornerShape(5.dp))
-                        .clickable { tab = idx },
-                    contentAlignment = Alignment.Center,
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            when {
+                                sel -> EditorStudioTokens.TrackVoice.copy(alpha = 0.28f)
+                                active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.14f)
+                                else -> EditorStudioTokens.ChromeElevated
+                            },
+                        )
+                        .border(
+                            1.dp,
+                            when {
+                                sel -> EditorStudioTokens.TrackVoice
+                                active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.65f)
+                                else -> EditorStudioTokens.Hairline
+                            },
+                            RoundedCornerShape(6.dp),
+                        )
+                        .clickable { tab = idx }
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(label, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = if (sel) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary)
+                    if (active) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(EditorStudioTokens.AccentConfirmGreen),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                    Text(
+                        text = label,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (sel || active) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -797,7 +842,7 @@ internal fun ContextualAnimationSubpage(
             0 -> {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(92.dp),
+                    modifier = Modifier.fillMaxWidth().height(98.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -809,14 +854,14 @@ internal fun ContextualAnimationSubpage(
                         ) { inPreset = preset; push() }
                     }
                 }
-                CompactMenuSlider("Duration", String.format(Locale.US, "%.1fs", inDurMs / 1000f), inDurMs, 100f..2500f) {
+                CompactMenuSlider("In Duration", String.format(Locale.US, "%.1fs", inDurMs / 1000f), inDurMs, 100f..2500f) {
                     inDurMs = it; push()
                 }
             }
             1 -> {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(112.dp),
+                    modifier = Modifier.fillMaxWidth().height(98.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -828,11 +873,17 @@ internal fun ContextualAnimationSubpage(
                         ) { loopPreset = preset; push() }
                     }
                 }
+                CompactMenuSlider("Speed", String.format(Locale.US, "%.1fx", loopSpeed), loopSpeed, 0.25f..3.0f) {
+                    loopSpeed = it; push()
+                }
+                CompactMenuSlider("Strength", "${(loopIntensity * 100f).roundToInt()}%", loopIntensity, 0.1f..1.5f) {
+                    loopIntensity = it; push()
+                }
             }
             else -> {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(92.dp),
+                    modifier = Modifier.fillMaxWidth().height(98.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -844,7 +895,7 @@ internal fun ContextualAnimationSubpage(
                         ) { outPreset = preset; push() }
                     }
                 }
-                CompactMenuSlider("Duration", String.format(Locale.US, "%.1fs", outDurMs / 1000f), outDurMs, 100f..2500f) {
+                CompactMenuSlider("Out Duration", String.format(Locale.US, "%.1fs", outDurMs / 1000f), outDurMs, 100f..2500f) {
                     outDurMs = it; push()
                 }
             }
@@ -2010,5 +2061,544 @@ private fun MiniPresetChip(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+
+// =================================================================================================
+// TEXT LAYER CONTEXTUAL SUBPAGES
+// =================================================================================================
+
+private val TEXT_SWATCH_PALETTE = listOf(
+    0xFFFFFFFFL, 0xFF000000L, 0xFFFACC15L, 0xFF38BDF8L, 0xFFFB7185L,
+    0xFF34D399L, 0xFFA78BFAL, 0xFFFB923CL, 0xFFEF4444L,
+)
+
+@Composable
+private fun TextColorSwatchGrid(
+    selectedArgb: Long,
+    title: String,
+    onColorChange: (Long) -> Unit,
+    extraSwatches: List<Long> = emptyList(),
+) {
+    var showWheel by remember { mutableStateOf(false) }
+    val swatches = remember(extraSwatches) { (extraSwatches + TEXT_SWATCH_PALETTE).distinct() }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        StudioCustomColorButton(
+            selectedArgb = selectedArgb,
+            onClick = { showWheel = true },
+            size = 28.dp,
+        )
+        Text("Custom Color", fontSize = 10.sp, color = EditorStudioTokens.TextSecondary)
+    }
+    swatches.chunked(3).forEach { row ->
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            row.forEach { argb ->
+                val sel = selectedArgb == argb
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(argb.toInt()))
+                        .border(
+                            width = if (sel) 2.dp else 1.dp,
+                            color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .clickable { onColorChange(argb) },
+                )
+            }
+            repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+        }
+    }
+    if (showWheel) {
+        StudioColorWheelDialog(
+            title = title,
+            initialArgb = selectedArgb,
+            onDismiss = { showWheel = false },
+            onColorSelected = { argb ->
+                showWheel = false
+                onColorChange(argb)
+            },
+        )
+    }
+}
+
+private fun applyTextStyle(clip: Clip, onEvent: (EditorEvent) -> Unit, transform: (TextOverlayStyle) -> TextOverlayStyle) {
+    val current = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    val updated = transform(current).sanitized()
+    onEvent(EditorEvent.ApplyText(clip.textContent.orEmpty(), updated, clipId = clip.id))
+}
+
+@Composable
+internal fun ContextualTextColorSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        TextColorSwatchGrid(
+            selectedArgb = style.textColorArgb,
+            title = "Text Color",
+            onColorChange = { argb -> applyTextStyle(clip, onEvent) { it.copy(textColorArgb = argb) } },
+        )
+    }
+}
+
+@Composable
+internal fun ContextualTextShadowSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var enabled by remember(clip.id, style.hasShadow) { mutableStateOf(style.hasShadow) }
+    var colorArgb by remember(clip.id, style.shadowColorArgb) { mutableLongStateOf(style.shadowColorArgb) }
+    var blur by remember(clip.id, style.shadowBlurRadius) { mutableFloatStateOf(style.shadowBlurRadius) }
+    var offsetX by remember(clip.id, style.shadowOffsetX) { mutableFloatStateOf(style.shadowOffsetX) }
+    var offsetY by remember(clip.id, style.shadowOffsetY) { mutableFloatStateOf(style.shadowOffsetY) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                hasShadow = enabled,
+                shadowColorArgb = colorArgb,
+                shadowBlurRadius = blur,
+                shadowOffsetX = offsetX,
+                shadowOffsetY = offsetY,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Enable Shadow", fontSize = 11.sp, color = EditorStudioTokens.TextPrimary)
+            Switch(checked = enabled, onCheckedChange = { enabled = it; push() })
+        }
+        if (enabled) {
+            TextColorSwatchGrid(
+                selectedArgb = colorArgb,
+                title = "Shadow Color",
+                extraSwatches = listOf(TextOverlayStyle.COLOR_SHADOW_TRANSLUCENT, 0xCC000000L, 0x8038BDF8L),
+                onColorChange = { argb -> colorArgb = argb; push() },
+            )
+            CompactMenuSlider("Blur", "${blur.roundToInt()} px", blur, 0f..24f) { blur = it; push() }
+            CompactMenuSlider("Offset X", "${offsetX.roundToInt()} px", offsetX, -16f..16f) { offsetX = it; push() }
+            CompactMenuSlider("Offset Y", "${offsetY.roundToInt()} px", offsetY, -16f..16f) { offsetY = it; push() }
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTextBackgroundSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var enabled by remember(clip.id, style.hasBackground) { mutableStateOf(style.hasBackground) }
+    var bgColor by remember(clip.id, style.backgroundColorArgb) { mutableLongStateOf(style.backgroundColorArgb) }
+    var bgWidth by remember(clip.id, style.backgroundPaddingHFraction) { mutableFloatStateOf(style.backgroundPaddingHFraction) }
+    var bgHeight by remember(clip.id, style.backgroundPaddingVFraction) { mutableFloatStateOf(style.backgroundPaddingVFraction) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                hasBackground = enabled,
+                backgroundColorArgb = bgColor,
+                backgroundPaddingHFraction = bgWidth,
+                backgroundPaddingVFraction = bgHeight,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Enable Background", fontSize = 11.sp, color = EditorStudioTokens.TextPrimary)
+            Switch(checked = enabled, onCheckedChange = { enabled = it; push() })
+        }
+        if (enabled) {
+            TextColorSwatchGrid(
+                selectedArgb = bgColor,
+                title = "Background Color",
+                extraSwatches = listOf(TextOverlayStyle.COLOR_BG_DARK_GLASS, 0x99000000L, 0xCC1E293BL),
+                onColorChange = { argb -> bgColor = argb; push() },
+            )
+            CompactMenuSlider("BG Width", "${(bgWidth * 100f).roundToInt()}%", bgWidth, 0f..0.25f) { bgWidth = it; push() }
+            CompactMenuSlider("BG Height", "${(bgHeight * 100f).roundToInt()}%", bgHeight, 0f..0.18f) { bgHeight = it; push() }
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTextTransformSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var fontSize by remember(clip.id, style.textSizeFraction) { mutableFloatStateOf(style.fontSizeSp) }
+    var locked by remember(clip.id, style.aspectRatioLocked) { mutableStateOf(style.aspectRatioLocked) }
+    var scaleX by remember(clip.id, style.scaleX) { mutableFloatStateOf(style.scaleX) }
+    var scaleY by remember(clip.id, style.scaleY) { mutableFloatStateOf(style.scaleY) }
+    var rotation by remember(clip.id, clip.rotationDegrees) { mutableFloatStateOf(clip.rotationDegrees.toFloat()) }
+
+    fun pushStyle() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                textSizeFraction = (fontSize / 360f).coerceIn(
+                    TextOverlayStyle.MIN_TEXT_SIZE_FRACTION,
+                    TextOverlayStyle.MAX_TEXT_SIZE_FRACTION,
+                ),
+                aspectRatioLocked = locked,
+                scaleX = scaleX,
+                scaleY = scaleY,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CompactMenuSlider("Text Size", "${fontSize.roundToInt()} sp", fontSize, 12f..56f) {
+            fontSize = it; pushStyle()
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (locked) "Aspect Ratio: Locked" else "Aspect Ratio: Unlocked",
+                fontSize = 10.5.sp,
+                color = EditorStudioTokens.TextPrimary,
+            )
+            Switch(
+                checked = locked,
+                onCheckedChange = { nowLocked ->
+                    locked = nowLocked
+                    if (nowLocked) {
+                        val avg = (scaleX + scaleY) / 2f
+                        scaleX = avg
+                        scaleY = avg
+                    }
+                    pushStyle()
+                },
+            )
+        }
+        if (locked) {
+            CompactMenuSlider("Scale", "${(scaleX * 100f).roundToInt()}%", scaleX, 0.25f..3.0f) {
+                scaleX = it; scaleY = it; pushStyle()
+            }
+        } else {
+            CompactMenuSlider("Width Scale", "${(scaleX * 100f).roundToInt()}%", scaleX, 0.25f..3.0f) {
+                scaleX = it; pushStyle()
+            }
+            CompactMenuSlider("Height Scale", "${(scaleY * 100f).roundToInt()}%", scaleY, 0.25f..3.0f) {
+                scaleY = it; pushStyle()
+            }
+        }
+        CompactMenuSlider("Rotate", "${rotation.roundToInt()}°", rotation, -180f..180f) { deg ->
+            rotation = deg
+            onEvent(
+                EditorEvent.ApplyTextPosition(
+                    centerX = clip.overlayCenterX,
+                    centerY = clip.overlayCenterY,
+                    widthFraction = clip.overlayWidthFraction,
+                    rotationDegrees = deg.roundToInt(),
+                ),
+            )
+        }
+        MiniPresetChip(label = "Reset Transform", selected = false, accent = EditorStudioTokens.TextSecondary) {
+            fontSize = TextOverlayStyle.DEFAULT_TEXT_SIZE_FRACTION * 360f
+            locked = true
+            scaleX = 1f
+            scaleY = 1f
+            rotation = 0f
+            pushStyle()
+            onEvent(
+                EditorEvent.ApplyTextPosition(
+                    centerX = 0.5f,
+                    centerY = 0.5f,
+                    widthFraction = clip.overlayWidthFraction,
+                    rotationDegrees = 0,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTextBorderSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var strokeFrac by remember(clip.id, style.strokeWidthFraction) { mutableFloatStateOf(style.strokeWidthFraction) }
+    var strokeColor by remember(clip.id, style.strokeColorArgb) { mutableLongStateOf(style.strokeColorArgb) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                strokeWidthFraction = strokeFrac,
+                strokeColorArgb = strokeColor,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CompactMenuSlider("Border Width", "${(strokeFrac * 100f).roundToInt()}%", strokeFrac, 0f..0.22f) {
+            strokeFrac = it; push()
+        }
+        if (strokeFrac > 0.001f) {
+            TextColorSwatchGrid(
+                selectedArgb = strokeColor,
+                title = "Border Color",
+                onColorChange = { argb -> strokeColor = argb; push() },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTextGlowSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var tab by remember(clip.id) { mutableIntStateOf(0) } // 0=Outer Glow, 1=Inner Glow
+    var outerOn by remember(clip.id, style.outerGlowEnabled) { mutableStateOf(style.outerGlowEnabled) }
+    var outerColor by remember(clip.id, style.outerGlowColorArgb) { mutableLongStateOf(style.outerGlowColorArgb) }
+    var outerRadius by remember(clip.id, style.outerGlowRadius) { mutableFloatStateOf(style.outerGlowRadius) }
+    var outerStrength by remember(clip.id, style.outerGlowStrength) { mutableFloatStateOf(style.outerGlowStrength) }
+
+    var innerOn by remember(clip.id, style.innerGlowEnabled) { mutableStateOf(style.innerGlowEnabled) }
+    var innerColor by remember(clip.id, style.innerGlowColorArgb) { mutableLongStateOf(style.innerGlowColorArgb) }
+    var innerRadius by remember(clip.id, style.innerGlowRadius) { mutableFloatStateOf(style.innerGlowRadius) }
+    var innerStrength by remember(clip.id, style.innerGlowStrength) { mutableFloatStateOf(style.innerGlowStrength) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                outerGlowEnabled = outerOn,
+                outerGlowColorArgb = outerColor,
+                outerGlowRadius = outerRadius,
+                outerGlowStrength = outerStrength,
+                innerGlowEnabled = innerOn,
+                innerGlowColorArgb = innerColor,
+                innerGlowRadius = innerRadius,
+                innerGlowStrength = innerStrength,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("Outer Glow" to outerOn, "Inner Glow" to innerOn).forEachIndexed { idx, (lbl, active) ->
+                val sel = tab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (sel) EditorStudioTokens.SelectionGold.copy(alpha = 0.24f) else EditorStudioTokens.ChromeElevated)
+                        .border(
+                            1.dp,
+                            when {
+                                sel -> EditorStudioTokens.SelectionGold
+                                active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.6f)
+                                else -> EditorStudioTokens.Hairline
+                            },
+                            RoundedCornerShape(6.dp),
+                        )
+                        .clickable { tab = idx },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(lbl, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = EditorStudioTokens.TextPrimary)
+                }
+            }
+        }
+        if (tab == 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Outer Glow", fontSize = 11.sp, color = EditorStudioTokens.TextPrimary)
+                Switch(checked = outerOn, onCheckedChange = { outerOn = it; push() })
+            }
+            if (outerOn) {
+                TextColorSwatchGrid(
+                    selectedArgb = outerColor,
+                    title = "Outer Glow Color",
+                    onColorChange = { argb -> outerColor = argb; push() },
+                )
+                CompactMenuSlider("Radius / Spread", "${outerRadius.roundToInt()} px", outerRadius, 1f..32f) {
+                    outerRadius = it; push()
+                }
+                CompactMenuSlider("Strength", "${(outerStrength * 100f).roundToInt()}%", outerStrength, 0f..1f) {
+                    outerStrength = it; push()
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Inner Glow", fontSize = 11.sp, color = EditorStudioTokens.TextPrimary)
+                Switch(checked = innerOn, onCheckedChange = { innerOn = it; push() })
+            }
+            if (innerOn) {
+                TextColorSwatchGrid(
+                    selectedArgb = innerColor,
+                    title = "Inner Glow Color",
+                    onColorChange = { argb -> innerColor = argb; push() },
+                )
+                CompactMenuSlider("Radius / Spread", "${innerRadius.roundToInt()} px", innerRadius, 1f..24f) {
+                    innerRadius = it; push()
+                }
+                CompactMenuSlider("Strength", "${(innerStrength * 100f).roundToInt()}%", innerStrength, 0f..1f) {
+                    innerStrength = it; push()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTextAlignmentSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var align by remember(clip.id, style.alignment) { mutableStateOf(style.alignment) }
+    var spacing by remember(clip.id, style.letterSpacingEm) { mutableFloatStateOf(style.letterSpacingEm) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(alignment = align, letterSpacingEm = spacing)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(
+                TextAlignment.LEFT to "Left",
+                TextAlignment.CENTER to "Center",
+                TextAlignment.RIGHT to "Right",
+            ).forEach { (mode, lbl) ->
+                Box(modifier = Modifier.weight(1f)) {
+                    MiniPresetChip(
+                        label = lbl,
+                        selected = align == mode,
+                        accent = EditorStudioTokens.TrackText,
+                    ) { align = mode; push() }
+                }
+            }
+        }
+        CompactMenuSlider("Letter Spacing", String.format(Locale.US, "%.2fem", spacing), spacing, 0f..0.25f) {
+            spacing = it; push()
+        }
+    }
+}
+
+@Composable
+internal fun ContextualText3dSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var enabled by remember(clip.id, style.is3dEnabled) { mutableStateOf(style.is3dEnabled) }
+    var depth by remember(clip.id, style.depth3d) { mutableFloatStateOf(style.depth3d) }
+    var angle by remember(clip.id, style.angle3dDegrees) { mutableFloatStateOf(style.angle3dDegrees) }
+    var color3d by remember(clip.id, style.color3dArgb) { mutableLongStateOf(style.color3dArgb) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                is3dEnabled = enabled,
+                depth3d = depth,
+                angle3dDegrees = angle,
+                color3dArgb = color3d,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Enable 3D Text", fontSize = 11.sp, color = EditorStudioTokens.TextPrimary)
+            Switch(checked = enabled, onCheckedChange = { enabled = it; push() })
+        }
+        if (enabled) {
+            CompactMenuSlider("Depth", "${depth.roundToInt()} px", depth, 1f..20f) { depth = it; push() }
+            CompactMenuSlider("Angle", "${angle.roundToInt()}°", angle, 0f..360f) { angle = it; push() }
+            TextColorSwatchGrid(
+                selectedArgb = color3d,
+                title = "3D Extrusion Color",
+                extraSwatches = listOf(TextOverlayStyle.COLOR_DEFAULT_3D, 0xFF0F172AL, 0xFF7C2D12L),
+                onColorChange = { argb -> color3d = argb; push() },
+            )
+        }
     }
 }
