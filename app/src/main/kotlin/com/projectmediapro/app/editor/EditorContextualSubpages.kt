@@ -716,9 +716,8 @@ internal fun ContextualSpeedSubpage(
         onEvent(
             EditorEvent.ApplySpeed(
                 speed = speed.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED),
-                ramp = ramp,
+                speedRamp = ramp,
                 preservePitch = clip.preservePitch,
-                isReversed = reversed,
             ),
         )
     }
@@ -1094,7 +1093,7 @@ internal fun ContextualOpacitySubpage(
                         centerX = clip.overlayCenterX,
                         centerY = clip.overlayCenterY,
                         widthFraction = clip.overlayWidthFraction,
-                        rotationDegrees = clip.rotationDegrees.toFloat(),
+                        rotationDegrees = clip.rotationDegrees,
                         style = baseStyle,
                     ),
                 )
@@ -1130,7 +1129,7 @@ internal fun ContextualBlendSubpage(
                         centerX = clip.overlayCenterX,
                         centerY = clip.overlayCenterY,
                         widthFraction = clip.overlayWidthFraction,
-                        rotationDegrees = clip.rotationDegrees.toFloat(),
+                        rotationDegrees = clip.rotationDegrees,
                         style = nextStyle,
                     ),
                 )

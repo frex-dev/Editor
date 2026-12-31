@@ -1426,31 +1426,30 @@ private data class BucketAccumulator(
  * Returns only buckets accessible to the app under scoped storage; `+ Folder` remains available
  * for pinning any additional SAF directory.
  */
+private const val COL_BUCKET_ID = "bucket_id"
+private const val COL_BUCKET_DISPLAY_NAME = "bucket_display_name"
+private const val COL_DURATION = "duration"
+
 private fun scanMediaStoreFolders(resolver: ContentResolver): List<MediaFolderEntry> {
     val buckets = LinkedHashMap<String, BucketAccumulator>()
     val sources = listOf(
-        Triple(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, MediaStore.Video.Media.BUCKET_ID),
-        Triple(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, MediaStore.Images.Media.BUCKET_ID),
+        Pair(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true),
+        Pair(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false),
     )
-    for ((collection, isVideo, bucketIdCol) in sources) {
-        val nameCol = if (isVideo) {
-            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
-        } else {
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME
-        }
+    for ((collection, isVideo) in sources) {
         val idCol = MediaStore.MediaColumns._ID
         val dateCol = MediaStore.MediaColumns.DATE_MODIFIED
         try {
             resolver.query(
                 collection,
-                arrayOf(idCol, bucketIdCol, nameCol, dateCol),
+                arrayOf(idCol, COL_BUCKET_ID, COL_BUCKET_DISPLAY_NAME, dateCol),
                 null,
                 null,
                 "$dateCol DESC",
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(idCol)
-                val bIdIdx = cursor.getColumnIndex(bucketIdCol)
-                val bNameIdx = cursor.getColumnIndex(nameCol)
+                val bIdIdx = cursor.getColumnIndex(COL_BUCKET_ID)
+                val bNameIdx = cursor.getColumnIndex(COL_BUCKET_DISPLAY_NAME)
                 if (idIdx < 0 || bIdIdx < 0 || bNameIdx < 0) return@use
                 var scanned = 0
                 while (cursor.moveToNext() && scanned < 2_500) {
@@ -1497,16 +1496,16 @@ private fun listMediaInBucket(
             arrayOf(
                 MediaStore.Video.Media._ID,
                 MediaStore.Video.Media.DISPLAY_NAME,
-                MediaStore.Video.Media.DURATION,
+                COL_DURATION,
                 MediaStore.Video.Media.DATE_MODIFIED,
             ),
-            "${MediaStore.Video.Media.BUCKET_ID} = ?",
+            "$COL_BUCKET_ID = ?",
             arrayOf(bucketId),
             "${MediaStore.Video.Media.DATE_MODIFIED} DESC",
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndex(MediaStore.Video.Media._ID)
             val nameIdx = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
-            val durIdx = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+            val durIdx = cursor.getColumnIndex(COL_DURATION)
             val dateIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
             while (cursor.moveToNext() && entries.size < 400) {
                 val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
@@ -1540,7 +1539,7 @@ private fun listMediaInBucket(
                 MediaStore.Images.Media.MIME_TYPE,
                 MediaStore.Images.Media.DATE_MODIFIED,
             ),
-            "${MediaStore.Images.Media.BUCKET_ID} = ?",
+            "$COL_BUCKET_ID = ?",
             arrayOf(bucketId),
             "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
         )?.use { cursor ->

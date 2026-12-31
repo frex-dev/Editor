@@ -616,7 +616,7 @@ private fun EditorLeftVerticalToolbar(
             DropdownMenu(
                 expanded = showCaptureMenu,
                 onDismissRequest = { showCaptureMenu = false },
-                containerColor = EditorStudioTokens.ChromeElevated,
+                modifier = Modifier.background(EditorStudioTokens.ChromeElevated),
             ) {
                 DropdownMenuItem(
                     text = {
