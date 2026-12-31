@@ -380,7 +380,8 @@ jobs:
             test -x "$aapt2"
             for apk in app/build/outputs/apk/debug/app-debug.apk "$RELEASE_APK"; do
               test -f "$apk"
-              UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
+                          UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
+
               if [ -n "$UNEXPECTED" ]; then
                 echo "Unexpected permission in $apk: $UNEXPECTED"
                 exit 1
