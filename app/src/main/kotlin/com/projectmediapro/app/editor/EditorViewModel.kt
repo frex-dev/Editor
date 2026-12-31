@@ -1015,6 +1015,7 @@ class EditorViewModel(
             exportForegroundController: ExportForegroundController = NoOpExportForegroundController,
             aiIntraOpThreads: Int = com.projectmediapro.app.playback.DeviceMemoryBudget.LOW_AI_THREADS,
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+            appContext: android.content.Context? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {

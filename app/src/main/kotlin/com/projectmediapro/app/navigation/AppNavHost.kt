@@ -226,6 +226,7 @@ fun AppNavHost(
             ),
         ) { backStackEntry ->
             val projectId = backStackEntry.arguments?.getString(AppRoutes.PROJECT_ID_ARG).orEmpty()
+            val editorAppContext = LocalContext.current.applicationContext
             val viewModel: EditorViewModel = viewModel(
                 factory = EditorViewModel.provideFactory(
                     projectId = projectId,
@@ -254,6 +255,7 @@ fun AppNavHost(
                     lyricsEngine = container.lyricsIsolationAndAlignEngine,
                     exportForegroundController = container.exportForegroundController,
                     aiIntraOpThreads = container.aiIntraOpThreads,
+                    appContext = editorAppContext,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
