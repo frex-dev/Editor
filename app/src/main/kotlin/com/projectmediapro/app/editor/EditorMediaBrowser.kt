@@ -51,6 +51,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.HorizontalDivider
@@ -88,6 +90,7 @@ import com.projectmediapro.core.model.MorphEasing
 import com.projectmediapro.core.model.MorphMotionMode
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.MorphShapePreset
+import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.videoClips
 import java.io.File
@@ -102,6 +105,7 @@ import kotlinx.coroutines.withContext
 enum class MediaBrowserMode(val title: String, val badge: String) {
     MAIN_MEDIA("Media Browser", "MEDIA"),
     LAYER_MEDIA("Layer Media", "LAYER"),
+    AUDIO("Music Browser", "MUSIC"),
 }
 
 /**
@@ -154,6 +158,9 @@ object FloraAssetsCatalog {
     const val FOLDER_NAME = "Flora Assets"
     const val PROJECT_MEDIA_FOLDER_ID = "__project_media__"
     const val PROJECT_MEDIA_FOLDER_NAME = "Project Media"
+    const val ALL_AUDIO_FOLDER_ID = "__all_audio__"
+    const val ALL_AUDIO_FOLDER_NAME = "All Music"
+    const val PROJECT_AUDIO_FOLDER_NAME = "Project Audio"
     const val ADD_FOLDER_ID = "__add_folder__"
 
     const val GRID_COLUMNS = 6
@@ -270,10 +277,39 @@ object FloraAssetsCatalog {
         )
         addAll(pinnedFolders.sortedBy { it.name.lowercase(Locale.US) })
     }
+
+    fun buildOrderedAudioFolders(
+        deviceFolders: List<MediaFolderEntry>,
+        projectAudioCount: Int,
+        totalDeviceAudioCount: Int,
+    ): List<MediaFolderEntry> = buildList {
+        if (totalDeviceAudioCount > 0) {
+            add(
+                MediaFolderEntry(
+                    id = ALL_AUDIO_FOLDER_ID,
+                    name = ALL_AUDIO_FOLDER_NAME,
+                    itemCount = totalDeviceAudioCount,
+                    kind = MediaFolderKind.ALL_AUDIO,
+                    isAudioFolder = true,
+                ),
+            )
+        }
+        add(
+            MediaFolderEntry(
+                id = PROJECT_MEDIA_FOLDER_ID,
+                name = PROJECT_AUDIO_FOLDER_NAME,
+                itemCount = projectAudioCount,
+                kind = MediaFolderKind.PROJECT_MEDIA,
+                isAudioFolder = true,
+            ),
+        )
+        addAll(deviceFolders.sortedBy { it.name.lowercase(Locale.US) })
+    }
 }
 
 enum class MediaFolderKind {
     FLORA_ASSETS,
+    ALL_AUDIO,
     PROJECT_MEDIA,
     MEDIASTORE_BUCKET,
     SAF_TREE,
@@ -289,6 +325,7 @@ data class MediaFolderEntry(
     val previewUri: String? = null,
     val previewIsVideo: Boolean = false,
     val bucketId: String? = null,
+    val isAudioFolder: Boolean = false,
 )
 
 data class MediaBrowserItem(
@@ -300,6 +337,8 @@ data class MediaBrowserItem(
     val isGif: Boolean = false,
     val sourceDurationMs: Long = 0L,
     val isProjectMedia: Boolean = false,
+    val isAudio: Boolean = false,
+    val formatBadge: String = "",
 )
 
 /**
@@ -344,6 +383,12 @@ private object BrowserThumbCache {
 
 private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "mkv", "webm", "m4v", "3gp", "avi")
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
+private val AUDIO_EXTENSIONS = setOf(
+    "mp3", "wav", "wave", "m4a", "mp4a", "aac", "ogg", "oga", "opus",
+    "flac", "amr", "awb", "wma", "aiff", "aif", "mka", "weba", "mid",
+    "midi", "mp2", "3ga", "wv", "caf", "alac",
+)
+private val AUDIO_ACCENT_PINK = Color(0xFFF9A8D4)
 
 /**
  * Full-screen KineMaster-inspired dark in-app media browser displaying folders in a crisp
@@ -363,14 +408,17 @@ fun EditorMediaBrowser(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val accent = MaterialTheme.colorScheme.primary
-    var selectedFolder by remember { mutableStateOf<MediaFolderEntry?>(null) }
+    val isAudioMode = mode == MediaBrowserMode.AUDIO
+    val accent = if (isAudioMode) AUDIO_ACCENT_PINK else MaterialTheme.colorScheme.primary
+    var selectedFolder by remember(mode) { mutableStateOf<MediaFolderEntry?>(null) }
     var manageFolders by rememberSaveable { mutableStateOf(false) }
 
-    val floraItems = remember(mode) { FloraAssetsCatalog.itemsFor(mode) }
+    val floraItems = remember(mode) {
+        if (isAudioMode) emptyList() else FloraAssetsCatalog.itemsFor(mode)
+    }
 
-    val projectMediaItems = remember(loaded.project, loaded.clipFilePaths, loaded.overlayFilePaths) {
-        buildProjectMediaItems(loaded)
+    val projectMediaItems = remember(loaded.project, loaded.clipFilePaths, loaded.overlayFilePaths, isAudioMode) {
+        if (isAudioMode) buildProjectAudioItems(loaded) else buildProjectMediaItems(loaded)
     }
 
     val requiredMediaPerms = remember {
@@ -406,10 +454,15 @@ fun EditorMediaBrowser(
         context,
         pinnedTreeUris,
         mediaPermGrantCounter,
+        isAudioMode,
     ) {
         value = withContext(Dispatchers.IO) {
-            val saf = scanPinnedTreeFolders(context.contentResolver, pinnedTreeUris)
-            val buckets = scanMediaStoreFolders(context.contentResolver)
+            val saf = scanPinnedTreeFolders(context.contentResolver, pinnedTreeUris, audioOnly = isAudioMode)
+            val buckets = if (isAudioMode) {
+                scanMediaStoreAudioFolders(context.contentResolver)
+            } else {
+                scanMediaStoreFolders(context.contentResolver)
+            }
             val safNames = saf.mapTo(HashSet()) { it.name.lowercase(Locale.US) }
             buildList {
                 addAll(saf)
@@ -422,12 +475,23 @@ fun EditorMediaBrowser(
         }
     }
 
-    val orderedFolders = remember(deviceFolders, projectMediaItems.size, floraItems.size) {
-        FloraAssetsCatalog.buildOrderedFolders(
-            pinnedFolders = deviceFolders,
-            projectMediaCount = projectMediaItems.size,
-            floraItemCount = floraItems.size,
-        )
+    val orderedFolders = remember(deviceFolders, projectMediaItems.size, floraItems.size, isAudioMode) {
+        if (isAudioMode) {
+            val totalDeviceAudio = deviceFolders
+                .filter { it.kind == MediaFolderKind.MEDIASTORE_BUCKET }
+                .sumOf { it.itemCount }
+            FloraAssetsCatalog.buildOrderedAudioFolders(
+                deviceFolders = deviceFolders,
+                projectAudioCount = projectMediaItems.size,
+                totalDeviceAudioCount = totalDeviceAudio,
+            )
+        } else {
+            FloraAssetsCatalog.buildOrderedFolders(
+                pinnedFolders = deviceFolders,
+                projectMediaCount = projectMediaItems.size,
+                floraItemCount = floraItems.size,
+            )
+        }
     }
 
     // Keep folder media list updated when a SAF or MediaStore folder is open.
@@ -435,17 +499,30 @@ fun EditorMediaBrowser(
         initialValue = emptyList(),
         selectedFolder?.id,
         projectMediaItems,
+        isAudioMode,
     ) {
         val folder = selectedFolder
         value = when {
             folder == null -> emptyList()
+            folder.kind == MediaFolderKind.ALL_AUDIO -> {
+                withContext(Dispatchers.IO) {
+                    listAllMediaStoreAudio(context.contentResolver)
+                }
+            }
             folder.kind == MediaFolderKind.PROJECT_MEDIA -> projectMediaItems
             folder.kind == MediaFolderKind.MEDIASTORE_BUCKET && folder.bucketId != null -> {
                 withContext(Dispatchers.IO) {
-                    listMediaInBucket(
-                        resolver = context.contentResolver,
-                        bucketId = folder.bucketId,
-                    )
+                    if (isAudioMode) {
+                        listAudioInBucket(
+                            resolver = context.contentResolver,
+                            bucketId = folder.bucketId,
+                        )
+                    } else {
+                        listMediaInBucket(
+                            resolver = context.contentResolver,
+                            bucketId = folder.bucketId,
+                        )
+                    }
                 }
             }
             folder.kind == MediaFolderKind.SAF_TREE && folder.treeUri != null && folder.folderDocumentUri != null -> {
@@ -454,6 +531,7 @@ fun EditorMediaBrowser(
                         resolver = context.contentResolver,
                         treeUriString = folder.treeUri,
                         documentUriString = folder.folderDocumentUri,
+                        audioOnly = isAudioMode,
                     )
                 }
             }
@@ -604,7 +682,11 @@ fun EditorMediaBrowser(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Text(
-                                        text = "Android scoped storage hides Gallery folders without storage permission. Pick DCIM / Movies / Pictures once to show them here permanently.",
+                                        text = if (isAudioMode) {
+                                            "No music folders visible yet. Grant Audio permission or pick Music / Downloads once to show them here permanently."
+                                        } else {
+                                            "Android scoped storage hides Gallery folders without storage permission. Pick DCIM / Movies / Pictures once to show them here permanently."
+                                        },
                                         fontSize = 10.sp,
                                         lineHeight = 13.sp,
                                         color = EditorStudioTokens.TextSecondary,
@@ -733,10 +815,15 @@ fun EditorMediaBrowser(
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = if (currentFolder.kind == MediaFolderKind.PROJECT_MEDIA) {
-                                            "No media in this project yet."
-                                        } else {
-                                            "No supported videos, images, or GIFs in this folder."
+                                        text = when {
+                                            isAudioMode && currentFolder.kind == MediaFolderKind.PROJECT_MEDIA ->
+                                                "No audio tracks in this project yet."
+                                            isAudioMode ->
+                                                "No supported audio files (.mp3, .wav, .m4a, .flac, .ogg, .aac, .opus) in this folder."
+                                            currentFolder.kind == MediaFolderKind.PROJECT_MEDIA ->
+                                                "No media in this project yet."
+                                            else ->
+                                                "No supported videos, images, or GIFs in this folder."
                                         },
                                         fontSize = 12.sp,
                                         color = EditorStudioTokens.TextSecondary,
@@ -760,7 +847,9 @@ fun EditorMediaBrowser(
                                         rowHeight = rowHeight,
                                         accent = accent,
                                         onClick = {
-                                            if (media.isProjectMedia) {
+                                            if (media.isAudio) {
+                                                onPickDeviceMedia(media.uri)
+                                            } else if (media.isProjectMedia) {
                                                 onEvent(
                                                     EditorEvent.ReuseProjectMedia(
                                                         mediaUri = media.uri,
@@ -836,6 +925,7 @@ private fun BrowserFolderTile(
     }
 
     val isFlora = folder.kind == MediaFolderKind.FLORA_ASSETS
+    val isHighlighted = isFlora || folder.kind == MediaFolderKind.ALL_AUDIO
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -846,7 +936,7 @@ private fun BrowserFolderTile(
                 width = 1.dp,
                 color = when {
                     showRemoveBadge -> EditorStudioTokens.AccentDestructive.copy(alpha = 0.7f)
-                    isFlora -> accent.copy(alpha = 0.6f)
+                    isHighlighted -> accent.copy(alpha = 0.6f)
                     else -> EditorStudioTokens.Hairline
                 },
                 shape = RoundedCornerShape(8.dp),
@@ -857,12 +947,28 @@ private fun BrowserFolderTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(if (isFlora) Color(0xFF14171F) else Color(0xFF101216)),
+                .background(if (isHighlighted) Color(0xFF14171F) else Color(0xFF101216)),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 isFlora -> {
                     FloraFolderPreviewCollage(modifier = Modifier.fillMaxSize().padding(4.dp))
+                }
+                folder.isAudioFolder -> {
+                    Icon(
+                        imageVector = if (folder.kind == MediaFolderKind.ALL_AUDIO || folder.kind == MediaFolderKind.PROJECT_MEDIA) {
+                            Icons.Rounded.LibraryMusic
+                        } else {
+                            Icons.Rounded.MusicNote
+                        },
+                        contentDescription = null,
+                        tint = if (folder.kind == MediaFolderKind.ALL_AUDIO || folder.kind == MediaFolderKind.PROJECT_MEDIA) {
+                            accent
+                        } else {
+                            accent.copy(alpha = 0.85f)
+                        },
+                        modifier = Modifier.size(24.dp),
+                    )
                 }
                 previewBitmap != null -> {
                     previewBitmap?.let { bmp ->
@@ -928,8 +1034,8 @@ private fun BrowserFolderTile(
             text = folder.name,
             fontSize = 9.5.sp,
             lineHeight = 11.sp,
-            fontWeight = if (isFlora) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (isFlora) accent else EditorStudioTokens.TextPrimary,
+            fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isHighlighted) accent else EditorStudioTokens.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -1121,7 +1227,11 @@ private fun BrowserMediaItemTile(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val thumb by produceState<ImageBitmap?>(initialValue = null, item.previewUri, item.isVideo) {
+    val thumb by produceState<ImageBitmap?>(initialValue = null, item.previewUri, item.isVideo, item.isAudio) {
+        if (item.isAudio) {
+            value = null
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
             loadBrowserThumbnail(context, item.previewUri, item.isVideo)
         }
@@ -1140,7 +1250,7 @@ private fun BrowserMediaItemTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(Color(0xFF101216)),
+                .background(if (item.isAudio) Color(0xFF17131B) else Color(0xFF101216)),
             contentAlignment = Alignment.Center,
         ) {
             val thumbBmp = thumb
@@ -1153,13 +1263,37 @@ private fun BrowserMediaItemTile(
                 )
             } else {
                 Icon(
-                    imageVector = if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Image,
+                    imageVector = when {
+                        item.isAudio -> Icons.Rounded.MusicNote
+                        item.isVideo -> Icons.Rounded.Videocam
+                        else -> Icons.Rounded.Image
+                    },
                     contentDescription = null,
-                    tint = EditorStudioTokens.TextMuted,
-                    modifier = Modifier.size(20.dp),
+                    tint = if (item.isAudio) accent else EditorStudioTokens.TextMuted,
+                    modifier = Modifier.size(if (item.isAudio) 22.dp else 20.dp),
                 )
             }
+            if (item.isAudio && item.formatBadge.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(accent.copy(alpha = 0.22f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = item.formatBadge,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                }
+            }
             val badgeText = when {
+                item.isAudio && item.sourceDurationMs > 0L -> formatShortDuration(item.sourceDurationMs)
+                item.isAudio -> item.formatBadge.ifBlank { "AUDIO" }
                 item.isVideo && item.sourceDurationMs > 0L -> formatShortDuration(item.sourceDurationMs)
                 item.isVideo -> "VID"
                 item.isGif -> "GIF"
@@ -1177,7 +1311,7 @@ private fun BrowserMediaItemTile(
                     text = badgeText,
                     fontSize = 7.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (item.isGif) accent else Color.White,
+                    color = if (item.isGif || item.isAudio) accent else Color.White,
                     maxLines = 1,
                 )
             }
@@ -1253,9 +1387,34 @@ private fun buildProjectMediaItems(loaded: EditorUiState.Loaded): List<MediaBrow
     return out
 }
 
+private fun buildProjectAudioItems(loaded: EditorUiState.Loaded): List<MediaBrowserItem> {
+    val seen = LinkedHashSet<String>()
+    val out = ArrayList<MediaBrowserItem>()
+    for (clip in loaded.project.audioClips()) {
+        val uri = clip.mediaUri
+        if (uri.isBlank() || !seen.add(uri)) continue
+        val name = clip.displayName.ifBlank { uri.substringAfterLast('/').ifBlank { "Audio" } }
+        out.add(
+            MediaBrowserItem(
+                id = "proj_aud_${uri.hashCode()}",
+                uri = uri,
+                previewUri = uri,
+                displayName = name,
+                isVideo = false,
+                isAudio = true,
+                formatBadge = audioFormatBadge(name, ""),
+                sourceDurationMs = clip.sourceDurationMs.takeIf { it > 0L } ?: clip.durationMs,
+                isProjectMedia = true,
+            ),
+        )
+    }
+    return out
+}
+
 private fun scanPinnedTreeFolders(
     resolver: ContentResolver,
     treeUris: List<String>,
+    audioOnly: Boolean = false,
 ): List<MediaFolderEntry> {
     val result = ArrayList<MediaFolderEntry>()
     val visited = HashSet<String>()
@@ -1301,13 +1460,19 @@ private fun scanPinnedTreeFolders(
                                 queue.add(Triple(childId, childName.ifBlank { "Subfolder" }, depth + 1))
                             }
                         } else {
-                            val isVid = isVideoMedia(childMime, childName)
-                            val isImg = isImageMedia(childMime, childName)
-                            if (isVid || isImg) {
-                                mediaCount++
-                                if (firstPreviewUri == null) {
-                                    firstPreviewUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
-                                    firstPreviewIsVideo = isVid
+                            if (audioOnly) {
+                                if (isAudioMedia(childMime, childName)) {
+                                    mediaCount++
+                                }
+                            } else {
+                                val isVid = isVideoMedia(childMime, childName)
+                                val isImg = isImageMedia(childMime, childName)
+                                if (isVid || isImg) {
+                                    mediaCount++
+                                    if (firstPreviewUri == null) {
+                                        firstPreviewUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
+                                        firstPreviewIsVideo = isVid
+                                    }
                                 }
                             }
                         }
@@ -1322,14 +1487,15 @@ private fun scanPinnedTreeFolders(
                 val docUri = if (depth == 0) rootDocUri else DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                 result.add(
                     MediaFolderEntry(
-                        id = "saf_${visitKey.hashCode()}",
+                        id = "saf_${if (audioOnly) "a_" else ""}${visitKey.hashCode()}",
                         name = folderName,
                         itemCount = mediaCount,
                         kind = MediaFolderKind.SAF_TREE,
                         treeUri = treeUriString,
                         folderDocumentUri = docUri.toString(),
-                        previewUri = firstPreviewUri,
-                        previewIsVideo = firstPreviewIsVideo,
+                        previewUri = if (audioOnly) null else firstPreviewUri,
+                        previewIsVideo = if (audioOnly) false else firstPreviewIsVideo,
+                        isAudioFolder = audioOnly,
                     ),
                 )
             }
@@ -1342,6 +1508,7 @@ private fun listMediaInSafFolder(
     resolver: ContentResolver,
     treeUriString: String,
     documentUriString: String,
+    audioOnly: Boolean = false,
 ): List<MediaBrowserItem> {
     val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return emptyList()
     val docUri = runCatching { Uri.parse(documentUriString) }.getOrNull() ?: return emptyList()
@@ -1371,21 +1538,36 @@ private fun listMediaInSafFolder(
                 val childName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
                 val childMime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                 if (childId.isEmpty() || childMime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                val isVid = isVideoMedia(childMime, childName)
-                val isImg = isImageMedia(childMime, childName)
-                if (!isVid && !isImg) continue
-                val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
-                val isGif = childMime.equals("image/gif", ignoreCase = true) ||
-                    childName.endsWith(".gif", ignoreCase = true)
-                items.add(
-                    MediaBrowserItem(
-                        id = "doc_${childId.hashCode()}",
-                        uri = itemUri,
-                        displayName = childName.ifBlank { if (isVid) "Video" else "Image" },
-                        isVideo = isVid,
-                        isGif = isGif,
-                    ),
-                )
+                if (audioOnly) {
+                    if (!isAudioMedia(childMime, childName)) continue
+                    val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
+                    items.add(
+                        MediaBrowserItem(
+                            id = "doc_a_${childId.hashCode()}",
+                            uri = itemUri,
+                            displayName = childName.ifBlank { "Audio" },
+                            isVideo = false,
+                            isAudio = true,
+                            formatBadge = audioFormatBadge(childName, childMime),
+                        ),
+                    )
+                } else {
+                    val isVid = isVideoMedia(childMime, childName)
+                    val isImg = isImageMedia(childMime, childName)
+                    if (!isVid && !isImg) continue
+                    val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
+                    val isGif = childMime.equals("image/gif", ignoreCase = true) ||
+                        childName.endsWith(".gif", ignoreCase = true)
+                    items.add(
+                        MediaBrowserItem(
+                            id = "doc_${childId.hashCode()}",
+                            uri = itemUri,
+                            displayName = childName.ifBlank { if (isVid) "Video" else "Image" },
+                            isVideo = isVid,
+                            isGif = isGif,
+                        ),
+                    )
+                }
             }
         }
     } catch (c: CancellationException) {
@@ -1425,6 +1607,42 @@ private fun isImageMedia(mime: String, name: String): Boolean {
     if (mime.startsWith("image/", ignoreCase = true)) return true
     val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
     return ext in IMAGE_EXTENSIONS
+}
+
+private fun isAudioMedia(mime: String, name: String): Boolean {
+    if (mime.startsWith("audio/", ignoreCase = true)) return true
+    if (mime.equals("application/ogg", ignoreCase = true) ||
+        mime.equals("application/x-ogg", ignoreCase = true) ||
+        mime.equals("application/wav", ignoreCase = true) ||
+        mime.equals("application/x-wav", ignoreCase = true) ||
+        mime.equals("application/flac", ignoreCase = true)
+    ) {
+        return true
+    }
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+    return ext in AUDIO_EXTENSIONS
+}
+
+private fun audioFormatBadge(name: String, mime: String): String {
+    val ext = name.substringAfterLast('.', "").trim().uppercase(Locale.US)
+    if (ext.isNotEmpty() && ext.length <= 5 && ext.lowercase(Locale.US) in AUDIO_EXTENSIONS) {
+        return ext
+    }
+    val m = mime.substringBefore(';').trim().lowercase(Locale.US)
+    return when {
+        m.contains("wav") || m.contains("wave") || m.contains("pcm") -> "WAV"
+        m.contains("flac") -> "FLAC"
+        m.contains("mpeg") || m.contains("mp3") -> "MP3"
+        m.contains("opus") -> "OPUS"
+        m.contains("ogg") || m.contains("vorbis") -> "OGG"
+        m.contains("aac") -> "AAC"
+        m.contains("mp4") || m.contains("m4a") -> "M4A"
+        m.contains("amr") -> "AMR"
+        m.contains("aiff") -> "AIFF"
+        m.contains("wma") -> "WMA"
+        m.contains("midi") -> "MID"
+        else -> "AUDIO"
+    }
 }
 
 private fun loadBrowserThumbnail(
@@ -1630,6 +1848,140 @@ private fun listMediaInBucket(
                         displayName = name,
                         isVideo = false,
                         isGif = isGif,
+                    ),
+                )
+            }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: RuntimeException) {
+        // Ignore scoped-storage denial cleanly.
+    }
+    return entries.sortedByDescending { it.first }.map { it.second }
+}
+
+private fun scanMediaStoreAudioFolders(resolver: ContentResolver): List<MediaFolderEntry> {
+    val buckets = LinkedHashMap<String, BucketAccumulator>()
+    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    val idCol = MediaStore.Audio.Media._ID
+    val dateCol = MediaStore.Audio.Media.DATE_MODIFIED
+    val useBucketCols = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val projection = if (useBucketCols) {
+        arrayOf(idCol, COL_BUCKET_ID, COL_BUCKET_DISPLAY_NAME, dateCol)
+    } else {
+        @Suppress("DEPRECATION")
+        arrayOf(idCol, MediaStore.Audio.Media.DATA, dateCol)
+    }
+    try {
+        resolver.query(
+            collection,
+            projection,
+            null,
+            null,
+            "$dateCol DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(idCol)
+            val bIdIdx = if (useBucketCols) cursor.getColumnIndex(COL_BUCKET_ID) else -1
+            val bNameIdx = if (useBucketCols) cursor.getColumnIndex(COL_BUCKET_DISPLAY_NAME) else -1
+            @Suppress("DEPRECATION")
+            val dataIdx = if (!useBucketCols) cursor.getColumnIndex(MediaStore.Audio.Media.DATA) else -1
+            if (idIdx < 0) return@use
+            var scanned = 0
+            while (cursor.moveToNext() && scanned < 15_000) {
+                scanned++
+                val (bId, bName) = if (useBucketCols && bIdIdx >= 0 && bNameIdx >= 0) {
+                    val id = cursor.getString(bIdIdx)?.takeIf { it.isNotBlank() } ?: "__music__"
+                    val name = cursor.getString(bNameIdx)?.takeIf { it.isNotBlank() } ?: "Music"
+                    id to name
+                } else if (dataIdx >= 0) {
+                    val path = cursor.getString(dataIdx).orEmpty()
+                    val parent = File(path).parentFile
+                    val id = parent?.absolutePath?.takeIf { it.isNotBlank() } ?: "__music__"
+                    val name = parent?.name?.takeIf { it.isNotBlank() } ?: "Music"
+                    id to name
+                } else {
+                    "__music__" to "Music"
+                }
+                val acc = buckets.getOrPut(bId) { BucketAccumulator(bucketId = bId, name = bName) }
+                acc.count++
+            }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: RuntimeException) {
+        return emptyList()
+    }
+    return buckets.values.map { acc ->
+        MediaFolderEntry(
+            id = "msa_${acc.bucketId.hashCode()}",
+            name = acc.name,
+            itemCount = acc.count,
+            kind = MediaFolderKind.MEDIASTORE_BUCKET,
+            bucketId = acc.bucketId,
+            isAudioFolder = true,
+        )
+    }
+}
+
+private fun listAllMediaStoreAudio(resolver: ContentResolver): List<MediaBrowserItem> =
+    listAudioInBucket(resolver = resolver, bucketId = null)
+
+private fun listAudioInBucket(
+    resolver: ContentResolver,
+    bucketId: String?,
+): List<MediaBrowserItem> {
+    val entries = ArrayList<Pair<Long, MediaBrowserItem>>()
+    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    val useBucketCols = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val projection = buildList {
+        add(MediaStore.Audio.Media._ID)
+        add(MediaStore.Audio.Media.DISPLAY_NAME)
+        add(MediaStore.Audio.Media.MIME_TYPE)
+        add(COL_DURATION)
+        add(MediaStore.Audio.Media.DATE_MODIFIED)
+        if (!useBucketCols && bucketId != null) {
+            @Suppress("DEPRECATION")
+            add(MediaStore.Audio.Media.DATA)
+        }
+    }.toTypedArray()
+    val selection = if (bucketId != null && useBucketCols) "$COL_BUCKET_ID = ?" else null
+    val selectionArgs = if (bucketId != null && useBucketCols) arrayOf(bucketId) else null
+    try {
+        resolver.query(
+            collection,
+            projection,
+            selection,
+            selectionArgs,
+            "${MediaStore.Audio.Media.DATE_MODIFIED} DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+            val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val durIdx = cursor.getColumnIndex(COL_DURATION)
+            val dateIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+            @Suppress("DEPRECATION")
+            val dataIdx = if (!useBucketCols && bucketId != null) cursor.getColumnIndex(MediaStore.Audio.Media.DATA) else -1
+            while (cursor.moveToNext() && entries.size < 600) {
+                val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                if (!useBucketCols && bucketId != null && dataIdx >= 0) {
+                    val path = cursor.getString(dataIdx).orEmpty()
+                    val parentPath = File(path).parentFile?.absolutePath ?: "__music__"
+                    if (parentPath != bucketId) continue
+                }
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().ifBlank { "Audio" } else "Audio"
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                val dur = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                val modified = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                val uri = ContentUris.withAppendedId(collection, id).toString()
+                entries.add(
+                    modified to MediaBrowserItem(
+                        id = "msa_$id",
+                        uri = uri,
+                        displayName = name,
+                        isVideo = false,
+                        isAudio = true,
+                        formatBadge = audioFormatBadge(name, mime),
+                        sourceDurationMs = dur,
                     ),
                 )
             }

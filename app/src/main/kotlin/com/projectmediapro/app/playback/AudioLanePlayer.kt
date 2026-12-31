@@ -115,13 +115,21 @@ class AudioLanePlayer(
                 }
                 is LaneSlot.ClipSlot -> {
                     val clip = slot.clip
+                    if (clip.path.isBlank()) {
+                        builder.add(
+                            SilenceMediaSource(placeholderMs * 1_000L),
+                            placeholderMs,
+                        )
+                        addedCount++
+                        continue
+                    }
                     val safeStart = clip.trimStartMs.coerceAtLeast(0L)
                     val endMs = PlaybackSanitize.saturatingAdd(safeStart, placeholderMs)
                     val hasStartTrim = safeStart > 0L
                     val hasEndTrim = (clip.sourceDurationMs <= 0L && endMs > safeStart) ||
                         (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) ||
                         slot.playerDurationMs < clip.sourceSpanMs
-                    val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
+                    val itemBuilder = MediaItem.Builder().setUri(mediaReferenceUri(clip.path))
                     if (hasStartTrim || hasEndTrim) {
                         val clipBuilder = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(safeStart)
                         if (hasEndTrim) clipBuilder.setEndPositionMs(endMs)
@@ -264,6 +272,17 @@ class AudioLanePlayer(
         }
     }
 
+
+    private fun mediaReferenceUri(reference: String): Uri {
+        val parsed = Uri.parse(reference)
+        return if (parsed.scheme.equals("content", ignoreCase = true) ||
+            parsed.scheme.equals("file", ignoreCase = true)
+        ) {
+            parsed
+        } else {
+            Uri.fromFile(File(reference))
+        }
+    }
 
     fun release() {
         player.release()

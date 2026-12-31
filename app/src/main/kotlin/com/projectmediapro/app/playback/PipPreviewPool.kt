@@ -198,7 +198,7 @@ class PipPreviewPool(
         val safeStart = clip.trimStartMs.coerceAtLeast(0L)
         val hasStartTrim = safeStart > 0L
         val hasEndTrim = clip.trimEndMs > safeStart
-        val itemBuilder = MediaItem.Builder().setUri(Uri.fromFile(File(clip.path)))
+        val itemBuilder = MediaItem.Builder().setUri(mediaReferenceUri(clip.path))
         if (hasStartTrim || hasEndTrim) {
             val clipBuilder = MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionMs(safeStart)
@@ -211,6 +211,17 @@ class PipPreviewPool(
         return Entry(clip.clipId, player, chroma, key, now, now)
     }
 
+
+    private fun mediaReferenceUri(reference: String): Uri {
+        val parsed = Uri.parse(reference)
+        return if (parsed.scheme.equals("content", ignoreCase = true) ||
+            parsed.scheme.equals("file", ignoreCase = true)
+        ) {
+            parsed
+        } else {
+            Uri.fromFile(File(reference))
+        }
+    }
 
     companion object {
         const val SEEK_DRIFT_THRESHOLD_MS: Long = 300L

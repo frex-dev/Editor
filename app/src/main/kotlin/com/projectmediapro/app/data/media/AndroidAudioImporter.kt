@@ -31,17 +31,18 @@ class AndroidAudioImporter(
         onProgress: (percent: Int) -> Unit,
     ): ImportedAudio =
         withContext(ioDispatcher) {
+            val resolvedRelative = storage.resolve(sourceUri)
             val localFile = when {
                 sourceUri.startsWith("file://") -> runCatching { java.io.File(Uri.parse(sourceUri).path.orEmpty()) }.getOrNull()
                 sourceUri.startsWith("/") -> java.io.File(sourceUri)
-                else -> null
+                else -> resolvedRelative
             }
             if (localFile != null && localFile.isFile) {
                 val probed = MediaProbe.probeAudio(localFile)
                 if (probed != null && probed.durationMs > 0L) {
                     onProgress(100)
                     return@withContext ImportedAudio(
-                        relativePath = localFile.absolutePath,
+                        relativePath = if (resolvedRelative != null) sourceUri else localFile.absolutePath,
                         durationMs = probed.durationMs,
                         sampleRateHz = probed.sampleRateHz,
                         channelCount = probed.channelCount,

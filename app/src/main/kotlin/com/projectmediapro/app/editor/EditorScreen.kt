@@ -641,7 +641,9 @@ fun EditorScreen(
                                         onPickVideo = {
                                             activeMediaBrowserMode = MediaBrowserMode.MAIN_MEDIA
                                         },
-                                        onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                                        onPickAudio = {
+                                            activeMediaBrowserMode = MediaBrowserMode.AUDIO
+                                        },
                                         onPickOverlay = {
                                             activeMediaBrowserMode = MediaBrowserMode.LAYER_MEDIA
                                         },
@@ -721,7 +723,9 @@ fun EditorScreen(
                                                 onPickVideo = {
                                                     activeMediaBrowserMode = MediaBrowserMode.MAIN_MEDIA
                                                 },
-                                                onPickAudio = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                                                onPickAudio = {
+                                                    activeMediaBrowserMode = MediaBrowserMode.AUDIO
+                                                },
                                                 onPickOverlay = {
                                                     activeMediaBrowserMode = MediaBrowserMode.LAYER_MEDIA
                                                 },
@@ -828,19 +832,35 @@ fun EditorScreen(
                             },
                             onOpenSystemPicker = {
                                 activeMediaBrowserMode = null
-                                if (mode == MediaBrowserMode.MAIN_MEDIA) {
-                                    pickVideoLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                                    )
-                                } else {
-                                    pickOverlayLauncher.launch(arrayOf("video/*", "image/*", "image/gif"))
+                                when (mode) {
+                                    MediaBrowserMode.MAIN_MEDIA -> {
+                                        pickVideoLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                        )
+                                    }
+                                    MediaBrowserMode.LAYER_MEDIA -> {
+                                        pickOverlayLauncher.launch(arrayOf("video/*", "image/*", "image/gif"))
+                                    }
+                                    MediaBrowserMode.AUDIO -> {
+                                        pickAudioLauncher.launch(
+                                            arrayOf(
+                                                "audio/*",
+                                                "audio/wav",
+                                                "audio/x-wav",
+                                                "audio/wave",
+                                                "audio/vnd.wave",
+                                                "application/ogg",
+                                                "application/x-ogg",
+                                            ),
+                                        )
+                                    }
                                 }
                             },
                             onPickDeviceMedia = { uriString ->
-                                if (mode == MediaBrowserMode.MAIN_MEDIA) {
-                                    dispatchEvent(EditorEvent.VideosPicked(listOf(uriString)))
-                                } else {
-                                    dispatchEvent(EditorEvent.OverlayPicked(uriString))
+                                when (mode) {
+                                    MediaBrowserMode.MAIN_MEDIA -> dispatchEvent(EditorEvent.VideosPicked(listOf(uriString)))
+                                    MediaBrowserMode.LAYER_MEDIA -> dispatchEvent(EditorEvent.OverlayPicked(uriString))
+                                    MediaBrowserMode.AUDIO -> dispatchEvent(EditorEvent.AudioPicked(uriString))
                                 }
                             },
                             onEvent = dispatchEvent,

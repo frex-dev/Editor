@@ -62,7 +62,7 @@ internal fun <T> copyValidatedMediaFromContentUri(
             sniffMime(ext)
         }
         allowedMimePrefixes.any { reportedMime.startsWith(it) } ||
-            (allowedMimePrefixes.contains("audio/") && (reportedMime == "application/ogg" || reportedMime == "application/mp4")) -> reportedMime
+            (allowedMimePrefixes.contains("audio/") && reportedMime in setOf("application/ogg", "application/x-ogg", "application/mp4", "application/wav", "application/x-wav", "application/flac")) -> reportedMime
         else -> throw VideoImportException(Reason.NOT_A_VIDEO)
     }
 
