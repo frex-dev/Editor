@@ -1348,7 +1348,21 @@ private fun SubpageActionRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
-    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) = SubpageActionRow(
+    label = label,
+    icon = icon,
+    tint = tint,
+    modifier = Modifier,
+    onClick = onClick,
+)
+
+@Composable
+private fun SubpageActionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     Row(

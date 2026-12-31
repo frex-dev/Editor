@@ -13,6 +13,7 @@ import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.AutoCutoutConfig
 import com.projectmediapro.core.model.LayerParentLink
 import com.projectmediapro.core.model.ClipMaskStack
+import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
