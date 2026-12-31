@@ -550,40 +550,75 @@ fun EditorMediaBrowser(
                 val currentFolder = selectedFolder
                 when {
                     currentFolder == null -> {
-                        // 6 columns x 4 rows folder grid inside the app interface
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(FloraAssetsCatalog.GRID_COLUMNS),
-                            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
-                            horizontalArrangement = Arrangement.spacedBy(spacing),
-                            verticalArrangement = Arrangement.spacedBy(spacing),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            items(
-                                items = orderedFolders,
-                                key = { it.id },
-                            ) { folder ->
-                                val canRemove = manageFolders && folder.kind == MediaFolderKind.SAF_TREE && folder.treeUri != null
-                                BrowserFolderTile(
-                                    folder = folder,
-                                    rowHeight = rowHeight,
-                                    accent = accent,
-                                    showRemoveBadge = canRemove,
-                                    onClick = {
-                                        if (canRemove && folder.treeUri != null) {
-                                            onRemoveDeviceFolder(folder.treeUri)
-                                        } else {
-                                            manageFolders = false
-                                            selectedFolder = folder
-                                        }
-                                    },
-                                )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (deviceFolders.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = horizontalPad, vertical = 4.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(EditorStudioTokens.ChromeElevated)
+                                        .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "Android scoped storage hides Gallery folders without storage permission. Pick DCIM / Movies / Pictures once to show them here permanently.",
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.sp,
+                                        color = EditorStudioTokens.TextSecondary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    CompactBrowserActionChip(
+                                        label = "Grant Folders",
+                                        icon = Icons.Rounded.CreateNewFolder,
+                                        tint = accent,
+                                        onClick = onAddDeviceFolder,
+                                    )
+                                }
                             }
-                            item(key = FloraAssetsCatalog.ADD_FOLDER_ID) {
-                                AddFolderTile(
-                                    rowHeight = rowHeight,
-                                    accent = accent,
-                                    onClick = onAddDeviceFolder,
-                                )
+                            // 6 columns x 4 rows folder grid inside the app interface
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(FloraAssetsCatalog.GRID_COLUMNS),
+                                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+                                horizontalArrangement = Arrangement.spacedBy(spacing),
+                                verticalArrangement = Arrangement.spacedBy(spacing),
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                            ) {
+                                items(
+                                    items = orderedFolders,
+                                    key = { it.id },
+                                ) { folder ->
+                                    val canRemove = manageFolders && folder.kind == MediaFolderKind.SAF_TREE && folder.treeUri != null
+                                    BrowserFolderTile(
+                                        folder = folder,
+                                        rowHeight = rowHeight,
+                                        accent = accent,
+                                        showRemoveBadge = canRemove,
+                                        onClick = {
+                                            if (canRemove && folder.treeUri != null) {
+                                                onRemoveDeviceFolder(folder.treeUri)
+                                            } else {
+                                                manageFolders = false
+                                                selectedFolder = folder
+                                            }
+                                        },
+                                    )
+                                }
+                                item(key = FloraAssetsCatalog.ADD_FOLDER_ID) {
+                                    AddFolderTile(
+                                        rowHeight = rowHeight,
+                                        accent = accent,
+                                        onClick = onAddDeviceFolder,
+                                    )
+                                }
                             }
                         }
                     }
@@ -640,7 +675,7 @@ fun EditorMediaBrowser(
                                             }
                                             FloraAssetItem.CustomShape -> {
                                                 onDismiss()
-                                                onEvent(EditorEvent.OpenAddMorphShape)
+                                                onEvent(EditorEvent.AddDefaultShapeLayer(0L))
                                             }
                                         }
                                     },
@@ -1160,7 +1195,7 @@ private fun buildProjectMediaItems(loaded: EditorUiState.Loaded): List<MediaBrow
     val out = ArrayList<MediaBrowserItem>()
     val allClips = loaded.project.videoClips() + loaded.project.overlayClips()
     for (clip in allClips) {
-        if (clip.isMorphShape || clip.isBrushStroke) continue
+        if (clip.isMorphShape || clip.isBrushStroke || clip.isFxLayer) continue
         val uri = clip.mediaUri
         if (uri.isBlank() || !seen.add(uri)) continue
         val name = clip.displayName.ifBlank { uri.substringAfterLast('/').ifBlank { "Media" } }
@@ -1199,7 +1234,7 @@ private fun scanPinnedTreeFolders(
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
         val queue = ArrayDeque<Triple<String, String, Int>>()
         queue.add(Triple(rootDocId, rootName, 0))
-        while (queue.isNotEmpty() && result.size < 48) {
+        while (queue.isNotEmpty() && result.size < 96) {
             val (docId, folderName, depth) = queue.removeFirst()
             val visitKey = "$treeUriString|$docId"
             if (!visited.add(visitKey)) continue
@@ -1228,7 +1263,7 @@ private fun scanPinnedTreeFolders(
                         val childMime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                         if (childId.isEmpty()) continue
                         if (childMime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            if (depth < 2 && !childName.startsWith(".")) {
+                            if (depth < 3 && !childName.startsWith(".")) {
                                 queue.add(Triple(childId, childName.ifBlank { "Subfolder" }, depth + 1))
                             }
                         } else {

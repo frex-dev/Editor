@@ -196,6 +196,25 @@ data class PlaybackPipClip(
 }
 
 
+/** Time-bounded FX effect layer applied cleanly over [startTimeMs, startTimeMs + durationMs) without drawing a box. */
+data class PlaybackFxLayer(
+    val clipId: String,
+    val startTimeMs: Long,
+    val durationMs: Long,
+    val grade: ColorGradeParams,
+    val glow: GlowParams = GlowParams.DISABLED,
+    val rain: RainGlassParams = RainGlassParams(enabled = false),
+) {
+    val endMs: Long
+        get() = PlaybackSanitize.saturatingAdd(startTimeMs.coerceAtLeast(0L), durationMs.coerceAtLeast(0L))
+
+    fun isActiveAt(timelineMs: Long): Boolean =
+        durationMs > 0L && timelineMs >= startTimeMs.coerceAtLeast(0L) && timelineMs < endMs
+
+    fun structuralKey(): List<Any?> = listOf(clipId, startTimeMs, durationMs)
+}
+
+
 /**
  * Immutable structural snapshot submitted by the editor controller. High-frequency values
  * (playhead, beat FX) never live here — they flow through the engine's isolated StateFlows.
@@ -207,6 +226,7 @@ data class PlaybackTimeline(
     val totalDurationMs: Long = 0L,
     val frameRate: Float = 30f,
     val speechWindows: List<SpeechWindowMs> = emptyList(),
+    val fxLayers: List<PlaybackFxLayer> = emptyList(),
 ) {
     fun videoStructuralKey(): List<Any?> = videoSegments.map { it.structuralKey() }
 

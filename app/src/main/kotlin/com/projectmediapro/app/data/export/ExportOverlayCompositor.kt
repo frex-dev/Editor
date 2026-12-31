@@ -75,7 +75,7 @@ class ExportOverlayCompositor(
     maxCompositorLongEdge: Int = MAX_COMPOSITOR_LONG_EDGE,
 ) : BitmapOverlay() {
 
-    private val overlays: List<Clip> = project.overlayClips()
+    private val overlays: List<Clip> = project.overlayClips().filterNot { it.isFxLayer }
     private val texts: List<Clip> = project.textClips()
     private val safeW: Int
     private val safeH: Int
@@ -518,15 +518,19 @@ class ExportOverlayCompositor(
         val diameterPx = (safeW * widthFrac * resolved.scale).coerceAtLeast(2f)
         val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
         val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
+        val safeStretchX = morphConfig.stretchX.coerceIn(0.25f, 3f)
+        val safeStretchY = morphConfig.stretchY.coerceIn(0.25f, 3f)
+        val halfW = diameterPx * 0.5f * safeStretchX
+        val halfH = diameterPx * 0.5f * safeStretchY
         val dst = RectF(
-            cx - diameterPx * 0.5f,
-            cy - diameterPx * 0.5f,
-            cx + diameterPx * 0.5f,
-            cy + diameterPx * 0.5f,
+            cx - halfW,
+            cy - halfH,
+            cx + halfW,
+            cy + halfH,
         )
 
         val maskBmp = if (clip.hasActiveMask) {
-            ClipMaskBitmapHelper.getOrCreateMask(clip.mask, diameterPx, diameterPx)
+            ClipMaskBitmapHelper.getOrCreateMask(clip.mask, halfW * 2f, halfH * 2f)
         } else {
             null
         }
@@ -1204,7 +1208,7 @@ class ExportOverlayCompositor(
         private const val MAX_STATIC_CACHE_BYTES = 32L * 1024L * 1024L
 
         fun hasOverlayContent(project: Project, captionDocument: CaptionDocument?): Boolean =
-            project.overlayClips().isNotEmpty() ||
+            project.overlayClips().any { !it.isFxLayer } ||
                 project.textClips().isNotEmpty() ||
                 project.newsOverlays.isNotEmpty() ||
                 (captionDocument != null && captionDocument.lines.isNotEmpty())

@@ -94,6 +94,11 @@ internal fun MorphShapeSheet(
     var labelColorArgb by remember(existing?.id) { mutableLongStateOf(initial.labelColorArgb) }
     var shadowEnabled by remember(existing?.id) { mutableStateOf(initial.shadowEnabled) }
     var fillOpacity by remember(existing?.id) { mutableFloatStateOf(initial.fillOpacity) }
+    var cornerCount by remember(existing?.id) { mutableFloatStateOf(initial.cornerCount.toFloat()) }
+    var stretchX by remember(existing?.id) { mutableFloatStateOf(initial.stretchX) }
+    var stretchY by remember(existing?.id) { mutableFloatStateOf(initial.stretchY) }
+    var glowIntensity by remember(existing?.id) { mutableFloatStateOf(initial.glowIntensity) }
+    var shadowOffsetFraction by remember(existing?.id) { mutableFloatStateOf(initial.shadowOffsetFraction) }
 
     val draftConfig = remember(
         startShape,
@@ -112,6 +117,11 @@ internal fun MorphShapeSheet(
         labelColorArgb,
         shadowEnabled,
         fillOpacity,
+        cornerCount,
+        stretchX,
+        stretchY,
+        glowIntensity,
+        shadowOffsetFraction,
     ) {
         MorphShapeConfig(
             startShape = startShape,
@@ -129,6 +139,11 @@ internal fun MorphShapeSheet(
             labelColorArgb = labelColorArgb,
             shadowEnabled = shadowEnabled,
             fillOpacity = fillOpacity,
+            cornerCount = cornerCount.roundToInt().coerceIn(1, 10),
+            stretchX = stretchX,
+            stretchY = stretchY,
+            glowIntensity = glowIntensity,
+            shadowOffsetFraction = shadowOffsetFraction,
         ).sanitized()
     }
 
@@ -245,6 +260,11 @@ internal fun MorphShapeSheet(
                         labelColorArgb = c.labelColorArgb
                         shadowEnabled = c.shadowEnabled
                         fillOpacity = c.fillOpacity
+                        cornerCount = c.cornerCount.toFloat()
+                        stretchX = c.stretchX
+                        stretchY = c.stretchY
+                        glowIntensity = c.glowIntensity
+                        shadowOffsetFraction = c.shadowOffsetFraction
                     },
                     label = { Text(preset.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
@@ -366,6 +386,51 @@ internal fun MorphShapeSheet(
             value = fillOpacity,
             range = 0f..1f,
             onValueChange = { fillOpacity = it },
+        )
+
+        MorphSliderRow(
+            label = "Corners (${MorphShapePreset.forCornerCount(cornerCount.roundToInt()).displayLabel})",
+            valueLabel = "${cornerCount.roundToInt()}",
+            value = cornerCount,
+            range = 1f..10f,
+            onValueChange = { next ->
+                cornerCount = next
+                val mapped = MorphShapePreset.forCornerCount(next.roundToInt().coerceIn(1, 10))
+                startShape = mapped
+                endShape = mapped
+            },
+        )
+
+        MorphSliderRow(
+            label = "Stretch X",
+            valueLabel = String.format(Locale.US, "%.2fx", stretchX),
+            value = stretchX,
+            range = 0.35f..2.5f,
+            onValueChange = { stretchX = it },
+        )
+
+        MorphSliderRow(
+            label = "Stretch Y",
+            valueLabel = String.format(Locale.US, "%.2fx", stretchY),
+            value = stretchY,
+            range = 0.35f..2.5f,
+            onValueChange = { stretchY = it },
+        )
+
+        MorphSliderRow(
+            label = "Glow",
+            valueLabel = "${(glowIntensity * 100f).roundToInt()}%",
+            value = glowIntensity,
+            range = 0f..1f,
+            onValueChange = { glowIntensity = it },
+        )
+
+        MorphSliderRow(
+            label = "Shadow Offset",
+            valueLabel = "${(shadowOffsetFraction * 100f).roundToInt()}%",
+            value = shadowOffsetFraction,
+            range = 0f..0.12f,
+            onValueChange = { shadowOffsetFraction = it },
         )
 
         // Fill Color Swatches

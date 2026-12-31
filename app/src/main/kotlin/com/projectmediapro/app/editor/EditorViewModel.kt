@@ -357,16 +357,19 @@ class EditorViewModel(
                 mediaCoordinator.extractAudioFromSelected()
             }
             is EditorEvent.SaveFrameSnapshot -> launchSerial {
-                mediaCoordinator.saveFrameSnapshot(event.timelinePositionMs, event.destinationUri)
+                mediaCoordinator.saveFrameSnapshot(event.timelinePositionMs, event.destinationUri, event.capturedPngPath)
             }
             is EditorEvent.CaptureAndAddAsLayer -> launchSerial {
-                mediaCoordinator.captureAndAddAsLayer(event.timelinePositionMs)
+                mediaCoordinator.captureAndAddAsLayer(event.timelinePositionMs, event.capturedPngPath)
             }
             is EditorEvent.SetClipLoopEnabled -> launchSerial {
                 timelineCoordinator.setClipLoopEnabled(event.clipId, event.enabled)
             }
             is EditorEvent.AddFxEffectLayer -> launchSerial {
                 timelineCoordinator.addFxEffectLayer(event.fxId, event.displayName, event.playheadMs)
+            }
+            is EditorEvent.AddDefaultShapeLayer -> launchSerial {
+                timelineCoordinator.addDefaultShapeLayer(event.playheadMs)
             }
 
             // ---- Audio studio ----

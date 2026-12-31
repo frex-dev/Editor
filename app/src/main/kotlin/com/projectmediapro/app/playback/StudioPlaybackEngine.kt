@@ -937,12 +937,16 @@ class StudioPlaybackEngine(
         val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
         // Transitions and clip animations preview in Compose (MainVideoTransformLayer /
         // MainStillImageLayer) rather than mounting LiveColorGradeGlEffect just for a transform or scrim.
-        val anyGrade = hasActiveBeatFx || timeline.videoSegments.any { !it.grade.isIdentity }
+        val anyGrade = hasActiveBeatFx ||
+            timeline.videoSegments.any { !it.grade.isIdentity } ||
+            timeline.fxLayers.any { !it.grade.isIdentity }
         val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyDepthBlur = timeline.videoSegments.any { it.depthBlur.isActive }
         val anyFaceBlur = timeline.videoSegments.any { it.faceBlur.isActive }
-        val anyRain = timeline.videoSegments.any { it.rain.enabled }
-        val anyGlow = timeline.videoSegments.any { it.glow.isActive }
+        val anyRain = timeline.videoSegments.any { it.rain.enabled } ||
+            timeline.fxLayers.any { it.rain.enabled }
+        val anyGlow = timeline.videoSegments.any { it.glow.isActive } ||
+            timeline.fxLayers.any { it.glow.isActive }
         val anyCornerPin = timeline.videoSegments.any { it.cornerPin.isActive }
         val anyAutoCutout = timeline.videoSegments.any { it.autoCutout.isActive }
         // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask
@@ -1380,8 +1384,19 @@ class StudioPlaybackEngine(
             lastVideoSpeed = targetSpeed
             lastSpeedChangeAtMs = now
         }
-        // Transitions/animations preview in Compose; the GL grade carries base color grading only.
-        val effectiveGrade = segment.grade
+        // Transitions/animations preview in Compose; the GL grade carries base grading + active FX layers.
+        var effectiveGrade = segment.grade
+        var effectiveRain = segment.rain
+        var effectiveGlow = segment.glow
+        if (timeline.fxLayers.isNotEmpty()) {
+            for (fx in timeline.fxLayers) {
+                if (fx.isActiveAt(timelineMs)) {
+                    effectiveGrade = effectiveGrade.mergeFx(fx.grade)
+                    if (fx.rain.enabled) effectiveRain = fx.rain
+                    if (fx.glow.isActive) effectiveGlow = fx.glow
+                }
+            }
+        }
         if (effectiveGrade != lastAppliedGrade) {
             gradeEffect.update(effectiveGrade)
             lastAppliedGrade = effectiveGrade
@@ -1413,13 +1428,13 @@ class StudioPlaybackEngine(
                 lastAppliedFaceBlur = segment.faceBlur
             }
         }
-        if (segment.rain != lastAppliedRain) {
-            rainEffect.update(segment.rain)
-            lastAppliedRain = segment.rain
+        if (effectiveRain != lastAppliedRain) {
+            rainEffect.update(effectiveRain)
+            lastAppliedRain = effectiveRain
         }
-        if (segment.glow != lastAppliedGlow) {
-            glowEffect.update(segment.glow)
-            lastAppliedGlow = segment.glow
+        if (effectiveGlow != lastAppliedGlow) {
+            glowEffect.update(effectiveGlow)
+            lastAppliedGlow = effectiveGlow
         }
         if (segment.cornerPin != lastAppliedCornerPin) {
             cornerPinEffect.update(segment.cornerPin)

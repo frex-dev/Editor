@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.playback.AudioLaneKind
 import com.projectmediapro.app.playback.PlaybackAudioClip
 import com.projectmediapro.app.playback.PlaybackDiagnostic
+import com.projectmediapro.app.playback.PlaybackFxLayer
 import com.projectmediapro.app.playback.PlaybackLane
 import com.projectmediapro.app.playback.PlaybackPipClip
 import com.projectmediapro.app.playback.PlaybackTimeline
@@ -43,6 +44,7 @@ import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.FloraFxRuntime
 import com.projectmediapro.core.model.MuffledSweepConfig
 import com.projectmediapro.core.model.MuffledSweepMode
 import com.projectmediapro.core.model.OverlayBlendMode
@@ -202,6 +204,23 @@ object EditorPlaybackMapper {
             ExportFrameRate.FPS_30, ExportFrameRate.AUTO -> 30f
         }
 
+        val fxLayers = project.overlayClips()
+            .filter { it.isFxLayer }
+            .mapNotNull { clip ->
+                val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                if (durMs <= 0L) return@mapNotNull null
+                val fxPayload = clip.visualEffects ?: FloraFxRuntime.fxIdFromClip(clip)?.let(FloraFxRuntime::fxPresetEffects)
+                    ?: return@mapNotNull null
+                PlaybackFxLayer(
+                    clipId = clip.id,
+                    startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
+                    durationMs = durMs,
+                    grade = toColorGradeParams(fxPayload),
+                    glow = toGlowParams(fxPayload.glow),
+                    rain = toRainGlassParams(fxPayload.rainGlass),
+                )
+            }
+
         return PlaybackTimeline(
             videoSegments = videoSegments,
             audioLanes = audioLanes,
@@ -209,6 +228,7 @@ object EditorPlaybackMapper {
             totalDurationMs = TimelineSanitizer.latestClipEndMs(project.tracks),
             frameRate = fps,
             speechWindows = speechWindows,
+            fxLayers = fxLayers,
         )
     }
 
@@ -230,6 +250,7 @@ object EditorPlaybackMapper {
             saturation = (safe.saturation / 100f).coerceIn(-1f, 1f),
             warmth = (safe.warmth * 2f).coerceIn(-1f, 1f),
             tint = (safe.tint * 2f).coerceIn(-1f, 1f),
+            hue = safe.hue.coerceIn(-180f, 180f),
             highlights = safe.highlights.coerceIn(-1f, 1f),
             shadows = safe.shadows.coerceIn(-1f, 1f),
             vignette = safe.vignette.coerceIn(0f, 1f),

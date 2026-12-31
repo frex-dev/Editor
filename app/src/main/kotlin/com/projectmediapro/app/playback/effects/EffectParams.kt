@@ -47,6 +47,7 @@ data class ColorGradeParams(
     val saturation: Float = 0f,
     val warmth: Float = 0f,
     val tint: Float = 0f,
+    val hue: Float = 0f,
     val highlights: Float = 0f,
     val shadows: Float = 0f,
     val vignette: Float = 0f,
@@ -101,6 +102,7 @@ data class ColorGradeParams(
         saturation = clampSigned(saturation),
         warmth = clampSigned(warmth),
         tint = clampSigned(tint),
+        hue = if (hue.isFinite()) hue.coerceIn(-180f, 180f) else 0f,
         highlights = clampSigned(highlights),
         shadows = clampSigned(shadows),
         vignette = clamp01(vignette),
@@ -184,11 +186,48 @@ data class ColorGradeParams(
     }
 
 
+    fun mergeFx(fx: ColorGradeParams?): ColorGradeParams {
+        if (fx == null || fx.isIdentity) return this
+        val b = sanitized()
+        val f = fx.sanitized()
+        return b.copy(
+            look = if (f.look != StudioLook.NONE) f.look else b.look,
+            lookIntensity = if (f.look != StudioLook.NONE) f.lookIntensity else b.lookIntensity,
+            brightness = clampSigned(b.brightness + f.brightness),
+            contrast = clampSigned(b.contrast + f.contrast),
+            saturation = clampSigned(b.saturation + f.saturation),
+            warmth = clampSigned(b.warmth + f.warmth),
+            tint = clampSigned(b.tint + f.tint),
+            hue = (b.hue + f.hue).let { raw ->
+                var w = raw % 360f
+                if (w > 180f) w -= 360f
+                if (w < -180f) w += 360f
+                w
+            },
+            highlights = clampSigned(b.highlights + f.highlights),
+            shadows = clampSigned(b.shadows + f.shadows),
+            vignette = maxOf(b.vignette, f.vignette),
+            sharpen = maxOf(b.sharpen, f.sharpen),
+            filmGrain = maxOf(b.filmGrain, f.filmGrain),
+            halation = maxOf(b.halation, f.halation),
+            halftone = maxOf(b.halftone, f.halftone),
+            flowWarp = maxOf(b.flowWarp, f.flowWarp),
+            flowAura = maxOf(b.flowAura, f.flowAura),
+            selectiveHueStrength = maxOf(b.selectiveHueStrength, f.selectiveHueStrength),
+            selectiveHueTarget = if (f.selectiveHueStrength > 0.001f) f.selectiveHueTarget else b.selectiveHueTarget,
+            crtRetro = maxOf(b.crtRetro, f.crtRetro),
+            slitScan = maxOf(b.slitScan, f.slitScan),
+            motionBlurIntensity = maxOf(b.motionBlurIntensity, f.motionBlurIntensity),
+            motionBlurAngleDegrees = if (f.motionBlurIntensity > b.motionBlurIntensity) f.motionBlurAngleDegrees else b.motionBlurAngleDegrees,
+        ).sanitized()
+    }
+
+
     val isIdentity: Boolean
         get() = sanitized().let {
             (look == StudioLook.NONE || it.lookIntensity <= 0.001f) &&
                 it.brightness == 0f && it.contrast == 0f && it.saturation == 0f &&
-                it.warmth == 0f && it.tint == 0f && it.highlights == 0f &&
+                it.warmth == 0f && it.tint == 0f && it.hue == 0f && it.highlights == 0f &&
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
                 it.filmGrain == 0f && it.halation == 0f && it.halftone == 0f &&
                 it.flowWarp == 0f && it.flowAura == 0f &&

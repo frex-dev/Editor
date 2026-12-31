@@ -377,7 +377,11 @@ internal fun ContextualAdjustmentsSubpage(
     var brightness by remember(clip.id) { mutableFloatStateOf(init.brightness) }
     var contrast by remember(clip.id) { mutableFloatStateOf(init.contrast) }
     var saturation by remember(clip.id) { mutableFloatStateOf(init.saturation) }
+    var hue by remember(clip.id) { mutableFloatStateOf(init.hue) }
     var warmth by remember(clip.id) { mutableFloatStateOf(init.warmth) }
+    var tint by remember(clip.id) { mutableFloatStateOf(init.tint) }
+    var highlights by remember(clip.id) { mutableFloatStateOf(init.highlights) }
+    var shadows by remember(clip.id) { mutableFloatStateOf(init.shadows) }
     var sharpen by remember(clip.id) { mutableFloatStateOf(init.sharpen) }
     var vignette by remember(clip.id) { mutableFloatStateOf(init.vignette) }
 
@@ -388,7 +392,11 @@ internal fun ContextualAdjustmentsSubpage(
                     brightness = brightness,
                     contrast = contrast,
                     saturation = saturation,
+                    hue = hue,
                     warmth = warmth,
+                    tint = tint,
+                    highlights = highlights,
+                    shadows = shadows,
                     sharpen = sharpen,
                     vignette = vignette,
                 ).sanitized(),
@@ -401,15 +409,25 @@ internal fun ContextualAdjustmentsSubpage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 52.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        CompactMenuSlider("Brightness", "${(brightness * 100f).roundToInt()}", brightness, -0.5f..0.5f) { brightness = it; push() }
-        CompactMenuSlider("Contrast", "${(contrast * 100f).roundToInt()}", contrast, -0.5f..0.5f) { contrast = it; push() }
-        CompactMenuSlider("Saturation", "${(saturation * 100f).roundToInt()}", saturation, -1f..1f) { saturation = it; push() }
-        CompactMenuSlider("Warmth", "${(warmth * 100f).roundToInt()}", warmth, -1f..1f) { warmth = it; push() }
+        CompactMenuSlider("Brightness", "${(brightness * 200f).roundToInt()}", brightness, ClipVisualEffects.MIN_BRIGHTNESS..ClipVisualEffects.MAX_BRIGHTNESS) { brightness = it; push() }
+        CompactMenuSlider("Contrast", "${(contrast * 200f).roundToInt()}", contrast, ClipVisualEffects.MIN_CONTRAST..ClipVisualEffects.MAX_CONTRAST) { contrast = it; push() }
+        CompactMenuSlider("Saturation", "${saturation.roundToInt()}", saturation, ClipVisualEffects.MIN_SATURATION..ClipVisualEffects.MAX_SATURATION) { saturation = it; push() }
+        CompactMenuSlider("Hue", "${hue.roundToInt()}°", hue, ClipVisualEffects.MIN_HUE..ClipVisualEffects.MAX_HUE) { hue = it; push() }
+        CompactMenuSlider("Warmth", "${(warmth * 200f).roundToInt()}", warmth, ClipVisualEffects.MIN_WARMTH..ClipVisualEffects.MAX_WARMTH) { warmth = it; push() }
+        CompactMenuSlider("Tint", "${(tint * 200f).roundToInt()}", tint, ClipVisualEffects.MIN_TINT..ClipVisualEffects.MAX_TINT) { tint = it; push() }
+        CompactMenuSlider("Highlights", "${(highlights * 100f).roundToInt()}", highlights, ClipVisualEffects.MIN_TONE..ClipVisualEffects.MAX_TONE) { highlights = it; push() }
+        CompactMenuSlider("Shadows", "${(shadows * 100f).roundToInt()}", shadows, ClipVisualEffects.MIN_TONE..ClipVisualEffects.MAX_TONE) { shadows = it; push() }
         CompactMenuSlider("Sharpness", "${(sharpen * 100f).roundToInt()}%", sharpen, 0f..1f) { sharpen = it; push() }
         CompactMenuSlider("Vignette", "${(vignette * 100f).roundToInt()}%", vignette, 0f..1f) { vignette = it; push() }
+        SubpageActionRow("Reset Adjustments", Icons.Rounded.Refresh, EditorStudioTokens.TextSecondary) {
+            brightness = 0f; contrast = 0f; saturation = 0f; hue = 0f
+            warmth = 0f; tint = 0f; highlights = 0f; shadows = 0f
+            sharpen = 0f; vignette = 0f
+            push()
+        }
     }
 }
 
@@ -922,7 +940,7 @@ internal fun ContextualShapePickerSubpage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 52.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         // Live compact shape preview
@@ -948,7 +966,7 @@ internal fun ContextualShapePickerSubpage(
                 }
             }
         }
-        // 1..10 Corners bar (default 4)
+        // 1..10 Corners bar (default 4: 1=Circle, 2=Line, 3=Triangle, 4=Rectangle, ...)
         CompactMenuSlider(
             label = "Corners (${MorphShapePreset.forCornerCount(corners.roundToInt()).displayLabel})",
             valueText = "${corners.roundToInt()}",
@@ -979,7 +997,7 @@ internal fun ContextualShapePickerSubpage(
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            modifier = Modifier.fillMaxWidth().height(112.dp),
+            modifier = Modifier.fillMaxWidth().height(124.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -997,6 +1015,21 @@ internal fun ContextualShapePickerSubpage(
                     )
                 }
             }
+        }
+        SubpageActionRow("Reset Shape", Icons.Rounded.Refresh, EditorStudioTokens.TextSecondary) {
+            corners = 4f; stretchX = 1f; stretchY = 1f
+            onEvent(
+                EditorEvent.ApplyMorphShape(
+                    config = cfg.copy(
+                        cornerCount = 4,
+                        startShape = MorphShapePreset.RECTANGLE,
+                        endShape = MorphShapePreset.RECTANGLE,
+                        stretchX = 1f,
+                        stretchY = 1f,
+                    ),
+                    clipId = clip.id,
+                ),
+            )
         }
     }
 }

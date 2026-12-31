@@ -445,10 +445,35 @@ fun EditorScreen(
         }
     }
 
+    var previewWindowRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    var isCapturingPreview by remember { mutableStateOf(false) }
+
     // Route transport directly to the live engine only when no external playback coordinator was supplied.
-    val dispatchEvent: (EditorEvent) -> Unit = remember(onEvent, playback, engine) {
+    val dispatchEvent: (EditorEvent) -> Unit = remember(onEvent, playback, engine, context) {
         { event ->
-            if (playback == null && handleLocalTransport(engine, event)) {
+            val wantsScreenCapture = (event is EditorEvent.SaveFrameSnapshot && event.capturedPngPath == null && event.destinationUri == null) ||
+                (event is EditorEvent.CaptureAndAddAsLayer && event.capturedPngPath == null)
+            val rect = previewWindowRect
+            val act = context.findActivity()
+            if (wantsScreenCapture && rect != null && act != null && rect.width() > 4 && rect.height() > 4) {
+                coroutineScope.launch {
+                    isCapturingPreview = true
+                    var capturedPath: String? = null
+                    try {
+                        // Wait two frames so selection borders & diagnostic chrome are hidden before PixelCopy
+                        androidx.compose.runtime.withFrameNanos { }
+                        androidx.compose.runtime.withFrameNanos { }
+                        capturedPath = capturePreviewRectToPng(act, rect, context.cacheDir)
+                    } finally {
+                        isCapturingPreview = false
+                    }
+                    when (event) {
+                        is EditorEvent.SaveFrameSnapshot -> onEvent(event.copy(capturedPngPath = capturedPath))
+                        is EditorEvent.CaptureAndAddAsLayer -> onEvent(event.copy(capturedPngPath = capturedPath))
+                        else -> onEvent(event)
+                    }
+                }
+            } else if (playback == null && handleLocalTransport(engine, event)) {
                 Unit
             } else {
                 onEvent(event)
@@ -1059,6 +1084,69 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext?.findActivity()
     else -> null
+}
+
+/**
+ * Captures the exact on-screen preview rectangle (video, GL filters, FX, shapes, overlays, text,
+ * captions, news) using Android `PixelCopy` (API 26+) into a temporary cache PNG file.
+ */
+private suspend fun capturePreviewRectToPng(
+    activity: Activity,
+    rect: android.graphics.Rect,
+    cacheDir: java.io.File,
+): String? {
+    val window = activity.window ?: return null
+    val decor = window.decorView
+    val safeLeft = rect.left.coerceIn(0, (decor.width - 1).coerceAtLeast(0))
+    val safeTop = rect.top.coerceIn(0, (decor.height - 1).coerceAtLeast(0))
+    val safeRight = rect.right.coerceIn(safeLeft + 1, decor.width.coerceAtLeast(safeLeft + 1))
+    val safeBottom = rect.bottom.coerceIn(safeTop + 1, decor.height.coerceAtLeast(safeTop + 1))
+    val w = (safeRight - safeLeft).coerceAtLeast(2)
+    val h = (safeBottom - safeTop).coerceAtLeast(2)
+    val clampedRect = android.graphics.Rect(safeLeft, safeTop, safeRight, safeBottom)
+    val bitmap = try {
+        android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    } catch (_: OutOfMemoryError) {
+        return null
+    }
+    return try {
+        val resultCode = kotlinx.coroutines.suspendCancellableCoroutine<Int> { cont ->
+            try {
+                android.view.PixelCopy.request(
+                    window,
+                    clampedRect,
+                    bitmap,
+                    { code ->
+                        if (cont.isActive) cont.resumeWith(Result.success(code))
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper()),
+                )
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resumeWith(Result.success(android.view.PixelCopy.ERROR_UNKNOWN))
+            }
+        }
+        if (resultCode != android.view.PixelCopy.SUCCESS) {
+            return null
+        }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val outFile = java.io.File(cacheDir, "screen_cap_${System.currentTimeMillis()}.png")
+            outFile.outputStream().use { out ->
+                if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) {
+                    outFile.delete()
+                    return@withContext null
+                }
+                out.flush()
+                out.fd.sync()
+            }
+            outFile.absolutePath
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    } finally {
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
 }
 
 private const val MAX_CAPTION_IMPORT_BYTES = 2 * 1024 * 1024

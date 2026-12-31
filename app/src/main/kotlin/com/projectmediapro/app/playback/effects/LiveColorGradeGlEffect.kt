@@ -101,6 +101,7 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uSaturation", p.saturation)
                 glProgram.setFloatUniform("uWarmth", p.warmth)
                 glProgram.setFloatUniform("uTint", p.tint)
+                glProgram.setFloatUniform("uHueRad", Math.toRadians(p.hue.toDouble()).toFloat())
                 glProgram.setFloatUniform("uHighlights", p.highlights)
                 glProgram.setFloatUniform("uShadows", p.shadows)
                 glProgram.setFloatUniform("uVignette", p.vignette)
@@ -202,6 +203,7 @@ class LiveColorGradeGlEffect(
                 "uniform float uSaturation;\n" +
                 "uniform float uWarmth;\n" +
                 "uniform float uTint;\n" +
+                "uniform float uHueRad;\n" +
                 "uniform float uHighlights;\n" +
                 "uniform float uShadows;\n" +
                 "uniform float uVignette;\n" +
@@ -512,6 +514,12 @@ class LiveColorGradeGlEffect(
                 "  c.r += uWarmth * 0.08 + uTint * 0.04;\n" +
                 "  c.g -= uTint * 0.08;\n" +
                 "  c.b -= uWarmth * 0.08 - uTint * 0.04;\n" +
+                "  if (abs(uHueRad) > 0.001) {\n" +
+                "    float hCos = cos(uHueRad);\n" +
+                "    float hSin = sin(uHueRad);\n" +
+                "    vec3 hK = vec3(0.57735027);\n" +
+                "    c = c * hCos + cross(hK, c) * hSin + hK * dot(hK, c) * (1.0 - hCos);\n" +
+                "  }\n" +
                 // Natron HueCorrect-inspired selective color isolation (uNatronFx.x = strength, .y = targetDeg)
                 "  if (uNatronFx.x > 0.001) {\n" +
                 "    vec3 shC = clamp(c, 0.0, 1.0);\n" +
@@ -622,7 +630,7 @@ class LiveColorGradeGlEffect(
 
         val FRAGMENT_UNIFORMS: Set<String> = setOf(
             "uTexSampler", "uLift", "uGain", "uLookSat", "uLookContrast", "uLookIntensity",
-            "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint",
+            "uBrightness", "uContrast", "uSaturation", "uWarmth", "uTint", "uHueRad",
             "uHighlights", "uShadows", "uVignette", "uSharpen", "uFilmGrain", "uHalation", "uHalftone", "uFlowWarp", "uFlowAura", "uFlowPhase",
             "uNatronFx", "uTexelSize",
             "uBlurVec", "uBlurIntensity", "uScrimAlpha", "uScrimWhite",

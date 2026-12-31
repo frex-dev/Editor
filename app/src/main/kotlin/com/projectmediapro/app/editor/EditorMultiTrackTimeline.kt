@@ -1258,7 +1258,7 @@ private fun TimelineTrackRow(
                                         modifier = Modifier.size(10.dp),
                                     )
                                 }
-                                if (clip.chromaKey.enabled || clip.visualEffects?.rainGlass?.enabled == true || clip.visualEffects?.hasGlow == true) {
+                                if (clip.isFxLayer || clip.chromaKey.enabled || clip.visualEffects?.rainGlass?.enabled == true || clip.visualEffects?.hasGlow == true) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = "FX active",

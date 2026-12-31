@@ -142,10 +142,18 @@ sealed interface EditorEvent {
     data object CancelRemoveClip : EditorEvent
     data object RemoveMissingMediaClips : EditorEvent
     data object ExtractAudioFromSelected : EditorEvent
-    data class SaveFrameSnapshot(val timelinePositionMs: Long, val destinationUri: String? = null) : EditorEvent
-    data class CaptureAndAddAsLayer(val timelinePositionMs: Long) : EditorEvent
+    data class SaveFrameSnapshot(
+        val timelinePositionMs: Long,
+        val destinationUri: String? = null,
+        val capturedPngPath: String? = null,
+    ) : EditorEvent
+    data class CaptureAndAddAsLayer(
+        val timelinePositionMs: Long,
+        val capturedPngPath: String? = null,
+    ) : EditorEvent
     data class SetClipLoopEnabled(val clipId: String, val enabled: Boolean) : EditorEvent
     data class AddFxEffectLayer(val fxId: String, val displayName: String, val playheadMs: Long) : EditorEvent
+    data class AddDefaultShapeLayer(val playheadMs: Long) : EditorEvent
 
 
     // ---- Audio studio ----

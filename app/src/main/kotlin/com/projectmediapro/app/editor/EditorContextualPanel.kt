@@ -106,7 +106,7 @@ object EditorContextualPanelPolicy {
         )
         ToolbarSelectionKind.VIDEO_STILL -> listOf(
             "trim", "copy", "animate", "speed",
-            "adjustments", "filters", "fx", "crop",
+            "adjustments", "filters", "crop",
             "transform", "mask", "loop", "replace",
             "snapshot", "delete",
         )
@@ -133,7 +133,6 @@ object EditorContextualPanelPolicy {
                 add("transform")
                 add("filters")
                 add("adjustments")
-                add("fx")
                 add("mask")
                 if (isVideoOverlay) {
                     add("chroma")
@@ -212,6 +211,7 @@ fun EditorContextualPanel(
             selected?.trackType == TrackType.AUDIO ->
                 "AUDIO" to EditorStudioTokens.TrackAudio
             selected?.trackType == TrackType.OVERLAY -> when {
+                clip?.isFxLayer == true -> "FX" to EditorStudioTokens.SelectionGold
                 clip?.isMorphShape == true -> "SHAPE" to EditorStudioTokens.SelectionGold
                 clip?.isBrushStroke == true -> "DRAW" to EditorStudioTokens.TrackVideo
                 else -> "LAYER" to EditorStudioTokens.TrackOverlay
@@ -237,6 +237,7 @@ fun EditorContextualPanel(
         clip?.id,
         clip?.isVideo,
         clip?.isStillImage,
+        clip?.isFxLayer,
         clip?.isMorphShape,
         clip?.isBrushStroke,
         clip?.muted,
@@ -263,8 +264,23 @@ fun EditorContextualPanel(
                     add(ContextualToolItem("delete_news", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RemoveNewsOverlay(newsId)) })
                 }
                 clip != null && selected != null -> {
-                    // Dedicated Shape Layer suite
-                    if (selected.trackType == TrackType.OVERLAY && clip.isMorphShape) {
+                    // Dedicated FX Effect Layer inspector (FX layer IS an effect layer — no nested FX/Crop/Shape tools)
+                    if (selected.trackType == TrackType.OVERLAY && clip.isFxLayer) {
+                        add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
+                        add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
+                        add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
+                        add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
+                        add(
+                            ContextualToolItem(
+                                id = "loop",
+                                label = if (clip.loopEnabled) "Loop ON" else "Loop",
+                                icon = Icons.Rounded.Loop,
+                                tint = if (clip.loopEnabled) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TrackAudio,
+                                highlighted = clip.loopEnabled,
+                            ) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) },
+                        )
+                        add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
+                    } else if (selected.trackType == TrackType.OVERLAY && clip.isMorphShape) {
                         add(ContextualToolItem("shapes", "Shapes", Icons.Rounded.Category, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.SHAPE_PICKER })
                         add(ContextualToolItem("color", "Color", Icons.Rounded.ColorLens, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_COLOR })
                         add(ContextualToolItem("opacity", "Opacity", Icons.Rounded.Opacity, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.SHAPE_OPACITY })
@@ -311,7 +327,9 @@ fun EditorContextualPanel(
                         if (selected.trackType != TrackType.AUDIO) {
                             add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
                             add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
-                            add(ContextualToolItem("fx", "FX Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.FX })
+                            if (selected.trackType == TrackType.VIDEO && !clip.isStillImage) {
+                                add(ContextualToolItem("fx", "FX Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.FX })
+                            }
                             add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { activeSubpage = ContextualSubpage.CROP })
                             add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { activeSubpage = ContextualSubpage.TRANSFORM })
                             add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
@@ -454,7 +472,7 @@ fun EditorContextualPanel(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 6.dp),
+                        contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 52.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {

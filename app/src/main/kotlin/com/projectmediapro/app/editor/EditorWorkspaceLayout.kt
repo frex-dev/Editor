@@ -44,10 +44,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.foundation.shape.CircleShape
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -275,6 +279,8 @@ fun EditorLandscapeWorkspace(
     onPickOverlay: () -> Unit,
     onReplaceClip: () -> Unit,
     onSaveAsTemplate: () -> Unit,
+    isCapturingPreview: Boolean = false,
+    onStageBoundsChanged: PreviewBoundsCallback? = null,
 ) {
     val hasSelection = loaded.selectedClipId != null ||
         loaded.isCaptionsSelected ||
@@ -343,7 +349,7 @@ fun EditorLandscapeWorkspace(
             )
         }
 
-        // Upper Workspace Row: Left Vertical Toolbar + Preview Stage + Radial Menu / Contextual Inspector
+        // Upper Workspace Row: Preview Stage + Radial Menu / Contextual Inspector (with always-visible Play/Pause)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -365,6 +371,8 @@ fun EditorLandscapeWorkspace(
                     diagnosticFlow = diagnosticFlow,
                     onEvent = onEvent,
                     compactLandscape = true,
+                    isCapturing = isCapturingPreview,
+                    onStageBoundsChanged = onStageBoundsChanged,
                 )
             }
 
@@ -403,6 +411,13 @@ fun EditorLandscapeWorkspace(
                         )
                     }
                 }
+                MenuBoxPlayPauseButton(
+                    isPlayingFlow = isPlayingFlow,
+                    onToggle = { onEvent(EditorEvent.TogglePlayPause) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 8.dp),
+                )
             }
         }
 
@@ -920,5 +935,36 @@ private fun HorseshoeMagnetSymbol(
             strokeWidth = strokeW * 1.1f,
             cap = StrokeCap.Round,
         )
+    }
+}
+
+@Composable
+private fun MenuBoxPlayPauseButton(
+    isPlayingFlow: StateFlow<Boolean>,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onToggle,
+        shape = CircleShape,
+        color = if (isPlaying) EditorStudioTokens.ChromeElevated else accent,
+        contentColor = Color.White,
+        modifier = modifier
+            .size(36.dp)
+            .border(
+                width = 1.dp,
+                color = if (isPlaying) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.35f),
+                shape = CircleShape,
+            ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pause preview" else "Play preview",
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }

@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -84,7 +86,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
@@ -104,6 +105,7 @@ import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.FaceTrackEvaluator
+import com.projectmediapro.core.model.FloraFxRuntime
 import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.MainTrackTimeline
 import com.projectmediapro.core.model.OverlayBlendMode
@@ -128,6 +130,8 @@ import kotlin.math.roundToInt
  * Chroma Key PiP overlays (`isOpaque = false`), eliminating SurfaceView punch-through and
  * ensuring synchronized clipping, beat transforms, and clean premultiplied alpha compositing.
  */
+typealias PreviewBoundsCallback = (android.graphics.Rect) -> Unit
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun EditorPreviewStage(
@@ -139,6 +143,8 @@ fun EditorPreviewStage(
     diagnosticFlow: StateFlow<PlaybackDiagnostic?>,
     onEvent: (EditorEvent) -> Unit,
     compactLandscape: Boolean = false,
+    isCapturing: Boolean = false,
+    onStageBoundsChanged: PreviewBoundsCallback? = null,
 ) {
     val project = loaded.project
     val stageContext = LocalContext.current
@@ -231,11 +237,26 @@ fun EditorPreviewStage(
             BoxWithConstraints(
                 modifier = Modifier
                     .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
+                    .onGloballyPositioned { coords ->
+                        val pos = coords.positionInWindow()
+                        val w = coords.size.width
+                        val h = coords.size.height
+                        if (w > 2 && h > 2) {
+                            onStageBoundsChanged?.invoke(
+                                android.graphics.Rect(
+                                    pos.x.roundToInt(),
+                                    pos.y.roundToInt(),
+                                    (pos.x + w).roundToInt(),
+                                    (pos.y + h).roundToInt(),
+                                ),
+                            )
+                        }
+                    }
                     .clip(frameShape)
                     .background(canvasColor)
                     .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        width = if (isCapturing) 0.dp else 1.dp,
+                        color = if (isCapturing) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                         shape = frameShape,
                     ),
             ) {
@@ -282,6 +303,7 @@ fun EditorPreviewStage(
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
                     liveOverride = liveOverride,
+                    hideSelectionChrome = isCapturing,
                 )
 
                 // 2b. Live Broadcast News Overlays (draw-only leaf composable; 1:1 with export)
@@ -305,22 +327,24 @@ fun EditorPreviewStage(
                 }
 
                 // 3b. Direct On-Canvas Manipulation Overlay (tap select, drag/pinch/rotate, handles & snap guides)
-                CanvasDirectManipulationOverlay(
-                    loaded = loaded,
-                    engine = engine,
-                    playheadFlow = playheadFlow,
-                    stageWidthPx = stageWidthPx,
-                    stageHeightPx = stageHeightPx,
-                    liveOverride = liveOverride,
-                    activeSnap = activeSnap,
-                    onLiveOverrideChange = { liveOverride = it },
-                    onActiveSnapChange = { activeSnap = it },
-                    onEvent = onEvent,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (!isCapturing) {
+                    CanvasDirectManipulationOverlay(
+                        loaded = loaded,
+                        engine = engine,
+                        playheadFlow = playheadFlow,
+                        stageWidthPx = stageWidthPx,
+                        stageHeightPx = stageHeightPx,
+                        liveOverride = liveOverride,
+                        activeSnap = activeSnap,
+                        onLiveOverrideChange = { liveOverride = it },
+                        onActiveSnapChange = { activeSnap = it },
+                        onEvent = onEvent,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 // 4. Playback Diagnostic Pill
-                val diagMsg = diagnostic?.message
+                val diagMsg = if (isCapturing) null else diagnostic?.message
                 if (diagMsg != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
@@ -357,102 +381,7 @@ fun EditorPreviewStage(
             }
         }
 
-        if (compactLandscape) {
-            // Compact landscape transport strip directly below the preview (restores Play/Pause control)
-            Surface(
-                color = EditorStudioTokens.ChromeBar,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    CompactPreviewTimecode(
-                        playheadFlow = playheadFlow,
-                        totalMs = totalMs,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        IconButton(
-                            onClick = { onEvent(EditorEvent.JumpToStart) },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "Jump to start",
-                                tint = EditorStudioTokens.TextSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onEvent(EditorEvent.StepFrames(-1)) },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronLeft,
-                                contentDescription = "Previous frame",
-                                tint = EditorStudioTokens.TextSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Surface(
-                            onClick = { onEvent(EditorEvent.TogglePlayPause) },
-                            shape = CircleShape,
-                            color = if (isPlaying) EditorStudioTokens.ChromeElevated else EditorStudioTokens.AccentExport,
-                            contentColor = Color.White,
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { onEvent(EditorEvent.StepFrames(1)) },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = "Next frame",
-                                tint = EditorStudioTokens.TextSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onEvent(EditorEvent.JumpToEnd) },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Jump to end",
-                                tint = EditorStudioTokens.TextSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { onEvent(EditorEvent.ToggleMasterMute) },
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (masterMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (masterMuted) "Unmute preview" else "Mute preview",
-                            tint = if (masterMuted) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TextSecondary,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-            }
-        } else {
+        if (!compactLandscape) {
             // 360dp-safe Transport Bar (portrait / narrow fallback)
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -534,34 +463,6 @@ fun EditorPreviewStage(
 }
 
 @Composable
-private fun CompactPreviewTimecode(
-    playheadFlow: StateFlow<Long>,
-    totalMs: Long,
-) {
-    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.padding(horizontal = 4.dp),
-    ) {
-        Text(
-            text = TimeFormat.precise(playheadMs),
-            style = MediaProTimecodeStyle.copy(fontSize = 12.sp, lineHeight = 14.sp),
-            color = EditorStudioTokens.TextPrimary,
-            maxLines = 1,
-            softWrap = false,
-        )
-        Text(
-            text = "/ ${TimeFormat.standard(totalMs)}",
-            style = MediaProTimecodeStyle.copy(fontSize = 11.sp, lineHeight = 14.sp),
-            color = EditorStudioTokens.TextMuted,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
-
-@Composable
 private fun PreviewTimecodeRow(
     playheadFlow: StateFlow<Long>,
     totalMs: Long,
@@ -595,6 +496,7 @@ private fun PreviewDynamicLayers(
     stageWidthPx: Float,
     stageHeightPx: Float,
     liveOverride: CanvasLiveOverride? = null,
+    hideSelectionChrome: Boolean = false,
 ) {
     val project = loaded.project
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
@@ -615,12 +517,14 @@ private fun PreviewDynamicLayers(
             },
     ) {
         val overlayWindows = remember(project) {
-            project.overlayClips().mapNotNull { clip ->
-                val start = clip.startTimeMs.coerceAtLeast(0L)
-                val dur = TimelineSanitizer.effectiveDurationMs(clip)
-                val end = start + dur
-                if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
-            }
+            project.overlayClips()
+                .filterNot { it.isFxLayer }
+                .mapNotNull { clip ->
+                    val start = clip.startTimeMs.coerceAtLeast(0L)
+                    val dur = TimelineSanitizer.effectiveDurationMs(clip)
+                    val end = start + dur
+                    if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
+                }
         }
         for (window in overlayWindows) {
             if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
@@ -661,11 +565,24 @@ private fun PreviewDynamicLayers(
                     val boxW = stageMaxWidth * widthFrac
                     val offsetXPx = ((effCenterX - 0.5f) * stageWidthPx).roundToInt()
                     val offsetYPx = ((effCenterY - 0.5f) * stageHeightPx).roundToInt()
-                    val isSelected = overlay.id == loaded.selectedClipId
+                    val isSelected = !hideSelectionChrome && overlay.id == loaded.selectedClipId
                     val cornerPercent = ((style?.cornerRadiusFraction ?: 0f) * 50f).roundToInt().coerceIn(0, 50)
                     val overlayShape = RoundedCornerShape(percent = cornerPercent)
                     val borderFrac = style?.borderWidthFraction ?: 0f
                     val borderColor = if (style != null) Color(style.borderColorArgb.toInt()) else Color.White
+                    val overlayGrade = remember(overlay.visualEffects) {
+                        EditorPlaybackMapper.toColorGradeParams(overlay.visualEffects)
+                    }
+                    val overlayColorFilter = remember(overlayGrade) {
+                        buildStillColorFilter(overlayGrade)
+                    }
+                    val overlayCrop = remember(overlay.crop) {
+                        overlay.crop?.sanitized()?.takeUnless { it.isIdentity }
+                    }
+                    val oCropScaleX = if (overlayCrop != null) (1f / (overlayCrop.right - overlayCrop.left).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
+                    val oCropScaleY = if (overlayCrop != null) (1f / (overlayCrop.bottom - overlayCrop.top).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
+                    val oCropCenterX = if (overlayCrop != null) (overlayCrop.left + overlayCrop.right) * 0.5f else 0.5f
+                    val oCropCenterY = if (overlayCrop != null) (overlayCrop.top + overlayCrop.bottom) * 0.5f else 0.5f
 
                     Box(
                         modifier = Modifier
@@ -717,19 +634,49 @@ private fun PreviewDynamicLayers(
                         } else {
                             Modifier
                         }
-                        Box(modifier = Modifier.fillMaxWidth().then(overlayMaskModifier)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(overlayMaskModifier)
+                                .then(
+                                    if (overlayCrop != null) {
+                                        Modifier.clipToBounds().graphicsLayer {
+                                            scaleX = oCropScaleX
+                                            scaleY = oCropScaleY
+                                            translationX = (0.5f - oCropCenterX) * size.width * oCropScaleX
+                                            translationY = (0.5f - oCropCenterY) * size.height * oCropScaleY
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
                             val morphConfig = overlay.morphShape
                             val brushConfig = overlay.brushStroke
                             if (morphConfig != null) {
                                 Canvas(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1f),
+                                        .aspectRatio(1f)
+                                        .graphicsLayer {
+                                            if (overlayColorFilter != null) {
+                                                compositingStrategy = CompositingStrategy.Offscreen
+                                            }
+                                        },
                                 ) {
                                     val diameter = minOf(size.width, size.height)
                                     drawIntoCanvas { canvas ->
+                                        val native = canvas.nativeCanvas
+                                        val layerId = if (overlayColorFilter != null) {
+                                            val paint = android.graphics.Paint().apply {
+                                                colorFilter = buildAndroidColorFilter(overlayGrade)
+                                            }
+                                            native.saveLayer(0f, 0f, size.width, size.height, paint)
+                                        } else {
+                                            -1
+                                        }
                                         morphShapeRenderer.drawMorphShape(
-                                            canvas = canvas.nativeCanvas,
+                                            canvas = native,
                                             config = morphConfig,
                                             centerX = size.width * 0.5f,
                                             centerY = size.height * 0.5f,
@@ -741,6 +688,9 @@ private fun PreviewDynamicLayers(
                                             flipHorizontal = overlay.flipHorizontal,
                                             flipVertical = overlay.flipVertical,
                                         )
+                                        if (layerId >= 0) {
+                                            native.restoreToCount(layerId)
+                                        }
                                     }
                                 }
                             } else if (brushConfig != null) {
@@ -804,7 +754,12 @@ private fun PreviewDynamicLayers(
                                             } else {
                                                 Modifier
                                             },
-                                        ),
+                                        )
+                                        .graphicsLayer {
+                                            rotationZ = overlay.rotationDegrees.toFloat()
+                                            scaleX = if (overlay.flipHorizontal) -1f else 1f
+                                            scaleY = if (overlay.flipVertical) -1f else 1f
+                                        },
                                 ) {
                                     ChromaTransparentPipTexture(
                                         clipId = overlay.id,
@@ -823,7 +778,14 @@ private fun PreviewDynamicLayers(
                                     borderWidthFraction = borderFrac,
                                     borderColor = borderColor,
                                     blendMode = style?.blendMode ?: OverlayBlendMode.NORMAL,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    colorFilter = overlayColorFilter,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            rotationZ = overlay.rotationDegrees.toFloat()
+                                            scaleX = if (overlay.flipHorizontal) -1f else 1f
+                                            scaleY = if (overlay.flipVertical) -1f else 1f
+                                        },
                                 )
                             }
                         }
@@ -1141,27 +1103,6 @@ private fun MainVideoTransformLayer(
                     .background(scrimColor.copy(alpha = stageTrans.scrimAlpha)),
             )
         }
-        val activeFx = activeClip?.visualEffects
-        val hasShaderOnlyTransition = activeClip?.isStillImage != true && activeFx != null && (
-            (activeFx.transitionIn !in VIDEO_LIVE_PREVIEWED_TRANSITIONS && activeFx.fadeInMs > 0L) ||
-                (activeFx.transitionOut !in VIDEO_LIVE_PREVIEWED_TRANSITIONS && activeFx.fadeOutMs > 0L)
-            )
-        if (hasShaderOnlyTransition || bypassedPreviewEffects.isNotEmpty()) {
-            Surface(
-                color = Color(0xCC0F172A),
-                contentColor = Color(0xFFBAE6FD),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
-            ) {
-                Text(
-                    text = "GL FX on export",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-        }
     }
 }
 
@@ -1346,37 +1287,21 @@ private fun MainStillImageLayer(
     val clipDurMs = activeWindow.durationMs.coerceAtLeast(1L)
     val posInClipMs = (playheadMs - clipStartMs).coerceIn(0L, clipDurMs)
     val stageTrans = evaluateSafeStageTransition(activeClip, posInClipMs, clipDurMs)
-    val gradeParams = remember(activeClip.visualEffects) {
-        EditorPlaybackMapper.toColorGradeParams(activeClip.visualEffects)
+    val activeFxLayer = remember(project, playheadMs) {
+        FloraFxRuntime.activeFxAt(project, playheadMs)
+    }
+    val effectiveFx = remember(activeClip.visualEffects, activeFxLayer) {
+        if (activeFxLayer != null) {
+            FloraFxRuntime.mergeVisualEffects(activeClip.visualEffects, activeFxLayer)
+        } else {
+            activeClip.visualEffects
+        }
+    }
+    val gradeParams = remember(effectiveFx) {
+        EditorPlaybackMapper.toColorGradeParams(effectiveFx)
     }
     val colorFilter = remember(gradeParams) {
         buildStillColorFilter(gradeParams)
-    }
-    val hasGlOnlyFx = remember(gradeParams, activeClip.visualEffects) {
-        val fx = activeClip.visualEffects
-        val hasGpuTransition = fx != null && (
-            (fx.transitionIn !in COMPOSE_PREVIEWED_TRANSITIONS && fx.fadeInMs > 0L) ||
-                (fx.transitionOut !in COMPOSE_PREVIEWED_TRANSITIONS && fx.fadeOutMs > 0L)
-            )
-        (gradeParams.look != StudioLook.NONE && gradeParams.lookIntensity > 0.001f) ||
-            gradeParams.highlights != 0f ||
-            gradeParams.shadows != 0f ||
-            gradeParams.vignette > 0f ||
-            gradeParams.sharpen > 0f ||
-            gradeParams.filmGrain > 0f ||
-            gradeParams.halation > 0f ||
-            gradeParams.halftone > 0f ||
-            gradeParams.flowWarp > 0f ||
-            gradeParams.flowAura > 0f ||
-            gradeParams.selectiveHueStrength > 0f ||
-            gradeParams.crtRetro > 0f ||
-            gradeParams.slitScan > 0f ||
-            gradeParams.motionBlurIntensity > 0f ||
-            fx?.rainGlass?.enabled == true ||
-            fx?.hasGlow == true ||
-            fx?.hasCustomLut == true ||
-            fx?.hasCornerPin == true ||
-            hasGpuTransition
     }
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath, key2 = activeCrop) {
         value = if (imagePath.isNullOrBlank()) {
@@ -1495,49 +1420,92 @@ private fun MainStillImageLayer(
                     .background(scrimColor.copy(alpha = stageTrans.scrimAlpha)),
             )
         }
-        if (hasGlOnlyFx) {
-            Surface(
-                color = Color(0xCC0F172A),
-                contentColor = Color(0xFFBAE6FD),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
-            ) {
-                Text(
-                    text = "GL FX on export",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        if (gradeParams.vignette > 0.01f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = (gradeParams.vignette * 0.8f).coerceIn(0f, 0.9f))),
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = maxOf(size.width, size.height) * 0.65f,
+                    ),
+                )
+            }
+        }
+        if (gradeParams.halation > 0.01f || effectiveFx?.hasGlow == true) {
+            val leakAlpha = maxOf(gradeParams.halation * 0.28f, if (effectiveFx?.hasGlow == true) 0.16f else 0f)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                        colors = listOf(Color(0xFFFF8C42).copy(alpha = leakAlpha), Color.Transparent, Color(0xFFFFD166).copy(alpha = leakAlpha * 0.6f)),
+                    ),
                 )
             }
         }
     }
 }
 
-private fun buildStillColorFilter(params: ColorGradeParams): ColorFilter? {
-    if (params.brightness == 0f && params.contrast == 0f && params.saturation == 0f &&
-        params.warmth == 0f && params.tint == 0f
+private fun buildColorMatrixValues(params: ColorGradeParams): FloatArray? {
+    val hasLook = params.look != StudioLook.NONE && params.lookIntensity > 0.001f
+    if (!hasLook && params.brightness == 0f && params.contrast == 0f && params.saturation == 0f &&
+        params.warmth == 0f && params.tint == 0f && params.hue == 0f
     ) {
         return null
     }
-    val satMatrix = ColorMatrix().apply {
-        setToSaturation((1f + params.saturation).coerceIn(0f, 2f))
-    }
-    val contrastScale = (1f + params.contrast).coerceIn(0.2f, 2.2f)
-    val baseTranslate = (1f - contrastScale) * 127.5f + params.brightness * 0.35f * 255f * contrastScale
-    val redTranslate = baseTranslate + (params.warmth * 0.08f + params.tint * 0.04f) * 255f
-    val greenTranslate = baseTranslate - (params.tint * 0.08f) * 255f
-    val blueTranslate = baseTranslate + (-params.warmth * 0.08f + params.tint * 0.04f) * 255f
-    val toneMatrix = ColorMatrix(
+    val lookAmt = if (hasLook) params.lookIntensity.coerceIn(0f, 1f) else 0f
+    val lookSat = 1f + (params.lookSaturation() - 1f) * lookAmt
+    val lookContrast = 1f + (params.lookContrast() - 1f) * lookAmt
+    val gain = params.lookGain()
+    val lift = params.lookLift()
+    val effSat = (lookSat * (1f + params.saturation)).coerceIn(0f, 2.5f)
+    val effContrast = (lookContrast * (1f + params.contrast)).coerceIn(0.2f, 2.4f)
+
+    // Base saturation matrix
+    val satMatrix = ColorMatrix().apply { setToSaturation(effSat) }
+
+    // Rodrigues RGB hue rotation matrix preserving luminance
+    val rad = Math.toRadians(params.hue.toDouble())
+    val cosA = kotlin.math.cos(rad).toFloat()
+    val sinA = kotlin.math.sin(rad).toFloat()
+    val k = 1f / 3f
+    val s = kotlin.math.sqrt(k.toDouble()).toFloat()
+    val hueMatrix = ColorMatrix(
         floatArrayOf(
-            contrastScale, 0f, 0f, 0f, redTranslate,
-            0f, contrastScale, 0f, 0f, greenTranslate,
-            0f, 0f, contrastScale, 0f, blueTranslate,
+            cosA + (1f - cosA) * k, (1f - cosA) * k - s * sinA, (1f - cosA) * k + s * sinA, 0f, 0f,
+            (1f - cosA) * k + s * sinA, cosA + (1f - cosA) * k, (1f - cosA) * k - s * sinA, 0f, 0f,
+            (1f - cosA) * k - s * sinA, (1f - cosA) * k + s * sinA, cosA + (1f - cosA) * k, 0f, 0f,
             0f, 0f, 0f, 1f, 0f,
         ),
     )
+
+    val gR = 1f + (gain[0] - 1f) * lookAmt
+    val gG = 1f + (gain[1] - 1f) * lookAmt
+    val gB = 1f + (gain[2] - 1f) * lookAmt
+    val baseTranslate = (1f - effContrast) * 127.5f + params.brightness * 0.35f * 255f * effContrast
+    val redTranslate = baseTranslate + (lift[0] * lookAmt + params.warmth * 0.08f + params.tint * 0.04f) * 255f
+    val greenTranslate = baseTranslate + (lift[1] * lookAmt - params.tint * 0.08f) * 255f
+    val blueTranslate = baseTranslate + (lift[2] * lookAmt - params.warmth * 0.08f + params.tint * 0.04f) * 255f
+
+    val toneMatrix = ColorMatrix(
+        floatArrayOf(
+            effContrast * gR, 0f, 0f, 0f, redTranslate,
+            0f, effContrast * gG, 0f, 0f, greenTranslate,
+            0f, 0f, effContrast * gB, 0f, blueTranslate,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
+    toneMatrix.timesAssign(hueMatrix)
     toneMatrix.timesAssign(satMatrix)
-    return ColorFilter.colorMatrix(toneMatrix)
+    return toneMatrix.values
+}
+
+private fun buildStillColorFilter(params: ColorGradeParams): ColorFilter? {
+    val values = buildColorMatrixValues(params) ?: return null
+    return ColorFilter.colorMatrix(ColorMatrix(values))
+}
+
+private fun buildAndroidColorFilter(params: ColorGradeParams): android.graphics.ColorFilter? {
+    val values = buildColorMatrixValues(params) ?: return null
+    return android.graphics.ColorMatrixColorFilter(values)
 }
 
 @Composable
@@ -1548,6 +1516,7 @@ private fun StaticOverlayImage(
     borderWidthFraction: Float,
     borderColor: Color,
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
+    colorFilter: ColorFilter? = null,
     modifier: Modifier = Modifier,
 ) {
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = blendMode) {
@@ -1584,6 +1553,7 @@ private fun StaticOverlayImage(
                 bitmap = img,
                 contentDescription = "Overlay image",
                 contentScale = ContentScale.Fit,
+                colorFilter = colorFilter,
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -372,6 +372,7 @@ data class ClipVisualEffects(
     val saturation: Float = 0f,
     val warmth: Float = 0f,
     val tint: Float = 0f,
+    val hue: Float = 0f,
     val highlights: Float = 0f,
     val shadows: Float = 0f,
     val vignette: Float = 0f,
@@ -453,6 +454,7 @@ data class ClipVisualEffects(
             saturation == 0f &&
             warmth == 0f &&
             tint == 0f &&
+            hue == 0f &&
             highlights == 0f &&
             shadows == 0f &&
             vignette == 0f &&
@@ -513,6 +515,7 @@ data class ClipVisualEffects(
             saturation = clampFloat(saturation, MIN_SATURATION, MAX_SATURATION),
             warmth = clampFloat(warmth, MIN_WARMTH, MAX_WARMTH),
             tint = clampFloat(tint, MIN_TINT, MAX_TINT),
+            hue = clampFloat(hue, MIN_HUE, MAX_HUE),
             highlights = clampFloat(highlights, MIN_TONE, MAX_TONE),
             shadows = clampFloat(shadows, MIN_TONE, MAX_TONE),
             vignette = clampFloat(vignette, 0f, 1f),
@@ -750,6 +753,8 @@ data class ClipVisualEffects(
         const val MAX_WARMTH: Float = 0.5f
         const val MIN_TINT: Float = -0.5f
         const val MAX_TINT: Float = 0.5f
+        const val MIN_HUE: Float = -180f
+        const val MAX_HUE: Float = 180f
         const val MIN_TONE: Float = -1f
         const val MAX_TONE: Float = 1f
 

@@ -357,9 +357,12 @@ class Media3VideoExporter(
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
         val hasAnyLut = exportVideoIntervals.any { it.third.visualEffects?.hasCustomLut == true }
         val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
-        val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true }
+        val hasAnyFxLayers = com.projectmediapro.core.model.FloraFxRuntime.hasAnyFxLayer(project)
+        val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true } ||
+            project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasGlow == true }
+        val hasAnyFxRain = project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasRainGlass == true }
         // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
-        val hasGlVideoEffects = hasBeatFx || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
+        val hasGlVideoEffects = hasBeatFx || hasAnyFxLayers || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyFxRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -377,7 +380,7 @@ class Media3VideoExporter(
             )
         }
         // Composition-level ColorGrade, LUT, Rain, Glow, CornerPin, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
-        val hasAnyColorGrade = hasBeatFx || exportVideoIntervals.any { (_, _, clip) ->
+        val hasAnyColorGrade = hasBeatFx || hasAnyFxLayers || exportVideoIntervals.any { (_, _, clip) ->
             clip.visualEffects?.hasGradeTransitions == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -393,16 +396,26 @@ class Media3VideoExporter(
             }
             val gradeProvider: (Long) -> ColorGradeParams = { ptsUs ->
                 val timelineMs = (ptsUs / 1_000L).coerceAtLeast(0L)
+                val activeFx = if (hasAnyFxLayers) {
+                    com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, timelineMs)
+                } else {
+                    null
+                }
                 val match = gradeIntervals.firstOrNull { (start, end, _) -> timelineMs in start until end }
                     ?: gradeIntervals.lastOrNull { (start, _, _) -> timelineMs >= start }
                     ?: gradeIntervals.firstOrNull()
                 if (match == null) {
-                    ColorGradeParams()
+                    EditorPlaybackMapper.toColorGradeParams(activeFx)
                 } else {
                     val (startMs, endMs, clip) = match
                     val durMs = (endMs - startMs).coerceAtLeast(1L)
                     val posInClipMs = (timelineMs - startMs).coerceIn(0L, durMs)
-                    EditorPlaybackMapper.toColorGradeParamsAt(clip.visualEffects, posInClipMs, durMs, clip.animation)
+                    val mergedFx = if (activeFx != null) {
+                        com.projectmediapro.core.model.FloraFxRuntime.mergeVisualEffects(clip.visualEffects, activeFx)
+                    } else {
+                        clip.visualEffects
+                    }
+                    EditorPlaybackMapper.toColorGradeParamsAt(mergedFx, posInClipMs, durMs, clip.animation)
                 }
             }
             compositionVideoEffects.add(
@@ -451,14 +464,22 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if (hasAnyRain) {
+        if (hasAnyRain || hasAnyFxRain) {
             val rainIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass))
             }
             compositionVideoEffects.add(
                 RainGlassGlEffect(
                     paramsProvider = { ptsUs ->
-                        resolveIntervalParam(rainIntervals, ptsUs / 1_000L, RainGlassParams(enabled = false))
+                        val tMs = ptsUs / 1_000L
+                        val fxRain = if (hasAnyFxRain) {
+                            com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, tMs)?.rainGlass
+                                ?.let(EditorPlaybackMapper::toRainGlassParams)
+                        } else {
+                            null
+                        }
+                        if (fxRain?.enabled == true) fxRain
+                        else resolveIntervalParam(rainIntervals, tMs, RainGlassParams(enabled = false))
                     },
                 ),
             )
@@ -470,7 +491,15 @@ class Media3VideoExporter(
             compositionVideoEffects.add(
                 GlowGlEffect(
                     paramsProvider = { ptsUs ->
-                        resolveIntervalParam(glowIntervals, ptsUs / 1_000L, GlowParams.DISABLED)
+                        val tMs = ptsUs / 1_000L
+                        val fxGlow = if (hasAnyFxLayers) {
+                            com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, tMs)?.glow
+                                ?.let(EditorPlaybackMapper::toGlowParams)
+                        } else {
+                            null
+                        }
+                        if (fxGlow?.isActive == true) fxGlow
+                        else resolveIntervalParam(glowIntervals, tMs, GlowParams.DISABLED)
                     },
                 ),
             )

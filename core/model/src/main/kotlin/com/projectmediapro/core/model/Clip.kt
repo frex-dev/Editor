@@ -61,6 +61,7 @@ data class Clip(
     val hasActiveChromaKey: Boolean get() = chromaKey.enabled
     val isMorphShape: Boolean get() = morphShape != null
     val isBrushStroke: Boolean get() = brushStroke != null
+    val isFxLayer: Boolean get() = FloraFxRuntime.isFxLayer(this)
     val hasActiveParentLink: Boolean get() = parentLink?.sanitized()?.isActive == true
     val effectiveVolume: Float get() = if (muted) 0f else TimelineSanitizer.sanitizeVolume(volume)
 

@@ -187,6 +187,7 @@ internal fun ClipEffectsSheet(
     var saturation by remember(clip.id) { mutableFloatStateOf(init.saturation) }
     var warmth by remember(clip.id) { mutableFloatStateOf(init.warmth) }
     var tint by remember(clip.id) { mutableFloatStateOf(init.tint) }
+    var hue by remember(clip.id) { mutableFloatStateOf(init.hue) }
     var vignette by remember(clip.id) { mutableFloatStateOf(init.vignette) }
     var sharpen by remember(clip.id) { mutableFloatStateOf(init.sharpen) }
     var filmGrain by remember(clip.id) { mutableFloatStateOf(init.filmGrain) }
@@ -472,6 +473,7 @@ internal fun ClipEffectsSheet(
                     saturation = 0f
                     warmth = 0f
                     tint = 0f
+                    hue = 0f
                     vignette = 0f
                     sharpen = 0f
                     filmGrain = 0f
@@ -702,6 +704,17 @@ internal fun ClipEffectsSheet(
                         displayMultiplier = 200f,
                         valueUnitSuffix = "%",
                         onValueChange = { tint = it },
+                        onValueChangeFinished = { emitLiveEffects() },
+                    )
+                    PrecisionSliderRow(
+                        label = "Hue",
+                        value = hue,
+                        defaultValue = 0f,
+                        range = ClipVisualEffects.MIN_HUE..ClipVisualEffects.MAX_HUE,
+                        valueText = "${hue.roundToInt()}°",
+                        displayMultiplier = 1f,
+                        valueUnitSuffix = "°",
+                        onValueChange = { hue = it },
                         onValueChangeFinished = { emitLiveEffects() },
                     )
                     PrecisionSliderRow(
@@ -1885,6 +1898,7 @@ internal fun ClipEffectsSheet(
                     saturation = 0f
                     warmth = 0f
                     tint = 0f
+                    hue = 0f
                     vignette = 0f
                     sharpen = 0f
                     filmGrain = 0f

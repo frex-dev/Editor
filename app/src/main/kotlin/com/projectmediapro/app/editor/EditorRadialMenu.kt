@@ -224,14 +224,14 @@ fun EditorRadialMenu(
                             },
                             RadialSubmenuItem("layer_shape", "Shape", Icons.Rounded.CropSquare, EditorStudioTokens.SelectionGold, !isBusy) {
                                 activePage = RadialMenuPage.MAIN
-                                onEvent(EditorEvent.OpenAddMorphShape)
+                                onEvent(EditorEvent.AddDefaultShapeLayer(playheadProvider()))
                             },
                             RadialSubmenuItem("layer_effects", "Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, !isBusy) {
                                 activePage = RadialMenuPage.FX_LAYERS
                             },
                             RadialSubmenuItem("layer_sticker", "Stickers", Icons.Rounded.Category, EditorStudioTokens.TrackCaptions, !isBusy) {
                                 activePage = RadialMenuPage.MAIN
-                                onEvent(EditorEvent.OpenAddMorphShape)
+                                onEvent(EditorEvent.AddDefaultShapeLayer(playheadProvider()))
                             },
                             RadialSubmenuItem("layer_draw", "Handwriting", Icons.Rounded.Draw, EditorStudioTokens.TrackVideo, !isBusy) {
                                 activePage = RadialMenuPage.MAIN

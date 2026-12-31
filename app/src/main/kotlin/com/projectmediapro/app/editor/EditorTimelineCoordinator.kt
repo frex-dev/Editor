@@ -17,11 +17,9 @@ import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipTransformEngine
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.BrushStrokeConfig
-import com.projectmediapro.core.model.GlowConfig
 import com.projectmediapro.core.model.MorphMotionMode
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.MorphShapePreset
-import com.projectmediapro.core.model.MotionBlurConfig
 import com.projectmediapro.core.model.NewsBrandPreset
 import com.projectmediapro.core.model.NewsOverlayEngine
 import com.projectmediapro.core.model.NewsOverlayItem
@@ -29,17 +27,13 @@ import com.projectmediapro.core.model.OverlayKeyframe
 import com.projectmediapro.core.model.OverlayTrackEngine
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.Project
-import com.projectmediapro.core.model.RainGlassConfig
-import com.projectmediapro.core.model.RainGlassPreset
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TextTrackEngine
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TrackType
-import com.projectmediapro.core.model.VideoFilterPreset
 import com.projectmediapro.core.model.VideoTrackEngine
-import com.projectmediapro.core.model.videoClips
 import java.util.UUID
 
 /**
@@ -302,7 +296,9 @@ class EditorTimelineCoordinator(
 
     suspend fun applyClipEffects(effects: ClipVisualEffects, keepDialogOpen: Boolean = false): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
-        if (selected.trackType != TrackType.VIDEO) return EditorEditOutcome.NO_CHANGE
+        if (selected.trackType != TrackType.VIDEO && selected.trackType != TrackType.OVERLAY) {
+            return EditorEditOutcome.NO_CHANGE
+        }
         return store.transition(keepActiveDialog = keepDialogOpen, undoable = true) { project ->
             val updated = ClipTransformEngine.setVisualEffects(project, selected.clip.id, effects)
             updated.takeIf { it != project }
@@ -609,74 +605,71 @@ class EditorTimelineCoordinator(
         }
 
     /**
-     * Adds an FX effect overlay layer (Glitch, Auto HDR, Slow, Sparkle, RGB Split, Glow, Vignette,
-     * Noise/Grain, Pixelate, Distortion, Light Leak, Color Isolation) at the playhead.
+     * Adds a real, invisible-on-canvas FX effect layer (`flora://fx/<fxId>`) at the playhead.
+     * Its `visualEffects` payload is applied dynamically during live preview and export strictly
+     * across `[startTimeMs, endMs)`, so moving, trimming, looping, or deleting the layer works directly.
      */
     suspend fun addFxEffectLayer(fxId: String, displayName: String, playheadMs: Long): EditorEditOutcome {
-        val fxVisual = when (fxId) {
-            "fx_auto_hdr" -> ClipVisualEffects(contrast = 0.25f, saturation = 0.25f, brightness = 0.06f, sharpen = 0.45f)
-            "fx_glow" -> ClipVisualEffects(glow = GlowConfig(enabled = true, intensity = 2.2f, scattering = 8f, threshold = 0.35f))
-            "fx_glitch" -> ClipVisualEffects(filter = VideoFilterPreset.CYBER_NEON, crtRetro = 0.55f, contrast = 0.25f)
-            "fx_slow" -> ClipVisualEffects(motionBlur = MotionBlurConfig(intensity = 0.65f, angleDegrees = 0f))
-            "fx_sparkle" -> ClipVisualEffects(filter = VideoFilterPreset.AURORA_GLOW, halation = 0.6f, glow = GlowConfig(enabled = true, intensity = 1.8f, scattering = 6f, threshold = 0.45f))
-            "fx_rgb_split" -> ClipVisualEffects(filter = VideoFilterPreset.TOKYO_NIGHT, crtRetro = 0.40f, slitScan = 0.25f)
-            "fx_vignette" -> ClipVisualEffects(vignette = 0.72f)
-            "fx_grain" -> ClipVisualEffects(filter = VideoFilterPreset.RETRO_FILM, filmGrain = 0.55f)
-            "fx_pixelate" -> ClipVisualEffects(halftone = 0.55f, sharpen = 0.5f)
-            "fx_distortion" -> ClipVisualEffects(flowWarp = 0.45f, rainGlass = RainGlassConfig.forPreset(RainGlassPreset.SOFT_MIST))
-            "fx_light_leak" -> ClipVisualEffects(filter = VideoFilterPreset.GOLDEN_SUNSET, halation = 0.70f, brightness = 0.08f)
-            "fx_color_iso" -> ClipVisualEffects(selectiveHueStrength = 0.85f, contrast = 0.25f)
-            else -> ClipVisualEffects(filter = VideoFilterPreset.VIVID)
-        }
-        val activeClipId = store.loadedOrNull?.selectedLocation()?.takeIf { it.trackType == TrackType.VIDEO }?.clip?.id
-            ?: store.loadedOrNull?.project?.videoClips()?.firstOrNull()?.id
+        val fxVisual = com.projectmediapro.core.model.FloraFxRuntime.fxPresetEffects(fxId)
         val newClipId = idProvider()
         val newTrackId = idProvider()
-        return store.transition(preferredSelectedClipId = activeClipId ?: newClipId, undoable = true) { project ->
-            val withFx = if (activeClipId != null) {
-                val existing = project.findClipLocation(activeClipId)?.clip?.visualEffects ?: ClipVisualEffects()
-                val merged = existing.copy(
-                    filter = if (fxVisual.filter != VideoFilterPreset.NONE) fxVisual.filter else existing.filter,
-                    brightness = if (fxVisual.brightness != 0f) fxVisual.brightness else existing.brightness,
-                    contrast = if (fxVisual.contrast != 0f) fxVisual.contrast else existing.contrast,
-                    saturation = if (fxVisual.saturation != 0f) fxVisual.saturation else existing.saturation,
-                    vignette = maxOf(existing.vignette, fxVisual.vignette),
-                    sharpen = maxOf(existing.sharpen, fxVisual.sharpen),
-                    filmGrain = maxOf(existing.filmGrain, fxVisual.filmGrain),
-                    halation = maxOf(existing.halation, fxVisual.halation),
-                    halftone = maxOf(existing.halftone, fxVisual.halftone),
-                    flowWarp = maxOf(existing.flowWarp, fxVisual.flowWarp),
-                    crtRetro = maxOf(existing.crtRetro, fxVisual.crtRetro),
-                    slitScan = maxOf(existing.slitScan, fxVisual.slitScan),
-                    selectiveHueStrength = maxOf(existing.selectiveHueStrength, fxVisual.selectiveHueStrength),
-                    glow = fxVisual.glow ?: existing.glow,
-                    motionBlur = fxVisual.motionBlur ?: existing.motionBlur,
-                    rainGlass = fxVisual.rainGlass ?: existing.rainGlass,
-                ).sanitized()
-                ClipTransformEngine.setVisualEffects(project, activeClipId, merged)
-            } else {
-                project
-            }
-            // Also register a dedicated editable FX layer badge so users see & trim FX directly on the timeline.
-            val badgeConfig = MorphShapeConfig(
-                startShape = MorphShapePreset.RECTANGLE,
-                endShape = MorphShapePreset.RECTANGLE,
-                motionMode = MorphMotionMode.STATIC,
-                fillColorArgb = 0xFF8B5CF6L,
-                gradientEndColorArgb = 0xFF38BDF8L,
-                strokeColorArgb = 0xFFFFFFFFL,
-                strokeWidthFraction = 0.03f,
-                labelText = displayName.take(12).uppercase(),
-                shadowEnabled = false,
-                fillOpacity = 0.22f,
-            ).sanitized()
+        val startMs = playheadMs.coerceAtLeast(0L)
+        val durMs = com.projectmediapro.core.model.FloraFxRuntime.DEFAULT_FX_DURATION_MS
+        return store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
+            val fxClip = Clip(
+                id = newClipId,
+                mediaUri = "${com.projectmediapro.core.model.FloraFxRuntime.FX_MEDIA_URI_PREFIX}$fxId",
+                startTimeMs = startMs,
+                durationMs = durMs,
+                trimStartMs = 0L,
+                trimEndMs = durMs,
+                sourceDurationMs = durMs,
+                volume = 0f,
+                isVideo = false,
+                isStillImage = false,
+                visualEffects = fxVisual,
+                displayName = displayName.trim().ifBlank { "FX" },
+            )
+            val updated = com.projectmediapro.core.model.Track(
+                id = newTrackId,
+                type = TrackType.OVERLAY,
+                clips = listOf(fxClip),
+            )
+            val nextTracks = project.tracks + updated
+            project.copy(
+                tracks = nextTracks,
+                durationMs = TimelineSanitizer.latestClipEndMs(nextTracks),
+            )
+        }
+    }
+
+    /**
+     * Immediately inserts an editable 4-corner Rectangle shape layer at the playhead and selects it
+     * so the right-side Shape Studio inspector opens right away.
+     */
+    suspend fun addDefaultShapeLayer(playheadMs: Long): EditorEditOutcome {
+        val newClipId = idProvider()
+        val newTrackId = idProvider()
+        val defaultConfig = MorphShapeConfig(
+            startShape = MorphShapePreset.RECTANGLE,
+            endShape = MorphShapePreset.RECTANGLE,
+            motionMode = MorphMotionMode.STATIC,
+            fillColorArgb = 0xFF38BDF8L,
+            gradientEndColorArgb = null,
+            strokeColorArgb = 0xFFFFFFFFL,
+            strokeWidthFraction = 0.02f,
+            cornerCount = 4,
+            fillOpacity = 1f,
+            shadowEnabled = false,
+        ).sanitized()
+        return store.transition(preferredSelectedClipId = newClipId, undoable = true) { project ->
             OverlayTrackEngine.addMorphShapeClip(
-                project = withFx,
+                project = project,
                 clipId = newClipId,
-                config = badgeConfig,
+                config = defaultConfig,
                 newTrackId = newTrackId,
                 startTimeMs = playheadMs.coerceAtLeast(0L),
-                displayName = "FX: $displayName",
+                displayName = "Rectangle",
             )
         }
     }
