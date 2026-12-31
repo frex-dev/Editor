@@ -18,13 +18,17 @@ import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
+import androidx.media3.effect.DebugTraceUtil
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
 import com.projectmediapro.core.model.CanvasBackground
@@ -373,6 +377,16 @@ class Media3VideoExporter(
 
         val videoItems = mutableListOf<EditedMediaItem>()
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
+        data class VideoAudioEntry(
+            val clip: Clip,
+            val mediaUri: Uri,
+            val clipDurMs: Long,
+            val timelineStartMs: Long,
+            val clipHasAudio: Boolean,
+            val morphIn: Boolean,
+            val morphOut: Boolean,
+        )
+        val videoAudioEntries = mutableListOf<VideoAudioEntry>()
         var videoCursorMs = 0L
         var hasAudioLessVideoItem = false
         var hasAudioBearingVideoItem = false
@@ -386,6 +400,10 @@ class Media3VideoExporter(
             }
             val morphIn = idx > 0 && MorphCutMath.junctionDurationMs(exportSpans[idx - 1], exportSpans[idx]) > 0L
             val morphOut = idx + 1 < exportSpans.size && MorphCutMath.junctionDurationMs(exportSpans[idx], exportSpans[idx + 1]) > 0L
+            // Always emit pure video-only items in Sequence 0 (removeAudio = true) and place
+            // video-clip audio into its own decoupled Sequence 1 (removeVideo = true). This breaks
+            // Media3's single-sequence VFR/ClippingConfiguration muxer deadlock (androidx/media#3357)
+            // and eliminates cross-track SpeedChangingAudioProcessor <-> TimestampAdjustment stalls.
             videoItems.add(
                 buildVideoEditedItem(
                     project = project,
@@ -394,10 +412,21 @@ class Media3VideoExporter(
                     spec = spec,
                     clipTimelineStartMs = videoCursorMs,
                     duckGainAtTimelineMs = duckGainAtTimelineMs,
-                    clipHasAudio = clipHasAudio,
+                    clipHasAudio = false,
                     morphAudioSeamIn = morphIn,
                     morphAudioSeamOut = morphOut,
                     deferCanvasBgToComposition = hasCompositionCanvasBg,
+                ),
+            )
+            videoAudioEntries.add(
+                VideoAudioEntry(
+                    clip = clip,
+                    mediaUri = mediaUri,
+                    clipDurMs = clipDurMs,
+                    timelineStartMs = videoCursorMs,
+                    clipHasAudio = clipHasAudio,
+                    morphIn = morphIn,
+                    morphOut = morphOut,
                 ),
             )
             exportVideoIntervals.add(Triple(videoCursorMs, videoCursorMs + clipDurMs, clip))
@@ -414,9 +443,38 @@ class Media3VideoExporter(
         sequences.add(EditedMediaItemSequence(videoItems))
 
         val totalVideoDurationMs = videoCursorMs.coerceAtLeast(1L)
+        var silenceReady = false
+
+        // Decoupled Sequence 1 for primary video-track audio (keeps exact timeline alignment via silent gaps).
+        if (hasAudioBearingVideoItem) {
+            val videoAudioItems = mutableListOf<EditedMediaItem>()
+            for (entry in videoAudioEntries) {
+                if (entry.clipHasAudio) {
+                    videoAudioItems.add(
+                        buildVideoTrackAudioEditedItem(
+                            clip = entry.clip,
+                            mediaUri = entry.mediaUri,
+                            durMs = entry.clipDurMs,
+                            clipTimelineStartMs = entry.timelineStartMs,
+                            duckGainAtTimelineMs = duckGainAtTimelineMs,
+                            morphAudioSeamIn = entry.morphIn,
+                            morphAudioSeamOut = entry.morphOut,
+                        ),
+                    )
+                } else {
+                    if (!silenceReady) {
+                        writeSilentWav(silentGapFile, SILENT_WAV_CHUNK_MS)
+                        silenceReady = true
+                    }
+                    appendSilentGapItems(videoAudioItems, silentGapFile, entry.clipDurMs)
+                }
+            }
+            if (videoAudioItems.isNotEmpty()) {
+                sequences.add(EditedMediaItemSequence(videoAudioItems))
+            }
+        }
 
         // Positioned multi-lane audio sequences clamped to totalVideoDurationMs so audio never outruns video.
-        var silenceReady = false
         for (audioTrack in project.tracksOf(TrackType.AUDIO)) {
             val activeClips = audioTrack.clips
                 .filter { !it.muted }
@@ -484,15 +542,12 @@ class Media3VideoExporter(
         }
 
         val compositionBuilder = Composition.Builder(sequences)
-        if (
-            (hasAudioLessVideoItem && (hasAudioBearingVideoItem || sequences.size > 1)) ||
-            (forceAudioTrackOverride && (hasAudioBearingVideoItem || sequences.size > 1))
-        ) {
+        if (forceAudioTrackOverride && sequences.size > 1) {
             compositionBuilder.experimentalSetForceAudioTrack(true)
         }
         log?.add(
             "COMP",
-            "sequences=${sequences.size} videoItems=${videoItems.size} audioBearing=$hasAudioBearingVideoItem audioLess=$hasAudioLessVideoItem simpleFx=$simplifyHeavyEffects",
+            "decoupledAV=true sequences=${sequences.size} videoItems=${videoItems.size} audioBearing=$hasAudioBearingVideoItem audioLess=$hasAudioLessVideoItem simpleFx=$simplifyHeavyEffects",
         )
         val memoryBudget = DeviceMemoryBudget.resolve(appContext)
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
@@ -800,20 +855,15 @@ class Media3VideoExporter(
         val videoEffects = mutableListOf<Effect>()
         val audioProcessors = mutableListOf<AudioProcessor>()
 
-        // True Media3 1.4.1 speed retiming (constant speed or SpeedRampEvaluator curve)
+        // Lock-free video-only speed retiming (no cross-track wait on SpeedChangingAudioProcessor).
         val hasSpeedRamp = clip.speedRamp != SpeedRampPreset.NONE
         if (!clip.isStillImage && (speed != 1.0f || hasSpeedRamp)) {
-            val provider = if (hasSpeedRamp) {
+            if (hasSpeedRamp) {
                 val sourceSpanUs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L) * 1_000L
-                rampSpeedProvider(clip.speedRamp, sourceSpanUs)
+                videoEffects.add(SpeedChangeEffect(rampSpeedProvider(clip.speedRamp, sourceSpanUs)))
             } else {
-                constantSpeedProvider(speed)
+                videoEffects.add(SpeedChangeEffect(speed))
             }
-            val speedPair = Effects.createExperimentalSpeedChangingEffect(provider)
-            if (clipHasAudio) {
-                audioProcessors.add(speedPair.first)
-            }
-            videoEffects.add(speedPair.second)
         }
 
         val crop = clip.crop?.sanitized()?.takeUnless { it.isIdentity }
@@ -953,21 +1003,74 @@ class Media3VideoExporter(
         }
         val audioProcessors = mutableListOf<AudioProcessor>()
         val hasSpeedRamp = clip.speedRamp != SpeedRampPreset.NONE
-        if (speed != 1.0f || hasSpeedRamp) {
-            val provider = if (hasSpeedRamp) {
-                val sourceSpanUs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L) * 1_000L
-                rampSpeedProvider(clip.speedRamp, sourceSpanUs)
-            } else {
-                constantSpeedProvider(speed)
-            }
-            val speedPair = Effects.createExperimentalSpeedChangingEffect(provider)
-            audioProcessors.add(speedPair.first)
+        if (hasSpeedRamp) {
+            val sourceSpanUs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L) * 1_000L
+            audioProcessors.add(SpeedChangingAudioProcessor(rampSpeedProvider(clip.speedRamp, sourceSpanUs)))
+        } else if (speed != 1.0f) {
+            audioProcessors.add(SonicAudioProcessor().apply { setSpeed(speed) })
         }
         val dsp = LiveAudioEnhanceProcessor(
             clipTimelineStartMs = clipTimelineStartMs,
             duckGainAtTimelineMs = duckGainAtTimelineMs,
         ).apply {
             update(EditorPlaybackMapper.toAudioDspConfig(clip, durMs))
+        }
+        audioProcessors.add(dsp)
+
+        return EditedMediaItem.Builder(mediaItemBuilder.build())
+            .setRemoveVideo(true)
+            .setEffects(Effects(audioProcessors, emptyList()))
+            .build()
+    }
+
+    private fun buildVideoTrackAudioEditedItem(
+        clip: Clip,
+        mediaUri: Uri,
+        durMs: Long,
+        clipTimelineStartMs: Long,
+        duckGainAtTimelineMs: ((Long) -> Float)?,
+        morphAudioSeamIn: Boolean,
+        morphAudioSeamOut: Boolean,
+    ): EditedMediaItem {
+        val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+        val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
+        val speed = TimelineSanitizer.effectiveSpeed(clip)
+
+        val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
+        val hasStartTrim = trimStart > 0L
+        val hasEndTrim = clip.sourceDurationMs > 0L && trimEnd < clip.sourceDurationMs - 50L
+        if (trimEnd > trimStart && (hasStartTrim || hasEndTrim)) {
+            mediaItemBuilder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(trimStart)
+                    .setEndPositionMs(trimEnd)
+                    .build(),
+            )
+        }
+
+        val audioProcessors = mutableListOf<AudioProcessor>()
+        val hasSpeedRamp = clip.speedRamp != SpeedRampPreset.NONE
+        if (hasSpeedRamp) {
+            val sourceSpanUs = TimelineSanitizer.effectiveSourceSpanMs(clip).coerceAtLeast(1L) * 1_000L
+            audioProcessors.add(SpeedChangingAudioProcessor(rampSpeedProvider(clip.speedRamp, sourceSpanUs)))
+        } else if (speed != 1.0f) {
+            audioProcessors.add(SonicAudioProcessor().apply { setSpeed(speed) })
+        }
+
+        val baseDsp = EditorPlaybackMapper.toAudioDspConfig(clip, durMs)
+        val effectiveDsp = if (morphAudioSeamIn || morphAudioSeamOut) {
+            baseDsp.copy(
+                fadeInMs = MorphCutMath.effectiveAudioSeamFadeMs(baseDsp.fadeInMs, morphAudioSeamIn, durMs),
+                fadeOutMs = MorphCutMath.effectiveAudioSeamFadeMs(baseDsp.fadeOutMs, morphAudioSeamOut, durMs),
+            )
+        } else {
+            baseDsp
+        }
+        val dsp = LiveAudioEnhanceProcessor(
+            clipTimelineStartMs = clipTimelineStartMs,
+            duckGainAtTimelineMs = duckGainAtTimelineMs,
+        ).apply {
+            update(effectiveDsp)
         }
         audioProcessors.add(dsp)
 
@@ -1320,6 +1423,8 @@ class Media3VideoExporter(
             }
 
             try {
+                DebugTraceUtil.enableTracing = true
+                DebugTraceUtil.reset()
                 transformer.start(composition, outputFile.absolutePath)
                 mainHandler.postDelayed(pollRunnable, PROGRESS_POLL_MS)
             } catch (err: Exception) {
