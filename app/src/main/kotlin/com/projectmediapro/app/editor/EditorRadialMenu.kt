@@ -639,7 +639,7 @@ private fun RadialSubmenuSheet(
         }
         HorizontalDivider(color = EditorStudioTokens.Hairline)
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(3),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),

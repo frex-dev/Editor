@@ -1507,7 +1507,7 @@ private fun TimelineTrackRow(
                         val nextClip = clips[idx + 1]
                         val junctionMs = nextClip.startTimeMs.coerceAtLeast(0L)
                         val junctionXDp = ((junctionMs / 1_000f) * dpPerSecond).dp
-                        val hasTransition = nextClip.transitionIn != ClipTransition.NONE
+                        val hasTransition = nextClip.visualEffects?.transitionIn != null && nextClip.visualEffects?.transitionIn != ClipTransition.NONE
                         key("trans_${nextClip.id}") {
                             Box(
                                 modifier = Modifier
