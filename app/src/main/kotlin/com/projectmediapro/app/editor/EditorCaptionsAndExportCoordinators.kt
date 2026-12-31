@@ -745,6 +745,8 @@ class EditorExportCoordinator(
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
         container: ExportContainer? = null,
+        customVideoBitrateMbps: Float? = null,
+        audioBitrateKbps: Int? = null,
     ) {
         store.transition(keepActiveDialog = true, undoable = false) { project ->
             val updated = project.copy(
@@ -752,6 +754,8 @@ class EditorExportCoordinator(
                 exportFrameRate = frameRate ?: project.exportFrameRate,
                 exportBitrate = bitrate ?: project.exportBitrate,
                 exportContainer = container ?: project.exportContainer,
+                customVideoBitrateMbps = customVideoBitrateMbps?.coerceIn(0f, 50f) ?: project.customVideoBitrateMbps,
+                audioBitrateKbps = audioBitrateKbps?.coerceIn(64, 320) ?: project.audioBitrateKbps,
             )
             updated.takeIf { it != project }
         }
@@ -763,10 +767,16 @@ class EditorExportCoordinator(
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
         container: ExportContainer? = null,
+        customVideoBitrateMbps: Float? = null,
+        audioBitrateKbps: Int? = null,
     ) {
-        if (container != null) {
+        if (container != null || customVideoBitrateMbps != null || audioBitrateKbps != null) {
             store.transition(keepActiveDialog = true, undoable = false) { project ->
-                project.copy(exportContainer = container).takeIf { it != project }
+                project.copy(
+                    exportContainer = container ?: project.exportContainer,
+                    customVideoBitrateMbps = customVideoBitrateMbps?.coerceIn(0f, 50f) ?: project.customVideoBitrateMbps,
+                    audioBitrateKbps = audioBitrateKbps?.coerceIn(64, 320) ?: project.audioBitrateKbps,
+                ).takeIf { it != project }
             }
         }
         cancellingExportJob?.join()

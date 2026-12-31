@@ -23,15 +23,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -289,14 +289,15 @@ fun EditorLandscapeWorkspace(
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
 
-    Row(modifier = Modifier.fillMaxSize()) {
+    Row(modifier = Modifier.fillMaxSize().background(EditorStudioTokens.ChromeBar)) {
         EditorLeftVerticalToolbar(
             hasKeyframeTarget = isOverlayLayerSelected,
             canUndo = loaded.canUndo && !loaded.isBusy,
             canRedo = loaded.canRedo && !loaded.isBusy,
             snapEnabled = magneticSnapEnabled,
             topLayersExpanded = topLayersExpanded,
-            onCapture = { onEvent(EditorEvent.SaveFrameSnapshot(playheadFlow.value)) },
+            onCaptureSave = { onEvent(EditorEvent.SaveFrameSnapshot(playheadFlow.value)) },
+            onCaptureAddLayer = { onEvent(EditorEvent.CaptureAndAddAsLayer(playheadFlow.value)) },
             onSettings = { onEvent(EditorEvent.OpenCanvas) },
             onUndo = { onEvent(EditorEvent.Undo) },
             onRedo = { onEvent(EditorEvent.Redo) },
@@ -568,7 +569,8 @@ private fun EditorLeftVerticalToolbar(
     canRedo: Boolean,
     snapEnabled: Boolean,
     topLayersExpanded: Boolean,
-    onCapture: () -> Unit,
+    onCaptureSave: () -> Unit,
+    onCaptureAddLayer: () -> Unit,
     onSettings: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -580,40 +582,83 @@ private fun EditorLeftVerticalToolbar(
     onToggleSnap: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    var showCaptureMenu by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
-            .width(54.dp)
+            .width(56.dp)
             .fillMaxHeight()
             .background(EditorStudioTokens.ChromeBar)
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        LeftToolbarLabeledAction(
-            label = "Capture",
-            contentDescription = "Capture frame",
-            color = EditorStudioTokens.TextSecondary,
-            onClick = onCapture,
-        ) { tint ->
-            Icon(
-                imageVector = Icons.Rounded.CameraAlt,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(16.dp),
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            LeftToolbarLabeledAction(
+                label = "Capture",
+                contentDescription = "Capture frame options",
+                color = EditorStudioTokens.TextSecondary,
+                onClick = { showCaptureMenu = true },
+                modifier = Modifier.fillMaxSize(),
+            ) { tint ->
+                Icon(
+                    imageVector = Icons.Rounded.CameraAlt,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = showCaptureMenu,
+                onDismissRequest = { showCaptureMenu = false },
+                containerColor = EditorStudioTokens.ChromeElevated,
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Capture & Save",
+                            color = EditorStudioTokens.TextPrimary,
+                            fontSize = 13.sp,
+                        )
+                    },
+                    onClick = {
+                        showCaptureMenu = false
+                        onCaptureSave()
+                    },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Capture & Add as Layer",
+                            color = accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    },
+                    onClick = {
+                        showCaptureMenu = false
+                        onCaptureAddLayer()
+                    },
+                )
+            }
         }
         LeftToolbarLabeledAction(
             label = "Settings",
             contentDescription = "Project settings",
             color = EditorStudioTokens.TextSecondary,
             onClick = onSettings,
+            modifier = Modifier.fillMaxWidth().weight(1f),
         ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
         if (hasKeyframeTarget) {
@@ -624,11 +669,12 @@ private fun EditorLeftVerticalToolbar(
                 highlighted = true,
                 highlightColor = accent,
                 onClick = onAddKeyframe,
+                modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
                 KeyframeDiamondSymbol(
                     isAdd = true,
                     color = tint,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
             LeftToolbarLabeledAction(
@@ -638,11 +684,12 @@ private fun EditorLeftVerticalToolbar(
                 highlighted = true,
                 highlightColor = EditorStudioTokens.AccentDestructive,
                 onClick = onRemoveKeyframe,
+                modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
                 KeyframeDiamondSymbol(
                     isAdd = false,
                     color = tint,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
         } else {
@@ -652,12 +699,13 @@ private fun EditorLeftVerticalToolbar(
                 color = if (canUndo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
                 enabled = canUndo,
                 onClick = onUndo,
+                modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
             LeftToolbarLabeledAction(
@@ -666,12 +714,13 @@ private fun EditorLeftVerticalToolbar(
                 color = if (canRedo) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
                 enabled = canRedo,
                 onClick = onRedo,
+                modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Redo,
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }
@@ -682,12 +731,13 @@ private fun EditorLeftVerticalToolbar(
             highlighted = topLayersExpanded,
             highlightColor = accent,
             onClick = onToggleTopAlign,
+            modifier = Modifier.fillMaxWidth().weight(1f),
         ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.VerticalAlignTop,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
         LeftToolbarLabeledAction(
@@ -695,12 +745,13 @@ private fun EditorLeftVerticalToolbar(
             contentDescription = "Previous clip or start",
             color = EditorStudioTokens.TextSecondary,
             onClick = onPrev,
+            modifier = Modifier.fillMaxWidth().weight(1f),
         ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
         LeftToolbarLabeledAction(
@@ -708,12 +759,13 @@ private fun EditorLeftVerticalToolbar(
             contentDescription = "Next clip or end",
             color = EditorStudioTokens.TextSecondary,
             onClick = onNext,
+            modifier = Modifier.fillMaxWidth().weight(1f),
         ) { tint ->
             Icon(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
         LeftToolbarLabeledAction(
@@ -723,10 +775,11 @@ private fun EditorLeftVerticalToolbar(
             highlighted = snapEnabled,
             highlightColor = accent,
             onClick = onToggleSnap,
+            modifier = Modifier.fillMaxWidth().weight(1f),
         ) { tint ->
             HorseshoeMagnetSymbol(
                 color = tint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
     }
@@ -741,10 +794,11 @@ private fun LeftToolbarLabeledAction(
     highlighted: Boolean = false,
     highlightColor: Color = color,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     icon: @Composable (Color) -> Unit,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(if (highlighted) highlightColor.copy(alpha = 0.16f) else Color.Transparent)
@@ -755,16 +809,17 @@ private fun LeftToolbarLabeledAction(
             )
             .semantics { this.contentDescription = contentDescription }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 3.dp),
+            .padding(horizontal = 2.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         icon(color)
-        Spacer(modifier = Modifier.height(1.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            fontSize = 7.5.sp,
-            lineHeight = 9.sp,
-            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = 8.5.sp,
+            lineHeight = 10.sp,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

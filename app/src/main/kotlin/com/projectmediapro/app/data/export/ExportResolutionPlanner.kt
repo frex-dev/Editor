@@ -136,9 +136,15 @@ object ExportResolutionPlanner {
             ExportBitrate.HIGH -> 1.5f
         }
         val codecEfficiency = if (project.exportCodec == ExportCodec.HEVC) 0.78f else 1.0f
-        val bitrateBps = (baseBps * fpsMultiplier * bitrateMultiplier * codecEfficiency)
-            .roundToInt()
-            .coerceIn(1_000_000, 80_000_000)
+        val bitrateBps = if (project.customVideoBitrateMbps > 0.1f) {
+            (project.customVideoBitrateMbps * 1_000_000f)
+                .roundToInt()
+                .coerceIn(1_000_000, 80_000_000)
+        } else {
+            (baseBps * fpsMultiplier * bitrateMultiplier * codecEfficiency)
+                .roundToInt()
+                .coerceIn(1_000_000, 80_000_000)
+        }
 
         val primaryMime = when (project.exportCodec) {
             ExportCodec.HEVC -> ExportSpec.MIME_HEVC
@@ -160,10 +166,14 @@ object ExportResolutionPlanner {
      * Estimates final MP4 size from planned video bitrate + stereo AAC audio + 8% MP4 muxer/VBR
      * overhead so pre-flight checks catch storage exhaustion before spending minutes encoding.
      */
-    fun estimateOutputBytes(spec: ExportSpec, durationMs: Long): Long {
+    fun estimateOutputBytes(
+        spec: ExportSpec,
+        durationMs: Long,
+        audioBitrateBps: Int = ESTIMATED_AUDIO_BITRATE_BPS,
+    ): Long {
         if (durationMs <= 0L) return 0L
         val totalBitsPerSecond = spec.videoBitrateBps.toLong().coerceAtLeast(0L) +
-            ESTIMATED_AUDIO_BITRATE_BPS.toLong()
+            audioBitrateBps.toLong().coerceAtLeast(0L)
         val seconds = durationMs.toDouble() / 1_000.0
         val estimated = (seconds * totalBitsPerSecond.toDouble() / 8.0) * CONTAINER_OVERHEAD_MULTIPLIER
         if (!estimated.isFinite() || estimated <= 0.0) return 0L

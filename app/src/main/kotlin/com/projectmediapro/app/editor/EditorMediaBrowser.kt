@@ -1,6 +1,7 @@
 package com.projectmediapro.app.editor
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,6 +9,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import androidx.activity.compose.BackHandler
@@ -268,6 +270,7 @@ object FloraAssetsCatalog {
 enum class MediaFolderKind {
     FLORA_ASSETS,
     PROJECT_MEDIA,
+    MEDIASTORE_BUCKET,
     SAF_TREE,
 }
 
@@ -280,6 +283,7 @@ data class MediaFolderEntry(
     val folderDocumentUri: String? = null,
     val previewUri: String? = null,
     val previewIsVideo: Boolean = false,
+    val bucketId: String? = null,
 )
 
 data class MediaBrowserItem(
@@ -364,25 +368,35 @@ fun EditorMediaBrowser(
         buildProjectMediaItems(loaded)
     }
 
-    val safFolders by produceState<List<MediaFolderEntry>>(
+    val deviceFolders by produceState<List<MediaFolderEntry>>(
         initialValue = emptyList(),
         context,
         pinnedTreeUris,
     ) {
         value = withContext(Dispatchers.IO) {
-            scanPinnedTreeFolders(context.contentResolver, pinnedTreeUris)
+            val saf = scanPinnedTreeFolders(context.contentResolver, pinnedTreeUris)
+            val buckets = scanMediaStoreFolders(context.contentResolver)
+            val safNames = saf.mapTo(HashSet()) { it.name.lowercase(Locale.US) }
+            buildList {
+                addAll(saf)
+                for (bucket in buckets) {
+                    if (bucket.name.lowercase(Locale.US) !in safNames) {
+                        add(bucket)
+                    }
+                }
+            }
         }
     }
 
-    val orderedFolders = remember(safFolders, projectMediaItems.size, floraItems.size) {
+    val orderedFolders = remember(deviceFolders, projectMediaItems.size, floraItems.size) {
         FloraAssetsCatalog.buildOrderedFolders(
-            pinnedFolders = safFolders,
+            pinnedFolders = deviceFolders,
             projectMediaCount = projectMediaItems.size,
             floraItemCount = floraItems.size,
         )
     }
 
-    // Keep folder media list updated when a SAF folder is open.
+    // Keep folder media list updated when a SAF or MediaStore folder is open.
     val openFolderItems by produceState<List<MediaBrowserItem>>(
         initialValue = emptyList(),
         selectedFolder?.id,
@@ -392,6 +406,14 @@ fun EditorMediaBrowser(
         value = when {
             folder == null -> emptyList()
             folder.kind == MediaFolderKind.PROJECT_MEDIA -> projectMediaItems
+            folder.kind == MediaFolderKind.MEDIASTORE_BUCKET && folder.bucketId != null -> {
+                withContext(Dispatchers.IO) {
+                    listMediaInBucket(
+                        resolver = context.contentResolver,
+                        bucketId = folder.bucketId,
+                    )
+                }
+            }
             folder.kind == MediaFolderKind.SAF_TREE && folder.treeUri != null && folder.folderDocumentUri != null -> {
                 withContext(Dispatchers.IO) {
                     listMediaInSafFolder(
@@ -1388,4 +1410,166 @@ private fun loadBrowserThumbnail(
     val imageBitmap = bitmap?.asImageBitmap() ?: return null
     BrowserThumbCache.put(cacheKey, imageBitmap)
     return imageBitmap
+}
+
+private data class BucketAccumulator(
+    val bucketId: String,
+    val name: String,
+    var count: Int = 0,
+    var previewUri: String? = null,
+    var previewIsVideo: Boolean = false,
+)
+
+/**
+ * Queries Android's MediaStore video and image tables to auto-populate Gallery-style folders
+ * (Camera, Screenshots, Movies, DCIM, Pictures, etc.) without adding extra manifest permissions.
+ * Returns only buckets accessible to the app under scoped storage; `+ Folder` remains available
+ * for pinning any additional SAF directory.
+ */
+private fun scanMediaStoreFolders(resolver: ContentResolver): List<MediaFolderEntry> {
+    val buckets = LinkedHashMap<String, BucketAccumulator>()
+    val sources = listOf(
+        Triple(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, MediaStore.Video.Media.BUCKET_ID),
+        Triple(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, MediaStore.Images.Media.BUCKET_ID),
+    )
+    for ((collection, isVideo, bucketIdCol) in sources) {
+        val nameCol = if (isVideo) {
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+        } else {
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+        }
+        val idCol = MediaStore.MediaColumns._ID
+        val dateCol = MediaStore.MediaColumns.DATE_MODIFIED
+        try {
+            resolver.query(
+                collection,
+                arrayOf(idCol, bucketIdCol, nameCol, dateCol),
+                null,
+                null,
+                "$dateCol DESC",
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(idCol)
+                val bIdIdx = cursor.getColumnIndex(bucketIdCol)
+                val bNameIdx = cursor.getColumnIndex(nameCol)
+                if (idIdx < 0 || bIdIdx < 0 || bNameIdx < 0) return@use
+                var scanned = 0
+                while (cursor.moveToNext() && scanned < 2_500) {
+                    scanned++
+                    val itemId = cursor.getLong(idIdx)
+                    val bId = cursor.getString(bIdIdx)?.takeIf { it.isNotBlank() } ?: continue
+                    val bName = cursor.getString(bNameIdx)?.takeIf { it.isNotBlank() } ?: "Media"
+                    val acc = buckets.getOrPut(bId) { BucketAccumulator(bucketId = bId, name = bName) }
+                    acc.count++
+                    if (acc.previewUri == null) {
+                        acc.previewUri = ContentUris.withAppendedId(collection, itemId).toString()
+                        acc.previewIsVideo = isVideo
+                    }
+                }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: RuntimeException) {
+            continue
+        }
+    }
+    return buckets.values.map { acc ->
+        MediaFolderEntry(
+            id = "ms_${acc.bucketId}",
+            name = acc.name,
+            itemCount = acc.count,
+            kind = MediaFolderKind.MEDIASTORE_BUCKET,
+            previewUri = acc.previewUri,
+            previewIsVideo = acc.previewIsVideo,
+            bucketId = acc.bucketId,
+        )
+    }
+}
+
+private fun listMediaInBucket(
+    resolver: ContentResolver,
+    bucketId: String,
+): List<MediaBrowserItem> {
+    val entries = ArrayList<Pair<Long, MediaBrowserItem>>()
+    // Query videos in bucket
+    try {
+        resolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.DURATION,
+                MediaStore.Video.Media.DATE_MODIFIED,
+            ),
+            "${MediaStore.Video.Media.BUCKET_ID} = ?",
+            arrayOf(bucketId),
+            "${MediaStore.Video.Media.DATE_MODIFIED} DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+            val nameIdx = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+            val durIdx = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+            val dateIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+            while (cursor.moveToNext() && entries.size < 400) {
+                val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().ifBlank { "Video" } else "Video"
+                val dur = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                val modified = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
+                entries.add(
+                    modified to MediaBrowserItem(
+                        id = "msv_$id",
+                        uri = uri,
+                        displayName = name,
+                        isVideo = true,
+                        sourceDurationMs = dur,
+                    ),
+                )
+            }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: RuntimeException) {
+        // Ignore scoped-storage denial cleanly.
+    }
+    // Query images / GIFs in bucket
+    try {
+        resolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.MIME_TYPE,
+                MediaStore.Images.Media.DATE_MODIFIED,
+            ),
+            "${MediaStore.Images.Media.BUCKET_ID} = ?",
+            arrayOf(bucketId),
+            "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+            val nameIdx = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+            val dateIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+            while (cursor.moveToNext() && entries.size < 600) {
+                val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().ifBlank { "Image" } else "Image"
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                val modified = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id).toString()
+                val isGif = mime.equals("image/gif", ignoreCase = true) || name.endsWith(".gif", ignoreCase = true)
+                entries.add(
+                    modified to MediaBrowserItem(
+                        id = "msi_$id",
+                        uri = uri,
+                        displayName = name,
+                        isVideo = false,
+                        isGif = isGif,
+                    ),
+                )
+            }
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: RuntimeException) {
+        // Ignore scoped-storage denial cleanly.
+    }
+    return entries.sortedByDescending { it.first }.map { it.second }
 }

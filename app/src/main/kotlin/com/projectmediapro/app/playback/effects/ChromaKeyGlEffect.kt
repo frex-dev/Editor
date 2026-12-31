@@ -80,9 +80,17 @@ class ChromaKeyGlEffect : GlEffect {
                 glProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
                 val blendCode = when (p.blendMode) {
                     OverlayBlendMode.NORMAL -> 0f
-                    OverlayBlendMode.SCREEN_LUMA -> 1f
+                    OverlayBlendMode.SCREEN_LUMA,
+                    OverlayBlendMode.LINEAR_DODGE,
+                    OverlayBlendMode.OVERLAY,
+                    OverlayBlendMode.SOFT_LIGHT,
+                    OverlayBlendMode.HARD_LIGHT -> 1f
                     OverlayBlendMode.LIGHTEN -> 2f
-                    OverlayBlendMode.MULTIPLY -> 3f
+                    OverlayBlendMode.MULTIPLY,
+                    OverlayBlendMode.DARKEN,
+                    OverlayBlendMode.COLOR_BURN,
+                    OverlayBlendMode.DIFFERENCE,
+                    OverlayBlendMode.EXCLUSION -> 3f
                 }
                 glProgram.setFloatUniform("uBlendMode", blendCode)
                 glProgram.bindAttributesAndUniforms()

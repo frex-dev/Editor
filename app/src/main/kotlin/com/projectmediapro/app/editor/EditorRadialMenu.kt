@@ -95,6 +95,7 @@ import com.projectmediapro.core.model.videoClips
 enum class RadialMenuPage(val title: String) {
     MAIN("Tools"),
     LAYER("Layer"),
+    FX_LAYERS("FX Effects"),
     AUDIO("Audio"),
     PROJECT("Project"),
 }
@@ -169,7 +170,7 @@ fun EditorRadialMenu(
     }
 
     BackHandler(enabled = activePage != RadialMenuPage.MAIN) {
-        activePage = RadialMenuPage.MAIN
+        activePage = if (activePage == RadialMenuPage.FX_LAYERS) RadialMenuPage.LAYER else RadialMenuPage.MAIN
     }
 
     Surface(
@@ -225,9 +226,8 @@ fun EditorRadialMenu(
                                 activePage = RadialMenuPage.MAIN
                                 onEvent(EditorEvent.OpenAddMorphShape)
                             },
-                            RadialSubmenuItem("layer_effects", "Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.TrackOverlay, !isBusy && hasVideo) {
-                                activePage = RadialMenuPage.MAIN
-                                openEffectsForActiveVideo()
+                            RadialSubmenuItem("layer_effects", "Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, !isBusy) {
+                                activePage = RadialMenuPage.FX_LAYERS
                             },
                             RadialSubmenuItem("layer_sticker", "Stickers", Icons.Rounded.Category, EditorStudioTokens.TrackCaptions, !isBusy) {
                                 activePage = RadialMenuPage.MAIN
@@ -252,6 +252,29 @@ fun EditorRadialMenu(
                         accentColor = EditorStudioTokens.TrackOverlay,
                         items = items,
                         onBack = { activePage = RadialMenuPage.MAIN },
+                    )
+                }
+
+                RadialMenuPage.FX_LAYERS -> {
+                    val fxItems = remember(isBusy) {
+                        FloraFxCatalog.ALL.map { fx ->
+                            RadialSubmenuItem(
+                                id = fx.id,
+                                label = fx.label,
+                                icon = Icons.Rounded.AutoFixHigh,
+                                tint = Color(fx.accentArgb.toInt()),
+                                enabled = !isBusy,
+                            ) {
+                                activePage = RadialMenuPage.MAIN
+                                onEvent(EditorEvent.AddFxEffectLayer(fx.id, fx.label, playheadProvider()))
+                            }
+                        }
+                    }
+                    RadialSubmenuSheet(
+                        title = page.title,
+                        accentColor = EditorStudioTokens.SelectionGold,
+                        items = fxItems,
+                        onBack = { activePage = RadialMenuPage.LAYER },
                     )
                 }
 

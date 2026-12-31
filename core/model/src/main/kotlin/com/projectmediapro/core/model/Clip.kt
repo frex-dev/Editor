@@ -45,6 +45,7 @@ data class Clip(
     val audioPan: Float = 0f,
     val audioPitchSemitones: Float = 0f,
     val isReversed: Boolean = false,
+    val loopEnabled: Boolean = false,
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity

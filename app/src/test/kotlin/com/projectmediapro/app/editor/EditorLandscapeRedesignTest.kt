@@ -101,30 +101,30 @@ class EditorLandscapeRedesignTest {
         val videoActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.VIDEO)
         assertTrue(
             videoActions.containsAll(
-                listOf("split", "trim", "speed", "volume", "effects", "animate", "mask", "crop", "transform", "duplicate", "replace", "delete"),
+                listOf("trim", "copy", "volume", "speed", "adjustments", "filters", "fx", "animate", "crop", "transform", "mask", "loop", "replace", "delete"),
             ),
         )
 
         val stillActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.VIDEO_STILL)
-        assertTrue(stillActions.containsAll(listOf("duration", "effects", "crop", "transform", "duplicate", "replace", "delete")))
-        assertFalse(stillActions.contains("split"))
-        assertFalse(stillActions.contains("speed"))
+        assertTrue(stillActions.containsAll(listOf("trim", "copy", "animate", "speed", "adjustments", "filters", "fx", "crop", "transform", "loop", "replace", "delete")))
         assertFalse(stillActions.contains("volume"))
 
         val audioActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.AUDIO)
-        assertTrue(audioActions.containsAll(listOf("split_audio", "audition", "volume", "mute_audio", "speed", "delete")))
+        assertTrue(audioActions.containsAll(listOf("trim", "copy", "volume", "speed", "audition", "loop", "delete")))
         assertFalse(audioActions.contains("crop"))
 
         val imgOverlayActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.OVERLAY, isVideoOverlay = false)
-        assertTrue(imgOverlayActions.containsAll(listOf("ov_pos", "keyframes", "animate", "mask", "ov_dup", "delete")))
+        assertTrue(imgOverlayActions.containsAll(listOf("trim", "copy", "animate", "speed", "opacity", "blending", "crop", "transform", "filters", "adjustments", "fx", "loop", "delete")))
         assertFalse(imgOverlayActions.contains("chroma"))
-        assertFalse(imgOverlayActions.contains("speed"))
 
         val vidOverlayActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.OVERLAY, isVideoOverlay = true)
-        assertTrue(vidOverlayActions.containsAll(listOf("chroma", "speed")))
+        assertTrue(vidOverlayActions.containsAll(listOf("chroma", "volume", "speed")))
+
+        val shapeActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.OVERLAY, isMorphShape = true)
+        assertTrue(shapeActions.containsAll(listOf("shapes", "color", "opacity", "blending", "border", "glow", "shadow", "animate", "filters", "adjustments", "crop", "transform", "trim", "loop", "delete")))
 
         val textActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.TEXT)
-        assertTrue(textActions.containsAll(listOf("edit_text", "txt_pos", "keyframes", "animate", "txt_dup", "delete")))
+        assertTrue(textActions.containsAll(listOf("edit_text", "trim", "copy", "animate", "speed", "crop", "transform", "opacity", "blending", "loop", "delete")))
 
         assertEquals(
             listOf("edit_captions", "reset_xform", "delete_captions"),

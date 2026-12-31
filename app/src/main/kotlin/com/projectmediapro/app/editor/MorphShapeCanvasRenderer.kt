@@ -101,18 +101,32 @@ class MorphShapeCanvasRenderer {
         if (abs(totalRotation) > 0.01f) {
             canvas.rotate(totalRotation)
         }
-        if (flipHorizontal || flipVertical) {
+        if (flipHorizontal || flipVertical || abs(clean.stretchX - 1f) > 0.005f || abs(clean.stretchY - 1f) > 0.005f) {
             canvas.scale(
-                if (flipHorizontal) -1f else 1f,
-                if (flipVertical) -1f else 1f,
+                (if (flipHorizontal) -1f else 1f) * clean.stretchX,
+                (if (flipVertical) -1f else 1f) * clean.stretchY,
             )
         }
 
+        // 0. Optional soft outer vector glow (hardware & software safe halo passes)
+        if (clean.glowIntensity > 0.01f && (clean.fillOpacity > 0.05f || strokePx > 0.5f)) {
+            val glowArgb = clean.glowColorArgb.toInt()
+            val baseGlowWidth = (diameterPx * 0.08f * clean.glowIntensity).coerceAtLeast(2f)
+            val prevWidth = strokePaint.strokeWidth
+            strokePaint.color = glowArgb
+            for (layer in 3 downTo 1) {
+                strokePaint.strokeWidth = baseGlowWidth * layer * 0.7f
+                strokePaint.alpha = (46f * clean.glowIntensity * safeOpacity / layer).roundToInt().coerceIn(0, 255)
+                canvas.drawPath(drawPath, strokePaint)
+            }
+            strokePaint.strokeWidth = prevWidth
+        }
+
         // 1. Soft vector drop shadow (canvas-consistent across hardware preview & software export)
-        if (clean.shadowEnabled && clean.fillOpacity > 0.05f) {
-            val shadowOff = (diameterPx * 0.032f).coerceIn(1.5f, 18f)
-            shadowPaint.color = Color.BLACK
-            shadowPaint.alpha = (88f * safeOpacity * clean.fillOpacity).roundToInt().coerceIn(0, 255)
+        if (clean.shadowEnabled && clean.fillOpacity > 0.05f && clean.shadowOffsetFraction > 0.001f) {
+            val shadowOff = (diameterPx * clean.shadowOffsetFraction).coerceIn(1.5f, 36f)
+            shadowPaint.color = clean.shadowColorArgb.toInt()
+            shadowPaint.alpha = (96f * safeOpacity * clean.fillOpacity).roundToInt().coerceIn(0, 255)
             canvas.save()
             canvas.translate(shadowOff * 0.45f, shadowOff)
             canvas.drawPath(drawPath, shadowPaint)
@@ -352,6 +366,81 @@ class MorphShapeCanvasRenderer {
                         roundSharp,
                         roundNormal,
                     ),
+                )
+            }
+            MorphShapePreset.LINE -> RoundedPolygon.rectangle(
+                width = 2.0f,
+                height = 0.24f,
+                rounding = CornerRounding(radius = 0.12f, smoothing = 0.35f),
+            )
+            MorphShapePreset.PENTAGON -> RoundedPolygon(
+                numVertices = 5,
+                radius = 1f,
+                rounding = CornerRounding(radius = 0.14f, smoothing = 0.2f),
+            )
+            MorphShapePreset.HEPTAGON -> RoundedPolygon(
+                numVertices = 7,
+                radius = 1f,
+                rounding = CornerRounding(radius = 0.12f, smoothing = 0.2f),
+            )
+            MorphShapePreset.OCTAGON -> RoundedPolygon(
+                numVertices = 8,
+                radius = 1f,
+                rounding = CornerRounding(radius = 0.10f, smoothing = 0.2f),
+            )
+            MorphShapePreset.NONAGON -> RoundedPolygon(
+                numVertices = 9,
+                radius = 1f,
+                rounding = CornerRounding(radius = 0.09f, smoothing = 0.15f),
+            )
+            MorphShapePreset.DECAGON -> RoundedPolygon(
+                numVertices = 10,
+                radius = 1f,
+                rounding = CornerRounding(radius = 0.08f, smoothing = 0.15f),
+            )
+            MorphShapePreset.STAR_6 -> RoundedPolygon.star(
+                numVerticesPerRadius = 6,
+                radius = 1f,
+                innerRadius = 0.50f,
+                rounding = CornerRounding(radius = 0.10f, smoothing = 0.2f),
+                innerRounding = CornerRounding(radius = 0.10f, smoothing = 0.2f),
+            )
+            MorphShapePreset.CHAT_BUBBLE -> {
+                val verts = floatArrayOf(
+                    -0.96f, -0.72f,
+                    0.96f, -0.72f,
+                    0.96f, 0.44f,
+                    -0.12f, 0.44f,
+                    -0.58f, 0.90f,
+                    -0.50f, 0.44f,
+                    -0.96f, 0.44f,
+                )
+                RoundedPolygon(
+                    vertices = verts,
+                    perVertexRounding = listOf(
+                        CornerRounding(0.28f, 0.35f),
+                        CornerRounding(0.28f, 0.35f),
+                        CornerRounding(0.28f, 0.35f),
+                        CornerRounding(0.08f, 0.1f),
+                        CornerRounding.Unrounded,
+                        CornerRounding(0.06f, 0.1f),
+                        CornerRounding(0.28f, 0.35f),
+                    ),
+                )
+            }
+            MorphShapePreset.ARROW -> {
+                val verts = floatArrayOf(
+                    -0.96f, -0.34f,
+                    0.18f, -0.34f,
+                    0.18f, -0.78f,
+                    0.98f, 0.0f,
+                    0.18f, 0.78f,
+                    0.18f, 0.34f,
+                    -0.96f, 0.34f,
+                )
+                RoundedPolygon(
+                    vertices = verts,
+                    rounding = CornerRounding(radius = 0.08f, smoothing = 0.15f),
                 )
             }
         }

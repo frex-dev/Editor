@@ -359,6 +359,15 @@ class EditorViewModel(
             is EditorEvent.SaveFrameSnapshot -> launchSerial {
                 mediaCoordinator.saveFrameSnapshot(event.timelinePositionMs, event.destinationUri)
             }
+            is EditorEvent.CaptureAndAddAsLayer -> launchSerial {
+                mediaCoordinator.captureAndAddAsLayer(event.timelinePositionMs)
+            }
+            is EditorEvent.SetClipLoopEnabled -> launchSerial {
+                timelineCoordinator.setClipLoopEnabled(event.clipId, event.enabled)
+            }
+            is EditorEvent.AddFxEffectLayer -> launchSerial {
+                timelineCoordinator.addFxEffectLayer(event.fxId, event.displayName, event.playheadMs)
+            }
 
             // ---- Audio studio ----
             is EditorEvent.ApplyVolume -> launchSerial {
@@ -747,6 +756,8 @@ class EditorViewModel(
                     frameRate = event.frameRate,
                     bitrate = event.bitrate,
                     container = event.container,
+                    customVideoBitrateMbps = event.customVideoBitrateMbps,
+                    audioBitrateKbps = event.audioBitrateKbps,
                 )
             }
             is EditorEvent.StartExport -> {
@@ -759,6 +770,8 @@ class EditorViewModel(
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,
                         container = event.container,
+                        customVideoBitrateMbps = event.customVideoBitrateMbps,
+                        audioBitrateKbps = event.audioBitrateKbps,
                     )
                 }
                 exportCoordinator.trackExportJob(job)

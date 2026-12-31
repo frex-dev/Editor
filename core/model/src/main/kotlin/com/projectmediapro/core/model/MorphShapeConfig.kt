@@ -26,6 +26,32 @@ enum class MorphShapePreset(val displayLabel: String) {
     CLOVER("Clover"),
     HEART("Heart"),
     RECTANGLE("Rectangle"),
+    LINE("Line"),
+    PENTAGON("Pentagon"),
+    HEPTAGON("Heptagon"),
+    OCTAGON("Octagon"),
+    NONAGON("Nonagon"),
+    DECAGON("Decagon"),
+    STAR_6("6-Pt Star"),
+    CHAT_BUBBLE("Chat Bubble"),
+    ARROW("Arrow"),
+    ;
+
+    companion object {
+        /** Maps a 1..10 corner count bar directly to the matching polygon preset. */
+        fun forCornerCount(corners: Int): MorphShapePreset = when (corners.coerceIn(1, 10)) {
+            1 -> CIRCLE
+            2 -> LINE
+            3 -> TRIANGLE
+            4 -> RECTANGLE
+            5 -> PENTAGON
+            6 -> HEXAGON
+            7 -> HEPTAGON
+            8 -> OCTAGON
+            9 -> NONAGON
+            else -> DECAGON
+        }
+    }
 }
 
 /**
@@ -68,6 +94,13 @@ data class MorphShapeConfig(
     val labelColorArgb: Long = DEFAULT_LABEL_COLOR_ARGB,
     val shadowEnabled: Boolean = true,
     val fillOpacity: Float = 1f,
+    val cornerCount: Int = 4,
+    val stretchX: Float = 1f,
+    val stretchY: Float = 1f,
+    val glowIntensity: Float = 0f,
+    val glowColorArgb: Long = DEFAULT_GLOW_COLOR_ARGB,
+    val shadowColorArgb: Long = DEFAULT_SHADOW_COLOR_ARGB,
+    val shadowOffsetFraction: Float = DEFAULT_SHADOW_OFFSET_FRACTION,
 ) {
     fun sanitized(): MorphShapeConfig {
         val cleanStatic = sanitizeFinite(staticProgress, DEFAULT_STATIC_PROGRESS).coerceIn(0f, 1f)
@@ -76,6 +109,11 @@ data class MorphShapeConfig(
         val cleanStroke = sanitizeFinite(strokeWidthFraction, DEFAULT_STROKE_WIDTH_FRACTION)
             .coerceIn(0f, MAX_STROKE_WIDTH_FRACTION)
         val cleanFillOpacity = sanitizeFinite(fillOpacity, 1f).coerceIn(0f, 1f)
+        val cleanCorners = cornerCount.coerceIn(1, 10)
+        val cleanStretchX = sanitizeFinite(stretchX, 1f).coerceIn(0.25f, 3.0f)
+        val cleanStretchY = sanitizeFinite(stretchY, 1f).coerceIn(0.25f, 3.0f)
+        val cleanGlow = sanitizeFinite(glowIntensity, 0f).coerceIn(0f, 1f)
+        val cleanShadowOff = sanitizeFinite(shadowOffsetFraction, DEFAULT_SHADOW_OFFSET_FRACTION).coerceIn(0f, 0.12f)
         val cleanLabel = labelText.replace('\n', ' ').trim().take(MAX_LABEL_LENGTH)
         return copy(
             staticProgress = cleanStatic,
@@ -88,6 +126,13 @@ data class MorphShapeConfig(
             labelText = cleanLabel,
             labelColorArgb = normalizeOpaqueColor(labelColorArgb, DEFAULT_LABEL_COLOR_ARGB),
             fillOpacity = cleanFillOpacity,
+            cornerCount = cleanCorners,
+            stretchX = cleanStretchX,
+            stretchY = cleanStretchY,
+            glowIntensity = cleanGlow,
+            glowColorArgb = normalizeOpaqueColor(glowColorArgb, DEFAULT_GLOW_COLOR_ARGB),
+            shadowColorArgb = normalizeOpaqueColor(shadowColorArgb, DEFAULT_SHADOW_COLOR_ARGB),
+            shadowOffsetFraction = cleanShadowOff,
         )
     }
 
@@ -115,6 +160,9 @@ data class MorphShapeConfig(
         const val DEFAULT_GRADIENT_END_COLOR_ARGB: Long = 0xFF818CF8L
         const val DEFAULT_STROKE_COLOR_ARGB: Long = 0xFFFFFFFFL
         const val DEFAULT_LABEL_COLOR_ARGB: Long = 0xFFFFFFFFL
+        const val DEFAULT_GLOW_COLOR_ARGB: Long = 0xFF38BDF8L
+        const val DEFAULT_SHADOW_COLOR_ARGB: Long = 0xFF000000L
+        const val DEFAULT_SHADOW_OFFSET_FRACTION: Float = 0.032f
 
         val FILL_SWATCHES: List<Long> = listOf(
             0xFF38BDF8L, // Cyan

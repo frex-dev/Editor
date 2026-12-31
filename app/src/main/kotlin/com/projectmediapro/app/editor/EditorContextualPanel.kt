@@ -1,5 +1,13 @@
 package com.projectmediapro.app.editor
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,44 +28,49 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FirstPage
+import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.LastPage
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -70,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.projectmediapro.core.designsystem.theme.MediaProMotionEasing
 import com.projectmediapro.core.model.TrackType
 
 /**
@@ -77,45 +91,63 @@ import com.projectmediapro.core.model.TrackType
  * the KineMaster-inspired right-side inspector panel.
  */
 object EditorContextualPanelPolicy {
-    fun actionIdsFor(kind: ToolbarSelectionKind, isVideoOverlay: Boolean = false): List<String> = when (kind) {
+    fun actionIdsFor(
+        kind: ToolbarSelectionKind,
+        isVideoOverlay: Boolean = false,
+        isMorphShape: Boolean = false,
+    ): List<String> = when (kind) {
         ToolbarSelectionKind.NONE -> emptyList()
         ToolbarSelectionKind.VIDEO -> listOf(
-            "split", "trim", "from_here", "till_here",
-            "speed", "volume", "mute", "extract_audio",
-            "effects", "animate", "mask", "crop",
-            "transform", "freeze", "silence", "duplicate",
-            "copy_from", "copy_till",
-            "replace", "snapshot", "beats", "delete",
+            "trim", "copy", "volume", "speed",
+            "adjustments", "filters", "fx", "animate",
+            "crop", "transform", "mask", "loop",
+            "extract_audio", "freeze", "silence", "replace",
+            "snapshot", "beats", "delete",
         )
         ToolbarSelectionKind.VIDEO_STILL -> listOf(
-            "duration", "animate", "effects", "mask",
-            "crop", "transform", "duplicate", "replace", "snapshot", "delete",
+            "trim", "copy", "animate", "speed",
+            "adjustments", "filters", "fx", "crop",
+            "transform", "mask", "loop", "replace",
+            "snapshot", "delete",
         )
         ToolbarSelectionKind.AUDIO -> listOf(
-            "split_audio", "audition", "volume", "mute_audio",
-            "speed", "from_here", "till_here", "beats",
-            "delete",
+            "trim", "copy", "volume", "speed",
+            "audition", "loop", "beats", "delete",
         )
-        ToolbarSelectionKind.OVERLAY -> buildList {
-            add("ov_pos")
-            add("keyframes")
-            add("animate")
-            add("mask")
-            if (isVideoOverlay) {
-                add("chroma")
+        ToolbarSelectionKind.OVERLAY -> if (isMorphShape) {
+            listOf(
+                "shapes", "color", "opacity", "blending",
+                "border", "glow", "shadow", "animate",
+                "filters", "adjustments", "crop", "transform",
+                "trim", "copy", "speed", "loop", "keyframes", "delete",
+            )
+        } else {
+            buildList {
+                add("trim")
+                add("copy")
+                add("animate")
                 add("speed")
+                add("opacity")
+                add("blending")
+                add("crop")
+                add("transform")
+                add("filters")
+                add("adjustments")
+                add("fx")
+                add("mask")
+                if (isVideoOverlay) {
+                    add("chroma")
+                    add("volume")
+                }
+                add("keyframes")
+                add("loop")
+                add("delete")
             }
-            add("ov_timing")
-            add("from_here")
-            add("till_here")
-            add("ov_dup")
-            add("ov_reset")
-            add("delete")
         }
         ToolbarSelectionKind.TEXT -> listOf(
-            "edit_text", "txt_pos", "keyframes", "animate",
-            "txt_timing", "from_here", "till_here", "txt_dup",
-            "txt_reset", "delete",
+            "edit_text", "trim", "copy", "animate",
+            "speed", "crop", "transform", "opacity",
+            "blending", "keyframes", "loop", "delete",
         )
         ToolbarSelectionKind.CAPTIONS -> listOf(
             "edit_captions", "reset_xform", "delete_captions",
@@ -137,7 +169,8 @@ private data class ContextualToolItem(
 
 /**
  * KineMaster-style right-side contextual inspector panel replacing the circular editing wheel
- * whenever a clip, captions lane, or news overlay is selected.
+ * whenever a clip, captions lane, or news overlay is selected. All sub-tools open compactly
+ * inside this same panel with zero floating popups.
  */
 @Composable
 fun EditorContextualPanel(
@@ -150,42 +183,42 @@ fun EditorContextualPanel(
     val selected = loaded.selectedLocation()
     val clip = selected?.clip
     val isBusy = loaded.isBusy
+    var activeSubpage by remember(clip?.id, loaded.isCaptionsSelected, loaded.selectedNewsOverlayId) {
+        mutableStateOf(ContextualSubpage.ROOT)
+    }
 
+    BackHandler(enabled = activeSubpage != ContextualSubpage.ROOT) {
+        activeSubpage = ContextualSubpage.ROOT
+    }
 
-    val (badgeLabel, badgeColor, clipTitle) = remember(
+    val (badgeLabel, badgeColor) = remember(
         selected?.trackType,
         clip?.id,
         clip?.isStillImage,
-        clip?.displayName,
-        clip?.textContent,
-        clip?.mediaUri,
+        clip?.isMorphShape,
+        clip?.isBrushStroke,
         loaded.isCaptionsSelected,
         loaded.selectedNewsOverlayId,
     ) {
         when {
             selected == null && loaded.isCaptionsSelected ->
-                Triple("CAPTIONS", EditorStudioTokens.TrackCaptions, "Subtitles / Lyrics")
+                "CAPTIONS" to EditorStudioTokens.TrackCaptions
             selected == null && loaded.selectedNewsOverlayId != null ->
-                Triple("NEWS", EditorStudioTokens.TrackNews, "Broadcast Graphic")
+                "NEWS" to EditorStudioTokens.TrackNews
             selected?.trackType == TrackType.VIDEO && clip?.isStillImage == true ->
-                Triple("IMAGE", EditorStudioTokens.TrackVideo, clipDisplayLabel(clip))
+                "IMAGE" to EditorStudioTokens.TrackVideo
             selected?.trackType == TrackType.VIDEO ->
-                Triple("VIDEO", EditorStudioTokens.TrackVideo, clip?.let(::clipDisplayLabel) ?: "Video")
+                "VIDEO" to EditorStudioTokens.TrackVideo
             selected?.trackType == TrackType.AUDIO ->
-                Triple("AUDIO", EditorStudioTokens.TrackAudio, clip?.let(::clipDisplayLabel) ?: "Audio")
-            selected?.trackType == TrackType.OVERLAY ->
-                Triple(
-                    when {
-                        clip?.isMorphShape == true -> "SHAPE"
-                        clip?.isBrushStroke == true -> "DRAW"
-                        else -> "LAYER"
-                    },
-                    EditorStudioTokens.TrackOverlay,
-                    clip?.let(::clipDisplayLabel) ?: "Overlay",
-                )
+                "AUDIO" to EditorStudioTokens.TrackAudio
+            selected?.trackType == TrackType.OVERLAY -> when {
+                clip?.isMorphShape == true -> "SHAPE" to EditorStudioTokens.SelectionGold
+                clip?.isBrushStroke == true -> "DRAW" to EditorStudioTokens.TrackVideo
+                else -> "LAYER" to EditorStudioTokens.TrackOverlay
+            }
             selected?.trackType == TrackType.TEXT ->
-                Triple("TEXT", EditorStudioTokens.TrackText, clip?.textContent?.ifBlank { "Text" } ?: "Text")
-            else -> Triple("CLIP", EditorStudioTokens.TextSecondary, "")
+                "TEXT" to EditorStudioTokens.TrackText
+            else -> "CLIP" to EditorStudioTokens.TextSecondary
         }
     }
 
@@ -207,6 +240,7 @@ fun EditorContextualPanel(
         clip?.isMorphShape,
         clip?.isBrushStroke,
         clip?.muted,
+        clip?.loopEnabled,
         clip?.hasActiveMask,
         clip?.hasActiveAnimation,
         clip?.hasActiveCrop,
@@ -228,102 +262,93 @@ fun EditorContextualPanel(
                     add(ContextualToolItem("reset_xform", "Reset", Icons.Rounded.Refresh) { onEvent(EditorEvent.ResetSelectedTransform) })
                     add(ContextualToolItem("delete_news", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RemoveNewsOverlay(newsId)) })
                 }
-                selected?.trackType == TrackType.VIDEO && clip != null && clip.isStillImage -> {
-                    add(ContextualToolItem("duration", "Duration", Icons.Rounded.Schedule, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.OpenTrim) })
-                    add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { onEvent(EditorEvent.OpenClipAnimation) })
-                    add(ContextualToolItem("effects", "Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.TrackOverlay) { onEvent(EditorEvent.OpenClipEffects) })
-                    add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
-                    add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { onEvent(EditorEvent.OpenCrop) })
-                    add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
-                    add(ContextualToolItem("duplicate", "Duplicate", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.DuplicateSelected) })
-                    add(ContextualToolItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
-                    add(ContextualToolItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
-                    add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
-                }
-                selected?.trackType == TrackType.VIDEO && clip != null -> {
-                    add(ContextualToolItem("split", "Split", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { onEvent(EditorEvent.SplitAtPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("trim", "Trim", Icons.Rounded.Tune, EditorStudioTokens.SelectionGold) { onEvent(EditorEvent.OpenTrim) })
-                    add(ContextualToolItem("from_here", "Trim Left", Icons.Rounded.FirstPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("till_here", "Trim Right", Icons.Rounded.LastPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
-                    add(ContextualToolItem("volume", "Volume", Icons.AutoMirrored.Rounded.VolumeUp, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.OpenVolume) })
-                    add(
-                        ContextualToolItem(
-                            id = "mute",
-                            label = if (clip.muted) "Unmute" else "Mute",
-                            icon = if (clip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            tint = if (clip.muted) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TextPrimary,
-                            highlighted = clip.muted,
-                        ) { onEvent(EditorEvent.ToggleSelectedMute) },
-                    )
-                    add(ContextualToolItem("extract_audio", "Extract Audio", Icons.Rounded.AudioFile, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.ExtractAudioFromSelected) })
-                    add(ContextualToolItem("effects", "Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.TrackOverlay) { onEvent(EditorEvent.OpenClipEffects) })
-                    add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { onEvent(EditorEvent.OpenClipAnimation) })
-                    add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
-                    add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { onEvent(EditorEvent.OpenCrop) })
-                    add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { onEvent(EditorEvent.OpenTransform) })
-                    add(ContextualToolItem("freeze", "Freeze", Icons.Rounded.AcUnit) { onEvent(EditorEvent.OpenFreezeFrame) })
-                    add(ContextualToolItem("silence", "Silence Cut", Icons.Rounded.GraphicEq, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.OpenSilenceCut) })
-                    add(ContextualToolItem("duplicate", "Duplicate", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.DuplicateSelected) })
-                    add(ContextualToolItem("copy_from", "Copy From", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyFromHere(playheadProvider())) })
-                    add(ContextualToolItem("copy_till", "Copy Till", Icons.Rounded.ContentCopy) { onEvent(EditorEvent.CopyTillHere(playheadProvider())) })
-                    add(ContextualToolItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
-                    add(ContextualToolItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
-                    add(ContextualToolItem("beats", "Beats", Icons.Rounded.GraphicEq, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenBeats) })
-                    add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
-                }
-                selected?.trackType == TrackType.AUDIO && clip != null -> {
-                    add(ContextualToolItem("split_audio", "Split", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { onEvent(EditorEvent.SplitSelectedAudioAtPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("audition", "Audition", Icons.Rounded.Headphones, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.AuditionSelectedAudioClip) })
-                    add(ContextualToolItem("volume", "Volume & EQ", Icons.AutoMirrored.Rounded.VolumeUp, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.OpenVolume) })
-                    add(
-                        ContextualToolItem(
-                            id = "mute_audio",
-                            label = if (clip.muted) "Unmute" else "Mute",
-                            icon = if (clip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            tint = if (clip.muted) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TextPrimary,
-                            highlighted = clip.muted,
-                        ) { onEvent(EditorEvent.ToggleSelectedMute) },
-                    )
-                    add(ContextualToolItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
-                    add(ContextualToolItem("from_here", "Trim Left", Icons.Rounded.FirstPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("till_here", "Trim Right", Icons.Rounded.LastPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("beats", "Beats", Icons.Rounded.GraphicEq, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenBeats) })
-                    add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
-                }
-                selected?.trackType == TrackType.OVERLAY && clip != null -> {
-                    if (clip.isMorphShape) {
-                        add(ContextualToolItem("edit_shape", "Edit Shape", Icons.Rounded.Category, EditorStudioTokens.TrackCaptions) { onEvent(EditorEvent.OpenEditMorphShape) })
+                clip != null && selected != null -> {
+                    // Dedicated Shape Layer suite
+                    if (selected.trackType == TrackType.OVERLAY && clip.isMorphShape) {
+                        add(ContextualToolItem("shapes", "Shapes", Icons.Rounded.Category, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.SHAPE_PICKER })
+                        add(ContextualToolItem("color", "Color", Icons.Rounded.ColorLens, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_COLOR })
+                        add(ContextualToolItem("opacity", "Opacity", Icons.Rounded.Opacity, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.SHAPE_OPACITY })
+                        add(ContextualToolItem("blending", "Blending", Icons.Rounded.Layers, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_BLEND })
+                        add(ContextualToolItem("border", "Border", Icons.Rounded.BorderColor, EditorStudioTokens.TextPrimary) { activeSubpage = ContextualSubpage.SHAPE_BORDER })
+                        add(ContextualToolItem("glow", "Glow", Icons.Rounded.WbSunny, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.SHAPE_GLOW })
+                        add(ContextualToolItem("shadow", "Shadow", Icons.Rounded.FilterBAndW, EditorStudioTokens.TextSecondary) { activeSubpage = ContextualSubpage.SHAPE_SHADOW })
+                        add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { activeSubpage = ContextualSubpage.ANIMATION })
+                        add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
+                        add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
+                        add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { activeSubpage = ContextualSubpage.CROP })
+                        add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { activeSubpage = ContextualSubpage.TRANSFORM })
+                        add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
+                        add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
+                        add(ContextualToolItem("speed", "Speed", Icons.Rounded.Speed) { activeSubpage = ContextualSubpage.SPEED })
+                        add(ContextualToolItem("loop", if (clip.loopEnabled) "Loop ON" else "Loop", Icons.Rounded.Loop, EditorStudioTokens.TrackAudio, clip.loopEnabled) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) })
+                        add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
+                        add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
+                    } else {
+                        if (selected.trackType == TrackType.TEXT) {
+                            add(ContextualToolItem("edit_text", "Edit Text", Icons.Rounded.Title, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenEditText) })
+                        }
+                        if (selected.trackType == TrackType.OVERLAY && clip.isBrushStroke) {
+                            add(ContextualToolItem("edit_draw", "Edit Draw", Icons.Rounded.Edit, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.OpenEditBrushStroke) })
+                        }
+                        // Unified merged Trim (Trim Left / Trim Right / Split) for EVERY layer/media
+                        add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
+                        // Unified merged Copy (Duplicate / Copy From / Copy Till)
+                        add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
+                        // Unified merged Volume (Mute + Volume + Vertical EQ bars)
+                        if (selected.trackType == TrackType.AUDIO || (clip.isVideo && !clip.isStillImage)) {
+                            add(
+                                ContextualToolItem(
+                                    id = "volume",
+                                    label = "Volume",
+                                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                    tint = if (clip.muted) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TrackAudio,
+                                    highlighted = clip.muted,
+                                ) { activeSubpage = ContextualSubpage.VOLUME },
+                            )
+                        }
+                        add(ContextualToolItem("speed", "Speed", Icons.Rounded.Speed) { activeSubpage = ContextualSubpage.SPEED })
+                        add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { activeSubpage = ContextualSubpage.ANIMATION })
+                        if (selected.trackType != TrackType.AUDIO) {
+                            add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
+                            add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
+                            add(ContextualToolItem("fx", "FX Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.FX })
+                            add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { activeSubpage = ContextualSubpage.CROP })
+                            add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { activeSubpage = ContextualSubpage.TRANSFORM })
+                            add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
+                        }
+                        if (selected.trackType == TrackType.OVERLAY || selected.trackType == TrackType.TEXT) {
+                            add(ContextualToolItem("opacity", "Opacity", Icons.Rounded.Opacity, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.SHAPE_OPACITY })
+                            add(ContextualToolItem("blending", "Blending", Icons.Rounded.Layers, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_BLEND })
+                            add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
+                        }
+                        if (selected.trackType == TrackType.OVERLAY && clip.isVideo) {
+                            add(ContextualToolItem("chroma", "Chroma Key", Icons.Rounded.Key, EditorStudioTokens.TrackAudio, clip.hasActiveChromaKey) { onEvent(EditorEvent.OpenChromaKey) })
+                        }
+                        // Loop toggle for EVERY kind of layer (allows infinite right-edge drag!)
+                        add(
+                            ContextualToolItem(
+                                id = "loop",
+                                label = if (clip.loopEnabled) "Loop ON" else "Loop",
+                                icon = Icons.Rounded.Loop,
+                                tint = if (clip.loopEnabled) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TrackAudio,
+                                highlighted = clip.loopEnabled,
+                            ) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) },
+                        )
+                        if (selected.trackType == TrackType.AUDIO) {
+                            add(ContextualToolItem("audition", "Audition", Icons.Rounded.Headphones, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.AuditionSelectedAudioClip) })
+                            add(ContextualToolItem("beats", "Beats", Icons.Rounded.GraphicEq, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenBeats) })
+                        }
+                        if (selected.trackType == TrackType.VIDEO && !clip.isStillImage) {
+                            add(ContextualToolItem("extract_audio", "Extract Audio", Icons.Rounded.AudioFile, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.ExtractAudioFromSelected) })
+                            add(ContextualToolItem("freeze", "Freeze", Icons.Rounded.AcUnit) { onEvent(EditorEvent.OpenFreezeFrame) })
+                            add(ContextualToolItem("silence", "Silence Cut", Icons.Rounded.GraphicEq, EditorStudioTokens.TrackAudio) { onEvent(EditorEvent.OpenSilenceCut) })
+                        }
+                        if (selected.trackType == TrackType.VIDEO) {
+                            add(ContextualToolItem("replace", "Replace", Icons.Rounded.SwapHoriz, onClick = onReplaceClip))
+                            add(ContextualToolItem("snapshot", "Snapshot", Icons.Rounded.CameraAlt) { onEvent(EditorEvent.SaveFrameSnapshot(playheadProvider())) })
+                        }
+                        add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
                     }
-                    if (clip.isBrushStroke) {
-                        add(ContextualToolItem("edit_draw", "Edit Draw", Icons.Rounded.Edit, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.OpenEditBrushStroke) })
-                    }
-                    add(ContextualToolItem("ov_pos", "Transform", Icons.Rounded.Tune, EditorStudioTokens.TrackOverlay) { onEvent(EditorEvent.OpenOverlayPosition) })
-                    add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
-                    add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { onEvent(EditorEvent.OpenClipAnimation) })
-                    add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
-                    if (clip.isVideo) {
-                        add(ContextualToolItem("chroma", "Chroma Key", Icons.Rounded.Key, EditorStudioTokens.TrackAudio, clip.hasActiveChromaKey) { onEvent(EditorEvent.OpenChromaKey) })
-                        add(ContextualToolItem("speed", "Speed", Icons.Rounded.Speed) { onEvent(EditorEvent.OpenSpeed) })
-                    }
-                    add(ContextualToolItem("ov_timing", "Timing", Icons.Rounded.Schedule) { onEvent(EditorEvent.OpenOverlayTiming) })
-                    add(ContextualToolItem("from_here", "Trim Left", Icons.Rounded.FirstPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("till_here", "Trim Right", Icons.Rounded.LastPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("ov_dup", "Duplicate", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.DuplicateSelected) })
-                    add(ContextualToolItem("ov_reset", "Reset", Icons.Rounded.Refresh) { onEvent(EditorEvent.ResetSelectedTransform) })
-                    add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
-                }
-                selected?.trackType == TrackType.TEXT && clip != null -> {
-                    add(ContextualToolItem("edit_text", "Edit Text", Icons.Rounded.Title, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenEditText) })
-                    add(ContextualToolItem("txt_pos", "Transform", Icons.Rounded.Tune, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenTextPosition) })
-                    add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
-                    add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { onEvent(EditorEvent.OpenClipAnimation) })
-                    add(ContextualToolItem("txt_timing", "Timing", Icons.Rounded.Schedule) { onEvent(EditorEvent.OpenTextTiming) })
-                    add(ContextualToolItem("from_here", "Trim Left", Icons.Rounded.FirstPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("till_here", "Trim Right", Icons.Rounded.LastPage, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider())) })
-                    add(ContextualToolItem("txt_dup", "Duplicate", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { onEvent(EditorEvent.DuplicateSelected) })
-                    add(ContextualToolItem("txt_reset", "Reset", Icons.Rounded.Refresh) { onEvent(EditorEvent.ResetSelectedTransform) })
-                    add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
                 }
             }
         }
@@ -334,7 +359,7 @@ fun EditorContextualPanel(
         modifier = modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Contextual header: Done/Back + Clip badge + Quick Delete
+            // Contextual header: Back (when in subpage) + Permanent Green Tick + Badge + Delete
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -343,10 +368,27 @@ fun EditorContextualPanel(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (activeSubpage != ContextualSubpage.ROOT) {
+                    IconButton(
+                        onClick = { activeSubpage = ContextualSubpage.ROOT },
+                        enabled = !isBusy,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to tools",
+                            tint = EditorStudioTokens.TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 IconButton(
-                    onClick = { onEvent(EditorEvent.ClearSelection) },
+                    onClick = {
+                        activeSubpage = ContextualSubpage.ROOT
+                        onEvent(EditorEvent.ClearSelection)
+                    },
                     enabled = !isBusy,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
@@ -355,7 +397,7 @@ fun EditorContextualPanel(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                Spacer(modifier = Modifier.width(2.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(3.dp))
@@ -363,21 +405,22 @@ fun EditorContextualPanel(
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 ) {
                     Text(
-                        text = badgeLabel,
-                        fontSize = 9.sp,
+                        text = if (activeSubpage == ContextualSubpage.ROOT) badgeLabel else activeSubpage.title.uppercase(),
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = badgeColor,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                if (deleteAction != null) {
+                if (deleteAction != null && activeSubpage == ContextualSubpage.ROOT) {
                     IconButton(
                         onClick = deleteAction,
                         enabled = !isBusy,
                         modifier = Modifier
                             .padding(end = EditorStudioTokens.CurvedDisplaySafeEnd)
-                            .size(32.dp)
+                            .size(30.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(EditorStudioTokens.AccentDestructive.copy(alpha = 0.14f)),
                     ) {
@@ -392,75 +435,93 @@ fun EditorContextualPanel(
             }
             HorizontalDivider(color = EditorStudioTokens.Hairline)
 
-            // Compact 2-column contextual tool grid (all Trim/Speed/Animation/Effects inside side panel)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                items(
-                    items = tools,
-                    key = { it.id },
-                ) { item ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (item.highlighted) {
-                                    EditorStudioTokens.SelectionGold.copy(alpha = 0.16f)
-                                } else {
-                                    EditorStudioTokens.ChromeElevated
-                                },
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (item.highlighted) {
-                                    EditorStudioTokens.SelectionGold.copy(alpha = 0.6f)
-                                } else {
-                                    EditorStudioTokens.Hairline
-                                },
-                                shape = RoundedCornerShape(6.dp),
-                            )
-                            .alpha(if (!isBusy) 1f else 0.45f)
-                            .clickable(
-                                enabled = !isBusy,
-                                role = Role.Button,
-                                onClick = item.onClick,
-                            )
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+            AnimatedContent(
+                targetState = activeSubpage,
+                transitionSpec = {
+                    val forward = targetState != ContextualSubpage.ROOT
+                    if (forward) {
+                        (slideInHorizontally(tween(180, easing = MediaProMotionEasing.SmoothOut)) { it / 5 } + fadeIn(tween(160))) togetherWith
+                            (slideOutHorizontally(tween(130)) { -it / 6 } + fadeOut(tween(120)))
+                    } else {
+                        (slideInHorizontally(tween(180, easing = MediaProMotionEasing.SmoothOut)) { -it / 6 } + fadeIn(tween(160))) togetherWith
+                            (slideOutHorizontally(tween(130)) { it / 5 } + fadeOut(tween(120)))
+                    }
+                },
+                label = "contextual_subpage",
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            ) { page ->
+                if (page == ContextualSubpage.ROOT || clip == null || selected == null) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = item.tint,
-                            modifier = Modifier.size(18.dp),
+                        items(items = tools, key = { it.id }) { item ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (item.highlighted) EditorStudioTokens.SelectionGold.copy(alpha = 0.16f)
+                                        else EditorStudioTokens.ChromeElevated,
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (item.highlighted) EditorStudioTokens.SelectionGold.copy(alpha = 0.6f)
+                                        else EditorStudioTokens.Hairline,
+                                        shape = RoundedCornerShape(6.dp),
+                                    )
+                                    .alpha(if (!isBusy) 1f else 0.45f)
+                                    .clickable(enabled = !isBusy, role = Role.Button, onClick = item.onClick)
+                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(item.icon, contentDescription = null, tint = item.tint, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = item.label,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 11.sp,
+                                    color = EditorStudioTokens.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    when (page) {
+                        ContextualSubpage.TRIM -> ContextualTrimSubpage(clip, selected.trackType, playheadProvider, onEvent)
+                        ContextualSubpage.COPY -> ContextualCopySubpage(playheadProvider, selected.trackType == TrackType.VIDEO, onEvent)
+                        ContextualSubpage.VOLUME -> ContextualVolumeSubpage(clip, onEvent)
+                        ContextualSubpage.EFFECTS_HUB -> ContextualEffectsHubSubpage(
+                            onOpenAdjustments = { activeSubpage = ContextualSubpage.ADJUSTMENTS },
+                            onOpenFilters = { activeSubpage = ContextualSubpage.FILTERS },
+                            onOpenFx = { activeSubpage = ContextualSubpage.FX },
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = item.label,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            color = EditorStudioTokens.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
+                        ContextualSubpage.ADJUSTMENTS -> ContextualAdjustmentsSubpage(clip, onEvent)
+                        ContextualSubpage.FILTERS -> ContextualFiltersSubpage(clip, onEvent)
+                        ContextualSubpage.FX -> ContextualFxSubpage(playheadProvider, onEvent)
+                        ContextualSubpage.ANIMATION -> ContextualAnimationSubpage(clip, onEvent)
+                        ContextualSubpage.SPEED -> ContextualSpeedSubpage(clip, onEvent)
+                        ContextualSubpage.CROP -> ContextualCropSubpage(clip, onEvent)
+                        ContextualSubpage.TRANSFORM -> ContextualTransformSubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_PICKER -> ContextualShapePickerSubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_COLOR -> ContextualShapeColorSubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_OPACITY -> ContextualOpacitySubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_BLEND -> ContextualBlendSubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_BORDER -> ContextualShapeBorderSubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_GLOW -> ContextualShapeGlowSubpage(clip, onEvent)
+                        ContextualSubpage.SHAPE_SHADOW -> ContextualShapeShadowSubpage(clip, onEvent)
+                        ContextualSubpage.ROOT -> Unit
                     }
                 }
             }
         }
     }
 }
-
-private fun clipDisplayLabel(clip: com.projectmediapro.core.model.Clip): String =
-    clip.textContent.takeIf { it.isNotBlank() }
-        ?: clip.displayName.takeIf { it.isNotBlank() }
-        ?: clip.mediaUri.substringAfterLast('/').ifBlank { "Clip" }

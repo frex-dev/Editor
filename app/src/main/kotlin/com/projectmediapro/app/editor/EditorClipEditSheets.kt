@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.Clip
@@ -804,18 +805,59 @@ internal fun TextEditSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 14.dp)
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SheetHeaderRow(title = if (existing == null) "Add Text" else "Edit Text", onDismiss = onDismiss)
+        // Compact live styled text preview box
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(EditorStudioTokens.PreviewVoid)
+                .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val previewFamily = when (fontFamily) {
+                TextFontFamily.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
+                TextFontFamily.MONOSPACE -> androidx.compose.ui.text.font.FontFamily.Monospace
+                TextFontFamily.SANS, TextFontFamily.CONDENSED -> androidx.compose.ui.text.font.FontFamily.SansSerif
+            }
+            Box(
+                modifier = Modifier
+                    .then(
+                        if (hasBackground) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        } else {
+                            Modifier.padding(horizontal = 8.dp)
+                        },
+                    ),
+            ) {
+                Text(
+                    text = text.ifBlank { "Sample Text Preview" },
+                    color = Color(textColorArgb.toInt()),
+                    fontFamily = previewFamily,
+                    fontWeight = if (isBold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                    fontStyle = if (isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                    fontSize = (fontSize * 0.65f).coerceIn(13f, 26f).sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
             label = { Text("Text content") },
+            singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        LabeledSlider("Font Size", "${fontSize.roundToInt()} sp", fontSize, 14f..48f) { fontSize = it }
+        LabeledSlider("Size", "${fontSize.roundToInt()} sp", fontSize, 14f..48f) { fontSize = it }
         val textPalette = remember {
             listOf(
                 "White" to 0xFFFFFFFFL,
@@ -834,7 +876,7 @@ internal fun TextEditSheet(
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = isBold, onClick = { isBold = !isBold }, label = { Text("Bold") })
             FilterChip(selected = isItalic, onClick = { isItalic = !isItalic }, label = { Text("Italic") })
             FilterChip(selected = hasBackground, onClick = { hasBackground = !hasBackground }, label = { Text("Pill BG") })

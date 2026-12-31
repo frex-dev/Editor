@@ -236,4 +236,31 @@ class MorphShapeTest {
         assertEquals(0f, decodedShape?.fillOpacity ?: -1f, 0.0001f)
         assertFalse(decodedShape?.shadowEnabled ?: true)
     }
+
+    @Test
+    fun `corner count maps 1 to 10 shapes and stretch glow shadow sanitize safely`() {
+        assertEquals(MorphShapePreset.CIRCLE, MorphShapePreset.forCornerCount(1))
+        assertEquals(MorphShapePreset.LINE, MorphShapePreset.forCornerCount(2))
+        assertEquals(MorphShapePreset.TRIANGLE, MorphShapePreset.forCornerCount(3))
+        assertEquals(MorphShapePreset.RECTANGLE, MorphShapePreset.forCornerCount(4))
+        assertEquals(MorphShapePreset.PENTAGON, MorphShapePreset.forCornerCount(5))
+        assertEquals(MorphShapePreset.HEXAGON, MorphShapePreset.forCornerCount(6))
+        assertEquals(MorphShapePreset.HEPTAGON, MorphShapePreset.forCornerCount(7))
+        assertEquals(MorphShapePreset.OCTAGON, MorphShapePreset.forCornerCount(8))
+        assertEquals(MorphShapePreset.NONAGON, MorphShapePreset.forCornerCount(9))
+        assertEquals(MorphShapePreset.DECAGON, MorphShapePreset.forCornerCount(10))
+
+        val cfg = MorphShapeConfig(
+            cornerCount = 25,
+            stretchX = 10f,
+            stretchY = -2f,
+            glowIntensity = 3f,
+            shadowOffsetFraction = Float.NaN,
+        ).sanitized()
+        assertEquals(10, cfg.cornerCount)
+        assertEquals(3.0f, cfg.stretchX, 0.0001f)
+        assertEquals(0.25f, cfg.stretchY, 0.0001f)
+        assertEquals(1f, cfg.glowIntensity, 0.0001f)
+        assertEquals(MorphShapeConfig.DEFAULT_SHADOW_OFFSET_FRACTION, cfg.shadowOffsetFraction, 0.0001f)
+    }
 }

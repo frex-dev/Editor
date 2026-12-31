@@ -143,6 +143,9 @@ sealed interface EditorEvent {
     data object RemoveMissingMediaClips : EditorEvent
     data object ExtractAudioFromSelected : EditorEvent
     data class SaveFrameSnapshot(val timelinePositionMs: Long, val destinationUri: String? = null) : EditorEvent
+    data class CaptureAndAddAsLayer(val timelinePositionMs: Long) : EditorEvent
+    data class SetClipLoopEnabled(val clipId: String, val enabled: Boolean) : EditorEvent
+    data class AddFxEffectLayer(val fxId: String, val displayName: String, val playheadMs: Long) : EditorEvent
 
 
     // ---- Audio studio ----
@@ -287,6 +290,8 @@ sealed interface EditorEvent {
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
         val container: ExportContainer? = null,
+        val customVideoBitrateMbps: Float? = null,
+        val audioBitrateKbps: Int? = null,
     ) : EditorEvent
     data class StartExport(
         val destinationUri: String? = null,
@@ -294,6 +299,8 @@ sealed interface EditorEvent {
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
         val container: ExportContainer? = null,
+        val customVideoBitrateMbps: Float? = null,
+        val audioBitrateKbps: Int? = null,
     ) : EditorEvent
     data class AddBatchExportRange(val label: String, val startMs: Long, val endMs: Long) : EditorEvent
     data class RemoveBatchExportRange(val rangeId: String) : EditorEvent

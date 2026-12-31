@@ -26,6 +26,13 @@ object AudioTrackEngine {
         TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.AUDIO) { clips, clipIndex ->
             val clip = clips[clipIndex]
             val safeStart = startTimeMs.coerceAtLeast(0L)
+            if (clip.loopEnabled) {
+                val loopDur = durationMs.coerceIn(TimelineSanitizer.MIN_CLIP_DURATION_MS, 3_600_000L)
+                if (clip.startTimeMs == safeStart && clip.durationMs == loopDur) return@modifyClipTrack null
+                return@modifyClipTrack clips.toMutableList().apply {
+                    set(clipIndex, clip.copy(startTimeMs = safeStart, durationMs = loopDur))
+                }
+            }
             val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
             val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
             val speed = TimelineSanitizer.effectiveSpeed(clip)

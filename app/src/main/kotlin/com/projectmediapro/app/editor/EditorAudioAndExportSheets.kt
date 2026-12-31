@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1080,6 +1081,13 @@ internal fun ExportQualitySheet(
     var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
     var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
     var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
+    var customBitrateMbps by remember(project.customVideoBitrateMbps) {
+        mutableFloatStateOf(project.customVideoBitrateMbps)
+    }
+    var audioBitrateKbps by remember(project.audioBitrateKbps) {
+        mutableIntStateOf(project.audioBitrateKbps.coerceIn(64, 320))
+    }
+    var showRangeExport by remember { mutableStateOf(false) }
 
     var rangeStartMs by remember(project.id, totalMs) { mutableLongStateOf(0L) }
     var rangeEndMs by remember(project.id, totalMs) {
@@ -1101,118 +1109,170 @@ internal fun ExportQualitySheet(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SheetHeaderRow(title = "Export Video", onDismiss = onDismiss)
+        SheetHeaderRow(title = if (showRangeExport) "Range Export" else "Export Video", onDismiss = {
+            if (showRangeExport) showRangeExport = false else onDismiss()
+        })
 
-        Text("Resolution", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = ExportQuality.entries, key = { it.name }) { q ->
-                FilterChip(
-                    selected = quality == q,
-                    onClick = { quality = q },
-                    label = { Text(q.name.replace('_', ' ')) },
-                )
-            }
-        }
-
-        Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = ExportFrameRate.entries, key = { it.name }) { fps ->
-                FilterChip(
-                    selected = frameRate == fps,
-                    onClick = { frameRate = fps },
-                    label = { Text(fps.name.replace('_', ' ')) },
-                )
-            }
-        }
-
-        Text("Bitrate", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = ExportBitrate.entries, key = { it.name }) { br ->
-                val brLabel = when (br) {
-                    ExportBitrate.FAST_SMALL -> "Low"
-                    ExportBitrate.STANDARD -> "Medium"
-                    ExportBitrate.HIGH -> "High"
+        if (!showRangeExport) {
+            Text("Resolution", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = ExportQuality.entries, key = { it.name }) { q ->
+                    FilterChip(
+                        selected = quality == q,
+                        onClick = { quality = q },
+                        label = { Text(q.name.replace('_', ' ')) },
+                    )
                 }
-                FilterChip(
-                    selected = bitrate == br,
-                    onClick = { bitrate = br },
-                    label = { Text(brLabel) },
-                )
             }
-        }
 
-        Text("Format", style = MaterialTheme.typography.labelMedium)
-        var selectedContainer by remember(project.exportContainer) { mutableStateOf(project.exportContainer) }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = com.projectmediapro.core.model.ExportContainer.entries, key = { it.name }) { container ->
-                FilterChip(
-                    selected = selectedContainer == container,
-                    onClick = { selectedContainer = container },
-                    label = { Text(container.displayLabel) },
-                )
+            Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = ExportFrameRate.entries, key = { it.name }) { fps ->
+                    FilterChip(
+                        selected = frameRate == fps,
+                        onClick = { frameRate = fps },
+                        label = { Text(fps.name.replace('_', ' ')) },
+                    )
+                }
             }
-        }
 
-        val estBytes = remember(quality, frameRate, bitrate, selectedContainer, totalMs, project.canvasAspect) {
-            val previewProject = project.copy(
-                exportQuality = quality,
-                exportFrameRate = frameRate,
-                exportBitrate = bitrate,
-                exportContainer = selectedContainer,
+            Text("Video Bitrate", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = ExportBitrate.entries, key = { it.name }) { br ->
+                    val brLabel = when (br) {
+                        ExportBitrate.FAST_SMALL -> "Low"
+                        ExportBitrate.STANDARD -> "Medium"
+                        ExportBitrate.HIGH -> "High"
+                    }
+                    FilterChip(
+                        selected = customBitrateMbps < 0.1f && bitrate == br,
+                        onClick = {
+                            bitrate = br
+                            customBitrateMbps = 0f
+                        },
+                        label = { Text(brLabel) },
+                    )
+                }
+            }
+            val bitrateLabel = if (customBitrateMbps < 0.1f) {
+                "Auto"
+            } else {
+                String.format(Locale.US, "%.0f Mbps", customBitrateMbps)
+            }
+            val safeBitrateValue = customBitrateMbps.coerceIn(0f, 50f)
+            LabeledSlider(
+                label = "Custom Bitrate",
+                valueText = bitrateLabel,
+                value = safeBitrateValue,
+                range = 0f..50f,
+                onValueChange = { customBitrateMbps = it },
             )
-            val spec = com.projectmediapro.app.data.export.ExportResolutionPlanner.plan(previewProject)
-            com.projectmediapro.app.data.export.ExportResolutionPlanner.estimateOutputBytes(spec, totalMs)
-        }
-        Text(
-            text = "Estimated size: ${com.projectmediapro.app.data.export.ExportResolutionPlanner.formatEstimatedSize(estBytes)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = {
-                    onEvent(
-                        EditorEvent.SelectExportQuality(
-                            quality = quality,
-                            frameRate = frameRate,
-                            bitrate = bitrate,
-                            container = selectedContainer,
-                        ),
+            Text("Audio Bitrate", style = MaterialTheme.typography.labelMedium)
+            val audioBitrates = remember { listOf(64, 96, 128, 192, 256, 320) }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = audioBitrates, key = { it }) { kbps ->
+                    FilterChip(
+                        selected = audioBitrateKbps == kbps,
+                        onClick = { audioBitrateKbps = kbps },
+                        label = { Text("${kbps}k") },
                     )
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Save Preset")
+                }
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Button(
-                onClick = {
-                    onEvent(
-                        EditorEvent.StartExport(
-                            quality = quality,
-                            frameRate = frameRate,
-                            bitrate = bitrate,
-                            container = selectedContainer,
-                        ),
+
+            Text("Format", style = MaterialTheme.typography.labelMedium)
+            var selectedContainer by remember(project.exportContainer) { mutableStateOf(project.exportContainer) }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = com.projectmediapro.core.model.ExportContainer.entries, key = { it.name }) { container ->
+                    FilterChip(
+                        selected = selectedContainer == container,
+                        onClick = { selectedContainer = container },
+                        label = { Text(container.displayLabel) },
                     )
-                },
-                enabled = !loaded.isBusy,
-                modifier = Modifier.weight(1f),
+                }
+            }
+
+            val estBytes = remember(quality, frameRate, bitrate, customBitrateMbps, audioBitrateKbps, selectedContainer, totalMs, project.canvasAspect) {
+                val previewProject = project.copy(
+                    exportQuality = quality,
+                    exportFrameRate = frameRate,
+                    exportBitrate = bitrate,
+                    customVideoBitrateMbps = customBitrateMbps,
+                    audioBitrateKbps = audioBitrateKbps,
+                    exportContainer = selectedContainer,
+                )
+                val spec = com.projectmediapro.app.data.export.ExportResolutionPlanner.plan(previewProject)
+                com.projectmediapro.app.data.export.ExportResolutionPlanner.estimateOutputBytes(
+                    spec = spec,
+                    durationMs = totalMs,
+                    audioBitrateBps = audioBitrateKbps * 1_000,
+                )
+            }
+            Text(
+                text = "Estimated size: ${com.projectmediapro.app.data.export.ExportResolutionPlanner.formatEstimatedSize(estBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Export Now")
+                OutlinedButton(
+                    onClick = {
+                        onEvent(
+                            EditorEvent.SelectExportQuality(
+                                quality = quality,
+                                frameRate = frameRate,
+                                bitrate = bitrate,
+                                container = selectedContainer,
+                                customVideoBitrateMbps = customBitrateMbps,
+                                audioBitrateKbps = audioBitrateKbps,
+                            ),
+                        )
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save Preset")
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Button(
+                    onClick = {
+                        onEvent(
+                            EditorEvent.StartExport(
+                                quality = quality,
+                                frameRate = frameRate,
+                                bitrate = bitrate,
+                                container = selectedContainer,
+                                customVideoBitrateMbps = customBitrateMbps,
+                                audioBitrateKbps = audioBitrateKbps,
+                            ),
+                        )
+                    },
+                    enabled = !loaded.isBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Export Now")
+                }
+            }
+
+            if (canBatch) {
+                OutlinedButton(
+                    onClick = { showRangeExport = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (loaded.batchExportRanges.isEmpty()) "Range Export"
+                        else "Range Export (${loaded.batchExportRanges.size} queued)",
+                    )
+                }
             }
         }
 
-        if (canBatch) {
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
+        if (showRangeExport && canBatch) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

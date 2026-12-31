@@ -1006,9 +1006,10 @@ private fun TimelineTrackRow(
                         val latestIsResizingStill by rememberUpdatedState(isResizingStill || isTrimmingEdge)
 
                         val previewStillDurMs = if (isResizingStill) {
+                            val maxStill = if (clip.loopEnabled) 3_600_000L else TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS
                             (durMs + (resizeDeltaPx / pxPerMs).toLong()).coerceIn(
                                 TimelineSanitizer.MIN_CLIP_DURATION_MS,
-                                TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
+                                maxStill,
                             )
                         } else {
                             durMs
@@ -1029,7 +1030,7 @@ private fun TimelineTrackRow(
                                 val (_, nd) = TimelineEdgeTrimMath.computeTimedTrim(
                                     startTimeMs = baseStartMs,
                                     durationMs = durMs,
-                                    maxEndMs = maxTimedEndMs,
+                                    maxEndMs = if (clip.loopEnabled) null else maxTimedEndMs,
                                     edge = activeTrimEdge ?: TimelineTrimEdge.RIGHT,
                                     deltaTimelineMs = trimDeltaTimelineMs,
                                 )
@@ -1366,7 +1367,7 @@ private fun TimelineTrackRow(
                                                         val (ns, nd) = TimelineEdgeTrimMath.computeTimedTrim(
                                                             startTimeMs = latestBaseStartMs,
                                                             durationMs = latestDurMs,
-                                                            maxEndMs = latestMaxTimedEndMs,
+                                                            maxEndMs = if (latestClip.loopEnabled) null else latestMaxTimedEndMs,
                                                             edge = TimelineTrimEdge.RIGHT,
                                                             deltaTimelineMs = deltaMs,
                                                         )

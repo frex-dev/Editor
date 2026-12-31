@@ -166,12 +166,18 @@ object OverlayTrackEngine {
 
     fun updateTiming(project: Project, clipId: String, startTimeMs: Long, durationMs: Long): Project {
         val totalVideoMs = videoDurationMs(project)
-        if (totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
-        val (clampedStartMs, clampedDurationMs) = TimelineSanitizer.clampTimedRange(totalVideoMs, startTimeMs, durationMs)
+        val existingClip = project.findClipLocation(clipId)?.clip
+        val isLooping = existingClip?.loopEnabled == true
+        if (!isLooping && totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
+        val (clampedStartMs, clampedDurationMs) = if (isLooping) {
+            startTimeMs.coerceAtLeast(0L) to durationMs.coerceIn(TimelineSanitizer.MIN_CLIP_DURATION_MS, MAX_LOOP_DURATION_MS)
+        } else {
+            TimelineSanitizer.clampTimedRange(totalVideoMs, startTimeMs, durationMs)
+        }
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
             val clip = clips[clipIndex]
             if (clip.startTimeMs == clampedStartMs && clip.durationMs == clampedDurationMs) return@modifyClipTrack null
-            val updated = if (clip.isVideo) {
+            val updated = if (clip.isVideo && !clip.loopEnabled) {
                 val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
                 val maxSource = TimelineSanitizer.effectiveSourceDurationMs(clip)
                 val speed = TimelineSanitizer.effectiveSpeed(clip)
@@ -190,6 +196,8 @@ object OverlayTrackEngine {
             clips.toMutableList().apply { set(clipIndex, updated) }
         }
     }
+
+    private const val MAX_LOOP_DURATION_MS: Long = 3_600_000L
 
     fun updateStyle(project: Project, clipId: String, style: OverlayVisualStyle): Project =
         TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->

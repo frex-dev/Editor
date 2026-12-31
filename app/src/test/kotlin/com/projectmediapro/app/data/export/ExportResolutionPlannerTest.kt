@@ -133,4 +133,23 @@ class ExportResolutionPlannerTest {
         assertTrue(fallback.startsWith("ProjectMediaPro_"))
         assertTrue(fallback.endsWith(".mp4"))
     }
+
+    @Test
+    fun defaults_are720p60fps_andCustomBitratesAffectEstimate() {
+        val defaultProject = Project(id = "p-def", title = "Defaults")
+        assertEquals(ExportQuality.HD_720P, defaultProject.exportQuality)
+        assertEquals(ExportFrameRate.FPS_60, defaultProject.exportFrameRate)
+        assertEquals(192, defaultProject.audioBitrateKbps)
+
+        val autoSpec = ExportResolutionPlanner.plan(defaultProject)
+        assertEquals(60, autoSpec.frameRate)
+        assertEquals(720, minOf(autoSpec.width, autoSpec.height))
+
+        val customProject = defaultProject.copy(customVideoBitrateMbps = 20f, audioBitrateKbps = 320)
+        val customSpec = ExportResolutionPlanner.plan(customProject)
+        assertEquals(20_000_000, customSpec.videoBitrateBps)
+        val estAuto = ExportResolutionPlanner.estimateOutputBytes(autoSpec, 60_000L, defaultProject.audioBitrateKbps * 1_000)
+        val estCustom = ExportResolutionPlanner.estimateOutputBytes(customSpec, 60_000L, customProject.audioBitrateKbps * 1_000)
+        assertTrue(estCustom > estAuto)
+    }
 }

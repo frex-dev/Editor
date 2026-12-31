@@ -204,10 +204,10 @@ fun EditorPreviewStage(
         CanvasAspect.CUSTOM -> "${project.customAspectWidth}:${project.customAspectHeight}"
     }
     val canvasColor = when (project.canvasBackground) {
-        CanvasBackground.BLACK -> Color.Black
+        CanvasBackground.BLACK -> EditorStudioTokens.VideoCanvasDarkBg
         CanvasBackground.WHITE -> Color.White
         CanvasBackground.GREY -> MaterialTheme.colorScheme.surfaceVariant
-        CanvasBackground.BLURRED_FILL -> if (compactLandscape) EditorStudioTokens.PreviewVoid else MaterialTheme.colorScheme.background
+        CanvasBackground.BLURRED_FILL -> EditorStudioTokens.VideoCanvasDarkBg
         CanvasBackground.CUSTOM -> Color(project.canvasBackgroundColorArgb.toInt())
     }
 
@@ -357,7 +357,102 @@ fun EditorPreviewStage(
             }
         }
 
-        if (!compactLandscape) {
+        if (compactLandscape) {
+            // Compact landscape transport strip directly below the preview (restores Play/Pause control)
+            Surface(
+                color = EditorStudioTokens.ChromeBar,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    CompactPreviewTimecode(
+                        playheadFlow = playheadFlow,
+                        totalMs = totalMs,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.JumpToStart) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Jump to start",
+                                tint = EditorStudioTokens.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.StepFrames(-1)) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronLeft,
+                                contentDescription = "Previous frame",
+                                tint = EditorStudioTokens.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = { onEvent(EditorEvent.TogglePlayPause) },
+                            shape = CircleShape,
+                            color = if (isPlaying) EditorStudioTokens.ChromeElevated else EditorStudioTokens.AccentExport,
+                            contentColor = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.StepFrames(1)) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Next frame",
+                                tint = EditorStudioTokens.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onEvent(EditorEvent.JumpToEnd) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Jump to end",
+                                tint = EditorStudioTokens.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onEvent(EditorEvent.ToggleMasterMute) },
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (masterMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (masterMuted) "Unmute preview" else "Mute preview",
+                            tint = if (masterMuted) EditorStudioTokens.AccentDestructive else EditorStudioTokens.TextSecondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+            }
+        } else {
             // 360dp-safe Transport Bar (portrait / narrow fallback)
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -1081,9 +1176,56 @@ private fun MainVideoTextureSurface(
     // collides with the dying player's async EGLSurface teardown (EGL_BAD_NATIVE_WINDOW -> black screen).
     key(player) {
         val textureRef = remember { arrayOfNulls<TextureView>(1) }
+        val videoSizeRef = remember { floatArrayOf(0f, 0f) }
+
+        val applyFitTransform = remember {
+            { tv: TextureView ->
+                val vw = videoSizeRef[0]
+                val vh = videoSizeRef[1]
+                val tw = tv.width.toFloat()
+                val th = tv.height.toFloat()
+                if (vw > 0f && vh > 0f && tw > 0f && th > 0f) {
+                    val videoRatio = vw / vh
+                    val viewRatio = tw / th
+                    val scaleX: Float
+                    val scaleY: Float
+                    if (videoRatio > viewRatio) {
+                        // Video wider than container -> fit width, letterbox top/bottom
+                        scaleX = 1f
+                        scaleY = viewRatio / videoRatio
+                    } else {
+                        // Video taller than container -> fit height, pillarbox left/right
+                        scaleX = videoRatio / viewRatio
+                        scaleY = 1f
+                    }
+                    val matrix = Matrix().apply {
+                        setScale(scaleX, scaleY, tw * 0.5f, th * 0.5f)
+                    }
+                    tv.setTransform(matrix)
+                }
+            }
+        }
 
         DisposableEffect(player) {
+            val initialSize = player.videoSize
+            if (initialSize.width > 0 && initialSize.height > 0) {
+                val par = if (initialSize.pixelWidthHeightRatio > 0f) initialSize.pixelWidthHeightRatio else 1f
+                videoSizeRef[0] = initialSize.width * par
+                videoSizeRef[1] = initialSize.height.toFloat()
+            }
+            val listener = object : androidx.media3.common.Player.Listener {
+                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                        videoSizeRef[0] = videoSize.width * par
+                        videoSizeRef[1] = videoSize.height.toFloat()
+                        textureRef[0]?.let(applyFitTransform)
+                    }
+                }
+            }
+            player.addListener(listener)
             onDispose {
+                player.removeListener(listener)
                 textureRef[0]?.let { tv -> runCatching { player.clearVideoTextureView(tv) } }
                 textureRef[0] = null
             }
@@ -1098,13 +1240,18 @@ private fun MainVideoTextureSurface(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                        (v as? TextureView)?.let(applyFitTransform)
+                    }
                     textureRef[0] = this
                     player.setVideoTextureView(this)
+                    applyFitTransform(this)
                 }
             },
             update = { tv ->
                 tv.isOpaque = false
                 textureRef[0] = tv
+                applyFitTransform(tv)
             },
         )
     }
