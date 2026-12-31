@@ -3,10 +3,17 @@ package com.projectmediapro.app.data.export
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -116,6 +123,16 @@ class Media3VideoExporter(
 
     private val appContext = context.applicationContext
 
+    @Volatile
+    private var latestDiagnosticLog: ExportDiagnosticLog? = null
+
+    @Volatile
+    private var latestStatus: String? = null
+
+    override fun currentExportLogSnapshot(): String? = latestDiagnosticLog?.render()
+
+    override fun currentExportStatus(): String? = latestStatus
+
     override suspend fun export(
         project: Project,
         mediaStorage: ProjectMediaStorage,
@@ -123,113 +140,177 @@ class Media3VideoExporter(
         captionDocument: CaptionDocument?,
         onProgress: (Int) -> Unit,
     ) {
+        val log = ExportDiagnosticLog()
+        latestDiagnosticLog = log
+        latestStatus = "Preparing export…"
+        log.add("INIT", "Device=${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) SDK=${Build.VERSION.SDK_INT} HW=${Build.HARDWARE}")
+        log.add(
+            "PROJECT",
+            "title='${project.title}' videoClips=${project.videoClips().size} audioTracks=${project.tracksOf(TrackType.AUDIO).sumOf { it.clips.size }} overlays=${project.overlayClips().size} texts=${project.textOverlays.size} captions=${captionDocument?.lines?.size ?: 0} aspect=${project.canvasAspect} bg=${project.canvasBackground} req=${project.exportQuality}/${project.exportFrameRate}/${project.exportCodec}/${project.exportBitrate}",
+        )
+        logSourceClipDiagnostics(project, mediaStorage, log)
+
         val (srcW, srcH) = probeFirstVideoDimensions(project, mediaStorage)
-        val spec = ExportResolutionPlanner.plan(project, srcW, srcH)
+        val rawSpec = ExportResolutionPlanner.plan(project, srcW, srcH)
+        // Always 16-align output dimensions right on Pass 1 so non-macroblock-aligned screen
+        // recordings (e.g. 1570x720 -> 1568x720) never trigger OEM hardware codec stride stalls.
+        val spec = rawSpec.copy(
+            width = alignTo16(rawSpec.width),
+            height = alignTo16(rawSpec.height),
+        )
+        log.add(
+            "PLAN",
+            "probed=${srcW}x${srcH} planned=${rawSpec.width}x${rawSpec.height} aligned16=${spec.width}x${spec.height} fps=${spec.frameRate} enforceFps=${spec.enforceFrameRate} bitrate=${spec.videoBitrateBps} primaryMime=${spec.primaryVideoMimeType} fallbackMime=${spec.fallbackVideoMimeType}",
+        )
+
         val silentGapFile = File(outputFile.parentFile ?: appContext.cacheDir, "silence_gap_${System.nanoTime()}.wav")
+
+        data class ExportAttempt(
+            val label: String,
+            val spec: ExportSpec,
+            val videoMimeType: String,
+            val useDefaultEncoderSettings: Boolean,
+            val simplifyHeavyEffects: Boolean,
+            val forceAudioTrackOverride: Boolean,
+        )
+
+        val pass2Spec = spec.copy(
+            width = alignTo16(spec.width),
+            height = alignTo16(spec.height),
+            enforceFrameRate = false,
+            videoBitrateBps = spec.videoBitrateBps.coerceAtMost(4_000_000),
+            primaryVideoMimeType = spec.fallbackVideoMimeType,
+        )
+        val (safeW, safeH) = scaleToShortEdge16(pass2Spec.width, pass2Spec.height, 540)
+        val pass3Spec = pass2Spec.copy(
+            width = safeW,
+            height = safeH,
+            enforceFrameRate = false,
+            videoBitrateBps = pass2Spec.videoBitrateBps.coerceAtMost(2_500_000),
+        )
+
+        val attempts = listOf(
+            ExportAttempt(
+                label = "Pass 1/3 · ${spec.width}x${spec.height} ${shortMime(spec.primaryVideoMimeType)}",
+                spec = spec,
+                videoMimeType = spec.primaryVideoMimeType,
+                useDefaultEncoderSettings = false,
+                simplifyHeavyEffects = false,
+                forceAudioTrackOverride = false,
+            ),
+            ExportAttempt(
+                label = "Pass 2/3 · Safe ${pass2Spec.width}x${pass2Spec.height} H.264",
+                spec = pass2Spec,
+                videoMimeType = pass2Spec.fallbackVideoMimeType,
+                useDefaultEncoderSettings = true,
+                simplifyHeavyEffects = false,
+                forceAudioTrackOverride = true,
+            ),
+            ExportAttempt(
+                label = "Pass 3/3 · Compatibility ${pass3Spec.width}x${pass3Spec.height} H.264",
+                spec = pass3Spec,
+                videoMimeType = pass3Spec.fallbackVideoMimeType,
+                useDefaultEncoderSettings = true,
+                simplifyHeavyEffects = true,
+                forceAudioTrackOverride = true,
+            ),
+        )
+
+        var lastError: Throwable? = null
         try {
-            val (primaryComposition, primaryCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
-            try {
-                try {
-                    runTransformer(
-                        composition = primaryComposition,
-                        outputFile = outputFile,
-                        spec = spec,
-                        videoMimeType = spec.primaryVideoMimeType,
-                        onProgress = onProgress,
-                    )
-                } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable + Dispatchers.Main) {
-                        kotlinx.coroutines.yield()
-                    }
-                    runCatching { if (outputFile.exists()) outputFile.delete() }
-                    throw cancelled
-                } finally {
-                    primaryCompositor?.releaseHostResources()
-                }
-            } catch (primaryErr: VideoExportException) {
-                val canFallback = primaryErr.reason != VideoExportException.Reason.NO_SPACE
-                if (!canFallback) {
-                    runCatching { if (outputFile.exists()) outputFile.delete() }
-                    throw primaryErr
-                }
-                runCatching { if (outputFile.exists()) outputFile.delete() }
-                val alignedW = alignTo16(spec.width)
-                val alignedH = alignTo16(spec.height)
-                val fallbackSpec = spec.copy(
-                    width = alignedW,
-                    height = alignedH,
-                    enforceFrameRate = false,
-                    videoBitrateBps = spec.videoBitrateBps.coerceAtMost(4_000_000),
-                    primaryVideoMimeType = spec.fallbackVideoMimeType,
+            for ((index, attempt) in attempts.withIndex()) {
+                latestStatus = if (index == 0) attempt.label else "Recovering (${attempt.label})"
+                log.add(
+                    "PASS_START",
+                    "${attempt.label} | ${attempt.spec.width}x${attempt.spec.height} mime=${attempt.videoMimeType} bitrate=${attempt.spec.videoBitrateBps} enforceFps=${attempt.spec.enforceFrameRate} defaultEnc=${attempt.useDefaultEncoderSettings} simpleFx=${attempt.simplifyHeavyEffects} forceAudio=${attempt.forceAudioTrackOverride} muxerTimeoutMs=$MAX_MUXER_DELAY_MS stallTimeoutMs=$STALL_TIMEOUT_MS",
                 )
-                val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, fallbackSpec, silentGapFile, captionDocument)
-                val pass2Error: Throwable? = try {
-                    runTransformer(
-                        composition = fallbackComposition,
-                        outputFile = outputFile,
-                        spec = fallbackSpec,
-                        videoMimeType = fallbackSpec.fallbackVideoMimeType,
-                        onProgress = onProgress,
-                        useDefaultEncoderSettings = true,
-                        maxDelayBetweenMuxerSamplesMs = C.TIME_UNSET,
+                runCatching { if (outputFile.exists()) outputFile.delete() }
+                if (index > 0) {
+                    onProgress(0)
+                }
+                var activeCompositor: ExportOverlayCompositor? = null
+                try {
+                    val (composition, compositor) = buildComposition(
+                        project = project,
+                        mediaStorage = mediaStorage,
+                        spec = attempt.spec,
+                        silentGapFile = silentGapFile,
+                        captionDocument = captionDocument,
+                        simplifyHeavyEffects = attempt.simplifyHeavyEffects,
+                        forceAudioTrackOverride = attempt.forceAudioTrackOverride,
+                        log = log,
                     )
-                    null
+                    activeCompositor = compositor
+                    runTransformer(
+                        composition = composition,
+                        outputFile = outputFile,
+                        spec = attempt.spec,
+                        videoMimeType = attempt.videoMimeType,
+                        onProgress = onProgress,
+                        useDefaultEncoderSettings = attempt.useDefaultEncoderSettings,
+                        maxDelayBetweenMuxerSamplesMs = MAX_MUXER_DELAY_MS,
+                        passLabel = attempt.label,
+                        log = log,
+                    )
+                    log.add("PASS_OK", "${attempt.label} succeeded. outputBytes=${outputFile.length()}")
+                    latestStatus = null
+                    return
                 } catch (cancelled: CancellationException) {
+                    log.add("CANCELLED", "Export cancelled by user during ${attempt.label}")
                     withContext(NonCancellable + Dispatchers.Main) {
                         kotlinx.coroutines.yield()
                     }
                     runCatching { if (outputFile.exists()) outputFile.delete() }
+                    latestStatus = null
                     throw cancelled
-                } catch (fallbackErr: Throwable) {
+                } catch (err: VideoExportException) {
                     runCatching { if (outputFile.exists()) outputFile.delete() }
-                    fallbackErr
-                } finally {
-                    fallbackCompositor?.releaseHostResources()
-                }
-                if (pass2Error != null) {
-                    val pass2NoSpace = pass2Error is VideoExportException && pass2Error.reason == VideoExportException.Reason.NO_SPACE
-                    val (safeW, safeH) = scaleToShortEdge16(alignedW, alignedH, 540)
-                    val canTryPass3 = !pass2NoSpace && (safeW != alignedW || safeH != alignedH)
-                    if (!canTryPass3) {
-                        throw pass2Error
-                    }
-                    val ultraSafeSpec = fallbackSpec.copy(
-                        width = safeW,
-                        height = safeH,
-                        enforceFrameRate = false,
-                        videoBitrateBps = fallbackSpec.videoBitrateBps.coerceAtMost(2_500_000),
-                    )
-                    val (safeComposition, safeCompositor) = buildComposition(project, mediaStorage, ultraSafeSpec, silentGapFile, captionDocument)
-                    try {
-                        runTransformer(
-                            composition = safeComposition,
-                            outputFile = outputFile,
-                            spec = ultraSafeSpec,
-                            videoMimeType = ultraSafeSpec.fallbackVideoMimeType,
-                            onProgress = onProgress,
-                            useDefaultEncoderSettings = true,
-                            maxDelayBetweenMuxerSamplesMs = C.TIME_UNSET,
+                    log.add("PASS_FAIL", "${attempt.label} failed: reason=${err.reason} msg=${err.message}")
+                    lastError = err
+                    if (err.reason == VideoExportException.Reason.NO_SPACE) {
+                        throw VideoExportException(
+                            reason = err.reason,
+                            message = err.message,
+                            cause = err.cause ?: err,
+                            diagnosticLog = log.render(),
                         )
-                    } catch (cancelled: CancellationException) {
-                        withContext(NonCancellable + Dispatchers.Main) {
-                            kotlinx.coroutines.yield()
-                        }
-                        runCatching { if (outputFile.exists()) outputFile.delete() }
-                        throw cancelled
-                    } catch (pass3Err: Throwable) {
-                        runCatching { if (outputFile.exists()) outputFile.delete() }
-                        throw pass3Err
-                    } finally {
-                        safeCompositor?.releaseHostResources()
                     }
-                }
-            } catch (primaryUnexpected: Throwable) {
-                if (primaryUnexpected !is CancellationException) {
+                } catch (err: Throwable) {
                     runCatching { if (outputFile.exists()) outputFile.delete() }
+                    log.add("PASS_FAIL", "${attempt.label} unexpected ${err.javaClass.simpleName}: ${err.message}")
+                    lastError = err
+                    if (isNoSpaceError(err)) {
+                        throw VideoExportException(
+                            reason = VideoExportException.Reason.NO_SPACE,
+                            message = err.message,
+                            cause = err,
+                            diagnosticLog = log.render(),
+                        )
+                    }
+                } finally {
+                    activeCompositor?.releaseHostResources()
                 }
-                throw primaryUnexpected
             }
+
+            latestStatus = null
+            val finalErr = lastError
+            log.add("EXPORT_ABORT", "All ${attempts.size} export passes failed. lastError=${finalErr?.message}")
+            if (finalErr is VideoExportException) {
+                throw VideoExportException(
+                    reason = finalErr.reason,
+                    message = finalErr.message,
+                    cause = finalErr.cause ?: finalErr,
+                    diagnosticLog = log.render(),
+                )
+            }
+            throw VideoExportException(
+                reason = VideoExportException.Reason.FAILED,
+                message = finalErr?.message ?: "All export passes failed.",
+                cause = finalErr,
+                diagnosticLog = log.render(),
+            )
         } finally {
+            latestStatus = null
             runCatching { if (silentGapFile.exists()) silentGapFile.delete() }
         }
     }
@@ -240,6 +321,9 @@ class Media3VideoExporter(
         spec: ExportSpec,
         silentGapFile: File,
         captionDocument: CaptionDocument?,
+        simplifyHeavyEffects: Boolean = false,
+        forceAudioTrackOverride: Boolean = false,
+        log: ExportDiagnosticLog? = null,
     ): Pair<Composition, ExportOverlayCompositor?> {
         val captionOffsetUs = captionDocument?.globalOffsetUs ?: 0L
         val speechWindows = AudioDuckingEnvelope.mergeWindows(
@@ -400,9 +484,16 @@ class Media3VideoExporter(
         }
 
         val compositionBuilder = Composition.Builder(sequences)
-        if (hasAudioLessVideoItem && (hasAudioBearingVideoItem || sequences.size > 1)) {
+        if (
+            (hasAudioLessVideoItem && (hasAudioBearingVideoItem || sequences.size > 1)) ||
+            (forceAudioTrackOverride && (hasAudioBearingVideoItem || sequences.size > 1))
+        ) {
             compositionBuilder.experimentalSetForceAudioTrack(true)
         }
+        log?.add(
+            "COMP",
+            "sequences=${sequences.size} videoItems=${videoItems.size} audioBearing=$hasAudioBearingVideoItem audioLess=$hasAudioLessVideoItem simpleFx=$simplifyHeavyEffects",
+        )
         val memoryBudget = DeviceMemoryBudget.resolve(appContext)
         val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
         val hasAnyLut = exportVideoIntervals.any { it.third.visualEffects?.hasCustomLut == true }
@@ -475,7 +566,7 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if (hasAnyLut) {
+        if (!simplifyHeavyEffects && hasAnyLut) {
             val lutIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, EditorPlaybackMapper.toCubeLutParams(clip.visualEffects?.customLut))
             }
@@ -489,7 +580,7 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if (hasAnyDepthBlur) {
+        if (!simplifyHeavyEffects && hasAnyDepthBlur) {
             val depthBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur))
             }
@@ -502,7 +593,7 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if (hasAnyFaceBlur) {
+        if (!simplifyHeavyEffects && hasAnyFaceBlur) {
             val faceBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack, clipStartMs = start))
             }
@@ -514,7 +605,7 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if (hasAnyRain || hasAnyFxRain) {
+        if (!simplifyHeavyEffects && (hasAnyRain || hasAnyFxRain)) {
             val rainIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass))
             }
@@ -534,7 +625,7 @@ class Media3VideoExporter(
                 ),
             )
         }
-        if (hasAnyGlow) {
+        if (!simplifyHeavyEffects && hasAnyGlow) {
             val glowIntervals = exportVideoIntervals.map { (start, end, clip) ->
                 Triple(start, end, EditorPlaybackMapper.toGlowParams(clip.visualEffects?.glow))
             }
@@ -746,7 +837,10 @@ class Media3VideoExporter(
             )
         }
 
-        if (spec.enforceFrameRate && !clip.isStillImage) {
+        // Only insert FrameDropEffect when down-converting to < 60fps; at 60fps+ on VFR
+        // Android screen recordings (e.g. RecorderX HEVC 60fps), FrameDropEffect can stall
+        // Media3 1.4.1's frame pipeline on static-screen PTS jumps.
+        if (spec.enforceFrameRate && spec.frameRate < 60 && !clip.isStillImage) {
             videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(spec.frameRate.toFloat()))
         }
 
@@ -1078,7 +1172,9 @@ class Media3VideoExporter(
         videoMimeType: String,
         onProgress: (Int) -> Unit,
         useDefaultEncoderSettings: Boolean = false,
-        maxDelayBetweenMuxerSamplesMs: Long = 60_000L,
+        maxDelayBetweenMuxerSamplesMs: Long = MAX_MUXER_DELAY_MS,
+        passLabel: String = "Pass",
+        log: ExportDiagnosticLog? = null,
     ): Unit = withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine<Unit> { cont ->
             val mainHandler = Handler(Looper.getMainLooper())
@@ -1100,6 +1196,10 @@ class Media3VideoExporter(
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     if (!finished.compareAndSet(false, true)) return
                     mainHandler.removeCallbacksAndMessages(null)
+                    log?.add(
+                        "TRANSFORMER_DONE",
+                        "$passLabel completed | durationMs=${exportResult.durationMs} fileSize=${exportResult.fileSizeBytes} videoFrames=${exportResult.videoFrameCount} videoEncoder=${exportResult.videoEncoderName} audioEncoder=${exportResult.audioEncoderName}",
+                    )
                     if (cont.isActive) {
                         onProgress(100)
                         cont.resume(Unit)
@@ -1113,15 +1213,21 @@ class Media3VideoExporter(
                 ) {
                     if (!finished.compareAndSet(false, true)) return
                     mainHandler.removeCallbacksAndMessages(null)
+                    val codeName = exportException.errorCodeName
+                    val rawMsg = exportException.message.orEmpty()
+                    val detail = if (rawMsg.isNotBlank()) "$codeName: $rawMsg" else codeName
+                    val causeChain = buildCauseChain(exportException)
+                    log?.add(
+                        "TRANSFORMER_ERR",
+                        "$passLabel errorCode=${exportException.errorCode} ($codeName) msg='$rawMsg' videoEncoder=${exportResult.videoEncoderName} audioEncoder=${exportResult.audioEncoderName} frames=${exportResult.videoFrameCount} | causes: $causeChain",
+                    )
                     if (cont.isActive) {
-                        val codeName = exportException.errorCodeName
-                        val rawMsg = exportException.message.orEmpty()
-                        val detail = if (rawMsg.isNotBlank()) "$codeName: $rawMsg" else codeName
                         cont.resumeWithException(
                             VideoExportException(
                                 reason = mapExportExceptionReason(exportException),
                                 message = detail,
                                 cause = exportException,
+                                diagnosticLog = log?.render(),
                             ),
                         )
                     }
@@ -1146,12 +1252,55 @@ class Media3VideoExporter(
                 .addListener(listener)
                 .build()
 
+            var lastProgressAdvanceMs = SystemClock.elapsedRealtime()
+            var lastPercent = -1
+            var lastLoggedMilestone = -1
+            var lastProgressState = -1
+
             val pollRunnable = object : Runnable {
                 override fun run() {
                     if (finished.get() || !cont.isActive) return
+                    val nowMs = SystemClock.elapsedRealtime()
                     val state = transformer.getProgress(progressHolder)
+                    if (state != lastProgressState) {
+                        lastProgressState = state
+                        log?.add("STATE", "$passLabel progressState=${progressStateName(state)} pct=${progressHolder.progress}")
+                    }
                     if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress(progressHolder.progress.coerceIn(0, 99))
+                        val pct = progressHolder.progress.coerceIn(0, 99)
+                        if (pct > lastPercent) {
+                            lastPercent = pct
+                            lastProgressAdvanceMs = nowMs
+                            val milestone = (pct / 10) * 10
+                            if (milestone > lastLoggedMilestone || pct == 99) {
+                                lastLoggedMilestone = milestone
+                                log?.add("PROGRESS", "$passLabel ${pct}%")
+                            }
+                        }
+                        onProgress(pct)
+                    }
+                    val stalledForMs = nowMs - lastProgressAdvanceMs
+                    val timeoutMs = if (lastPercent <= 0) STARTUP_STALL_TIMEOUT_MS else STALL_TIMEOUT_MS
+                    if (stalledForMs >= timeoutMs) {
+                        if (finished.compareAndSet(false, true)) {
+                            mainHandler.removeCallbacksAndMessages(null)
+                            val frozenPct = lastPercent.coerceAtLeast(0)
+                            log?.add(
+                                "STALL_WATCHDOG",
+                                "$passLabel FROZEN at ${frozenPct}% (state=${progressStateName(state)}) for ${stalledForMs}ms (limit=${timeoutMs}ms). Cancelling transformer to recover.",
+                            )
+                            runCatching { transformer.cancel() }
+                            if (cont.isActive) {
+                                cont.resumeWithException(
+                                    VideoExportException(
+                                        reason = VideoExportException.Reason.FAILED,
+                                        message = "Export stalled at ${frozenPct}% for ${stalledForMs / 1000L}s ($passLabel)",
+                                        diagnosticLog = log?.render(),
+                                    ),
+                                )
+                            }
+                        }
+                        return
                     }
                     mainHandler.postDelayed(this, PROGRESS_POLL_MS)
                 }
@@ -1176,6 +1325,7 @@ class Media3VideoExporter(
             } catch (err: Exception) {
                 if (finished.compareAndSet(false, true)) {
                     mainHandler.removeCallbacksAndMessages(null)
+                    log?.add("START_ERR", "$passLabel transformer.start threw ${err.javaClass.simpleName}: ${err.message}")
                     if (cont.isActive) {
                         val reason = if (isNoSpaceError(err)) {
                             VideoExportException.Reason.NO_SPACE
@@ -1187,11 +1337,123 @@ class Media3VideoExporter(
                                 reason = reason,
                                 message = err.message,
                                 cause = err,
+                                diagnosticLog = log?.render(),
                             ),
                         )
                     }
                 }
             }
+        }
+    }
+
+    private fun logSourceClipDiagnostics(
+        project: Project,
+        mediaStorage: ProjectMediaStorage,
+        log: ExportDiagnosticLog,
+    ) {
+        val clips = project.videoClips()
+        for ((idx, clip) in clips.withIndex()) {
+            val uri = resolvePlayableUri(mediaStorage, clip.mediaUri)
+            val tracksInfo = if (uri != null && !clip.isStillImage) {
+                inspectTracks(uri)
+            } else if (clip.isStillImage) {
+                "still-image"
+            } else {
+                "unresolved-uri"
+            }
+            log.add(
+                "CLIP[$idx]",
+                "id=${clip.id.take(8)} scheme=${uri?.scheme ?: "null"} dur=${TimelineSanitizer.effectiveDurationMs(clip)}ms trim=${TimelineSanitizer.effectiveTrimStartMs(clip)}..${TimelineSanitizer.effectiveTrimEndMs(clip)}ms speed=${clip.speed} ramp=${clip.speedRamp} rot=${clip.rotationDegrees} muted=${clip.muted} anim=${clip.hasActiveAnimation} tracks=[$tracksInfo]",
+            )
+        }
+    }
+
+    private fun inspectTracks(uri: Uri): String {
+        val extractor = MediaExtractor()
+        return try {
+            val localPath = uri.path
+            if (uri.scheme.equals("file", ignoreCase = true) && !localPath.isNullOrBlank()) {
+                extractor.setDataSource(localPath)
+            } else {
+                extractor.setDataSource(appContext, uri, null)
+            }
+            val parts = mutableListOf<String>()
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: "?"
+                if (mime.startsWith("video/")) {
+                    val w = if (fmt.containsKey(MediaFormat.KEY_WIDTH)) fmt.getInteger(MediaFormat.KEY_WIDTH) else -1
+                    val h = if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) fmt.getInteger(MediaFormat.KEY_HEIGHT) else -1
+                    val fps = runCatching {
+                        if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) fmt.getInteger(MediaFormat.KEY_FRAME_RATE) else -1
+                    }.getOrDefault(-1)
+                    val rot = if (fmt.containsKey(MediaFormat.KEY_ROTATION)) fmt.getInteger(MediaFormat.KEY_ROTATION) else 0
+                    parts.add("$mime ${w}x${h}@${fps}fps rot=$rot")
+                } else if (mime.startsWith("audio/")) {
+                    val sr = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else -1
+                    val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else -1
+                    parts.add("$mime ${sr}Hz/${ch}ch")
+                } else {
+                    parts.add(mime)
+                }
+            }
+            parts.joinToString("; ")
+        } catch (err: Exception) {
+            "probeErr=${err.javaClass.simpleName}:${err.message}"
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun shortMime(mime: String): String = when (mime) {
+        "video/hevc" -> "HEVC"
+        "video/avc" -> "H.264"
+        else -> mime.substringAfter('/')
+    }
+
+    private fun progressStateName(state: Int): String = when (state) {
+        Transformer.PROGRESS_STATE_NOT_STARTED -> "NOT_STARTED"
+        Transformer.PROGRESS_STATE_WAITING_FOR_AVAILABILITY -> "WAITING"
+        Transformer.PROGRESS_STATE_AVAILABLE -> "AVAILABLE"
+        Transformer.PROGRESS_STATE_UNAVAILABLE -> "UNAVAILABLE"
+        else -> "STATE_$state"
+    }
+
+    private fun buildCauseChain(t: Throwable): String {
+        val parts = mutableListOf<String>()
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            parts.add("${cur.javaClass.simpleName}(${cur.message.orEmpty().take(160)})")
+            cur = cur.cause
+            depth++
+        }
+        return parts.joinToString(" -> ")
+    }
+
+    private class ExportDiagnosticLog {
+        private val startedAtElapsedMs = SystemClock.elapsedRealtime()
+        private val startedWallClock = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        private val lines = ArrayList<String>(64)
+
+        fun add(tag: String, message: String) {
+            val dtSec = (SystemClock.elapsedRealtime() - startedAtElapsedMs) / 1000.0
+            val entry = String.format(Locale.US, "+%06.2fs [%s] %s", dtSec, tag, message)
+            synchronized(lines) {
+                if (lines.size < MAX_LOG_LINES) {
+                    lines.add(entry)
+                }
+            }
+        }
+
+        fun render(): String = synchronized(lines) {
+            buildString {
+                appendLine("=== Fantom Studio Export Diagnostic Log ===")
+                appendLine("Started: $startedWallClock")
+                for (line in lines) {
+                    appendLine(line)
+                }
+            }.trimEnd()
         }
     }
 
@@ -1223,5 +1485,9 @@ class Media3VideoExporter(
     private companion object {
         const val PROGRESS_POLL_MS = 150L
         const val SILENT_WAV_CHUNK_MS = 10_000L
+        const val MAX_MUXER_DELAY_MS = 20_000L
+        const val STALL_TIMEOUT_MS = 22_000L
+        const val STARTUP_STALL_TIMEOUT_MS = 25_000L
+        const val MAX_LOG_LINES = 250
     }
 }

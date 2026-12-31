@@ -136,6 +136,8 @@ class EditorViewModel(
         store.updateLoaded { it.copy(error = null, errorDetail = null) }
     }
 
+    fun getLiveExportDiagnosticLog(): String? = exportCoordinator.currentExportLogSnapshot()
+
     fun onEvent(event: EditorEvent) {
         when (event) {
             // ---- Playback / transport ----
@@ -839,6 +841,7 @@ class EditorViewModel(
             }
             EditorEvent.CancelExport -> exportCoordinator.cancelExport()
             EditorEvent.DismissExportDone -> exportCoordinator.dismissExportDone()
+            EditorEvent.DismissExportFailureLog -> exportCoordinator.dismissExportFailureLog()
 
             // ---- History ----
             EditorEvent.Undo -> launchSerial {

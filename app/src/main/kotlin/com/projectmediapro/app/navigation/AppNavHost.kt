@@ -275,6 +275,7 @@ fun AppNavHost(
                 projectTemplateSaver = container.projectTemplateSaver,
                 newVoiceoverRecorder = container::newVoiceoverRecorder,
                 onClearError = viewModel::clearError,
+                onGetLiveExportLog = viewModel::getLiveExportDiagnosticLog,
             )
         }
 

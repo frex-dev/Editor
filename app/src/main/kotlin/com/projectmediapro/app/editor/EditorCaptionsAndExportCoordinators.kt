@@ -831,9 +831,11 @@ class EditorExportCoordinator(
                 claimed = true
                 current.copy(
                     activeDialog = null,
-                    export = ExportUiState.Running(0),
+                    export = ExportUiState.Running(0, statusDetail = videoExporter.currentExportStatus()),
                     exportElapsedMs = 0L,
                     error = null,
+                    errorDetail = null,
+                    exportFailureLog = null,
                 )
             }
         }
@@ -858,7 +860,10 @@ class EditorExportCoordinator(
                         store.updateLoaded { state ->
                             if (state.export is ExportUiState.Running && activeExportRunId.get() == runId) {
                                 state.copy(
-                                    export = ExportUiState.Running(percent.coerceIn(0, 99)),
+                                    export = ExportUiState.Running(
+                                        percent = percent.coerceIn(0, 99),
+                                        statusDetail = videoExporter.currentExportStatus(),
+                                    ),
                                     exportElapsedMs = elapsedMs,
                                 )
                             } else {
@@ -903,11 +908,15 @@ class EditorExportCoordinator(
         } catch (failure: VideoExportException) {
             if (activeExportRunId.get() == runId) {
                 val detail = failure.message?.trim()?.takeIf { it.isNotEmpty() }
+                val diagLog = failure.diagnosticLog
+                    ?: videoExporter.currentExportLogSnapshot()
+                    ?: buildFallbackExportLog("VideoExportException(${failure.reason})", detail, failure)
                 store.updateLoaded {
                     it.copy(
                         export = ExportUiState.Idle,
                         error = mapExportError(failure.reason),
                         errorDetail = detail,
+                        exportFailureLog = diagLog,
                     )
                 }
             }
@@ -918,8 +927,16 @@ class EditorExportCoordinator(
                 } else {
                     EditorError.EXPORT_SAVE_FAILED
                 }
+                val detail = ignored.message?.trim()?.takeIf { it.isNotEmpty() }
+                val diagLog = videoExporter.currentExportLogSnapshot()
+                    ?: buildFallbackExportLog(ignored.javaClass.simpleName, detail, ignored)
                 store.updateLoaded {
-                    it.copy(export = ExportUiState.Idle, error = mappedError)
+                    it.copy(
+                        export = ExportUiState.Idle,
+                        error = mappedError,
+                        errorDetail = detail,
+                        exportFailureLog = diagLog,
+                    )
                 }
             }
         } finally {
@@ -1109,6 +1126,7 @@ class EditorExportCoordinator(
                                                 batchIndex = index,
                                                 batchTotal = total,
                                                 currentLabel = range.label,
+                                                statusDetail = videoExporter.currentExportStatus(),
                                             ),
                                             exportElapsedMs = elapsedMs,
                                         )
@@ -1194,8 +1212,30 @@ class EditorExportCoordinator(
         if (active != null) cancellingExportJob = active
         active?.cancel()
         exportJob = null
-        store.updateLoaded { it.copy(export = ExportUiState.Idle, error = EditorError.EXPORT_FAILED) }
+        val diagLog = videoExporter.currentExportLogSnapshot()
+            ?: buildFallbackExportLog("ForegroundServiceTimeout", "Export exceeded foreground service timeout.", null)
+        store.updateLoaded {
+            it.copy(
+                export = ExportUiState.Idle,
+                error = EditorError.EXPORT_FAILED,
+                errorDetail = "Export timed out in foreground service.",
+                exportFailureLog = diagLog,
+            )
+        }
     }
+
+    fun currentExportLogSnapshot(): String? = videoExporter.currentExportLogSnapshot()
+
+    fun dismissExportFailureLog() {
+        store.updateLoaded { it.copy(exportFailureLog = null) }
+    }
+
+    private fun buildFallbackExportLog(kind: String, detail: String?, cause: Throwable?): String = buildString {
+        appendLine("=== Fantom Studio Export Diagnostic Log ===")
+        appendLine("Error: $kind")
+        if (!detail.isNullOrBlank()) appendLine("Detail: $detail")
+        if (cause != null) appendLine("Stack: ${cause.stackTraceToString().take(1500)}")
+    }.trimEnd()
 
     fun cancelExport() {
         activeExportRunId.incrementAndGet()

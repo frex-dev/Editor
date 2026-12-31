@@ -120,6 +120,7 @@ fun EditorScreen(
     projectTemplateSaver: ProjectTemplateSaver? = null,
     newVoiceoverRecorder: ((String) -> VoiceoverRecorder)? = null,
     onClearError: () -> Unit = {},
+    onGetLiveExportLog: () -> String? = { null },
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -797,6 +798,20 @@ fun EditorScreen(
                             loaded = uiState,
                             onCancel = { dispatchEvent(EditorEvent.CancelExport) },
                             onDismissDone = { dispatchEvent(EditorEvent.DismissExportDone) },
+                            onGetLiveExportLog = onGetLiveExportLog,
+                        )
+                    }
+
+                    // Detailed Export Failure / Freeze Diagnostic Log Popup with Copy Button
+                    val exportFailLog = uiState.exportFailureLog
+                    if (!exportFailLog.isNullOrBlank()) {
+                        val failSummary = uiState.errorDetail
+                            ?: uiState.error?.let { editorErrorLabel(it) }
+                            ?: "Export stopped or timed out before completing."
+                        EditorExportFailureLogDialog(
+                            errorSummary = failSummary,
+                            diagnosticLog = exportFailLog,
+                            onDismiss = { dispatchEvent(EditorEvent.DismissExportFailureLog) },
                         )
                     }
 

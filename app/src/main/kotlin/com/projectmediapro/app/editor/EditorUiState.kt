@@ -31,6 +31,7 @@ sealed interface ExportUiState {
         val batchIndex: Int = 0,
         val batchTotal: Int = 1,
         val currentLabel: String? = null,
+        val statusDetail: String? = null,
     ) : ExportUiState
     data class Done(
         val savedToGallery: Boolean,
@@ -103,6 +104,7 @@ sealed interface EditorUiState {
         val isSavingTemplate: Boolean = false,
         val error: EditorError? = null,
         val errorDetail: String? = null,
+        val exportFailureLog: String? = null,
     ) : EditorUiState {
         val isImporting: Boolean get() = importingTrack != null
         val isImportingAudio: Boolean get() = importingTrack == TrackType.AUDIO

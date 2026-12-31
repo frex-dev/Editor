@@ -327,6 +327,7 @@ sealed interface EditorEvent {
     ) : EditorEvent
     data object CancelExport : EditorEvent
     data object DismissExportDone : EditorEvent
+    data object DismissExportFailureLog : EditorEvent
 
 
     // ---- History ----

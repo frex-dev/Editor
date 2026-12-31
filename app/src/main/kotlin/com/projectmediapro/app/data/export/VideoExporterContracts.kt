@@ -27,6 +27,7 @@ class VideoExportException(
     val reason: Reason,
     message: String? = null,
     cause: Throwable? = null,
+    val diagnosticLog: String? = null,
 ) : Exception(message, cause) {
     enum class Reason {
         UNSUPPORTED,
@@ -44,6 +45,12 @@ interface VideoExporter {
         captionDocument: CaptionDocument? = null,
         onProgress: (Int) -> Unit = {},
     )
+
+    /** Returns a snapshot of the live or most recent export diagnostic log for troubleshooting. */
+    fun currentExportLogSnapshot(): String? = null
+
+    /** Returns a concise human-readable status label for the active export pass (e.g. "Pass 1/3 · 1568×720 H.264"). */
+    fun currentExportStatus(): String? = null
 }
 
 /** Metadata returned after persisting an exported MP4 to the device gallery. */

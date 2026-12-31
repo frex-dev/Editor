@@ -3,8 +3,15 @@ package com.projectmediapro.app.editor
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.key
 import androidx.compose.foundation.border
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.graphics.graphicsLayer
@@ -629,12 +636,31 @@ fun EditorExportOverlay(
     loaded: EditorUiState.Loaded,
     onCancel: () -> Unit,
     onDismissDone: () -> Unit,
+    onGetLiveExportLog: () -> String? = { null },
 ) {
+    val context = LocalContext.current
     val scrimInteraction = remember { MutableInteractionSource() }
     var showCancelConfirm by remember { mutableStateOf(false) }
+    var stalledSeconds by remember { mutableStateOf(0) }
+    var copiedLiveLog by remember { mutableStateOf(false) }
     val isRunning = loaded.export is ExportUiState.Running
+    val runningPercent = (loaded.export as? ExportUiState.Running)?.percent
+    val runningStatus = (loaded.export as? ExportUiState.Running)?.statusDetail
     LaunchedEffect(isRunning) {
-        if (!isRunning) showCancelConfirm = false
+        if (!isRunning) {
+            showCancelConfirm = false
+            stalledSeconds = 0
+            copiedLiveLog = false
+        }
+    }
+    LaunchedEffect(isRunning, runningPercent, runningStatus) {
+        if (!isRunning) return@LaunchedEffect
+        stalledSeconds = 0
+        copiedLiveLog = false
+        while (true) {
+            delay(1_000L)
+            stalledSeconds += 1
+        }
     }
     BackHandler(enabled = isRunning) {
         showCancelConfirm = true
@@ -717,7 +743,56 @@ fun EditorExportOverlay(
                             style = MediaProTimecodeStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.height(20.dp))
+                        if (!exportState.statusDetail.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = exportState.statusDetail,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        if (stalledSeconds >= 8) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = "Taking longer than usual at ${exportState.percent}% (${stalledSeconds}s) — auto-recovery active",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            val logText = onGetLiveExportLog()
+                                                ?: "No live export log yet (stuck at ${exportState.percent}% for ${stalledSeconds}s, status=${exportState.statusDetail})"
+                                            copyTextToClipboard(context, "Fantom Export Log", logText)
+                                            copiedLiveLog = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (copiedLiveLog) "Detailed Logs Copied!" else "Copy Detailed Logs")
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                         OutlinedButton(onClick = { showCancelConfirm = true }) {
                             Text(stringResource(R.string.editor_export_cancel_confirm))
                         }
@@ -1003,5 +1078,88 @@ fun EditorImportLoadingOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun EditorExportFailureLogDialog(
+    errorSummary: String,
+    diagnosticLog: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var copied by remember(diagnosticLog) { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        },
+        title = {
+            Text(
+                text = "Export Failed — Detailed Log",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = errorSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0E1117),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 260.dp)
+                        .border(1.dp, Color(0xFF2B3240), RoundedCornerShape(10.dp)),
+                ) {
+                    Text(
+                        text = diagnosticLog,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = Color(0xFFD6E0F0),
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .verticalScroll(scrollState),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    copyTextToClipboard(context, "Fantom Export Diagnostic Log", diagnosticLog)
+                    copied = true
+                },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (copied) "Logs Copied!" else "Copy Detailed Logs")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
+}
+
+private fun copyTextToClipboard(context: Context, label: String, text: String) {
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 }
