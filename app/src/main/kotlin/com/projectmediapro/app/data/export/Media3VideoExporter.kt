@@ -146,7 +146,7 @@ class Media3VideoExporter(
         log.add("INIT", "Device=${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) SDK=${Build.VERSION.SDK_INT} HW=${Build.HARDWARE}")
         log.add(
             "PROJECT",
-            "title='${project.title}' videoClips=${project.videoClips().size} audioTracks=${project.tracksOf(TrackType.AUDIO).sumOf { it.clips.size }} overlays=${project.overlayClips().size} texts=${project.textOverlays.size} captions=${captionDocument?.lines?.size ?: 0} aspect=${project.canvasAspect} bg=${project.canvasBackground} req=${project.exportQuality}/${project.exportFrameRate}/${project.exportCodec}/${project.exportBitrate}",
+            "title='${project.title}' videoClips=${project.videoClips().size} audioTracks=${project.tracksOf(TrackType.AUDIO).sumOf { it.clips.size }} overlays=${project.overlayClips().size} texts=${project.tracksOf(TrackType.TEXT).sumOf { it.clips.size }} captions=${captionDocument?.lines?.size ?: 0} aspect=${project.canvasAspect} bg=${project.canvasBackground} req=${project.exportQuality}/${project.exportFrameRate}/${project.exportCodec}/${project.exportBitrate}",
         )
         logSourceClipDiagnostics(project, mediaStorage, log)
 
@@ -1363,7 +1363,7 @@ class Media3VideoExporter(
             }
             log.add(
                 "CLIP[$idx]",
-                "id=${clip.id.take(8)} scheme=${uri?.scheme ?: "null"} dur=${TimelineSanitizer.effectiveDurationMs(clip)}ms trim=${TimelineSanitizer.effectiveTrimStartMs(clip)}..${TimelineSanitizer.effectiveTrimEndMs(clip)}ms speed=${clip.speed} ramp=${clip.speedRamp} rot=${clip.rotationDegrees} muted=${clip.muted} anim=${clip.hasActiveAnimation} tracks=[$tracksInfo]",
+                "id=${clip.id.take(8)} scheme=${uri?.scheme ?: "null"} dur=${TimelineSanitizer.effectiveDurationMs(clip)}ms trim=${TimelineSanitizer.effectiveTrimStartMs(clip)}..${TimelineSanitizer.effectiveTrimEndMs(clip)}ms speed=${TimelineSanitizer.effectiveSpeed(clip)} ramp=${clip.speedRamp} rot=${clip.rotationDegrees} muted=${clip.muted} anim=${clip.hasActiveAnimation} tracks=[$tracksInfo]",
             )
         }
     }
