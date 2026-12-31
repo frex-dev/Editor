@@ -152,7 +152,7 @@ object EditorContextualPanelPolicy {
         }
         ToolbarSelectionKind.TEXT -> listOf(
             "edit_text", "text_color", "text_shadow",
-            "text_background", "text_transform", "text_border",
+            "text_background", "transform", "text_border",
             "text_glow", "text_alignment", "text_3d",
             "animate", "opacity", "blending",
             "trim", "copy", "keyframes",
@@ -350,7 +350,7 @@ fun EditorContextualPanel(
                         add(ContextualToolItem("text_color", "Color", Icons.Rounded.ColorLens, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.TEXT_COLOR })
                         add(ContextualToolItem("text_shadow", "Shadows", Icons.Rounded.FilterBAndW, EditorStudioTokens.TextSecondary, tStyle?.hasShadow == true) { activeSubpage = ContextualSubpage.TEXT_SHADOW })
                         add(ContextualToolItem("text_background", "Background", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, tStyle?.hasBackground == true) { activeSubpage = ContextualSubpage.TEXT_BACKGROUND })
-                        add(ContextualToolItem("text_transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.TextPrimary) { activeSubpage = ContextualSubpage.TEXT_TRANSFORM })
+                        add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.TextPrimary) { activeSubpage = ContextualSubpage.TEXT_TRANSFORM })
                         add(ContextualToolItem("text_border", "Border", Icons.Rounded.BorderColor, EditorStudioTokens.TextPrimary, (tStyle?.strokeWidthFraction ?: 0f) > 0.001f) { activeSubpage = ContextualSubpage.TEXT_BORDER })
                         add(ContextualToolItem("text_glow", "Glow", Icons.Rounded.WbSunny, EditorStudioTokens.SelectionGold, tStyle?.outerGlowEnabled == true || tStyle?.innerGlowEnabled == true) { activeSubpage = ContextualSubpage.TEXT_GLOW })
                         add(ContextualToolItem("text_alignment", "Alignment", Icons.Rounded.Tune, EditorStudioTokens.TrackText) { activeSubpage = ContextualSubpage.TEXT_ALIGNMENT })

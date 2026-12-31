@@ -126,7 +126,7 @@ class EditorLandscapeRedesignTest {
         assertTrue(shapeActions.containsAll(listOf("shapes", "color", "opacity", "blending", "border", "glow", "shadow", "animate", "filters", "adjustments", "crop", "transform", "trim", "loop", "delete")))
 
         val textActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.TEXT)
-        assertTrue(textActions.containsAll(listOf("edit_text", "trim", "copy", "animate", "speed", "crop", "transform", "opacity", "blending", "loop", "delete")))
+        assertTrue(textActions.containsAll(listOf("edit_text", "text_color", "text_shadow", "text_background", "transform", "text_border", "text_glow", "text_alignment", "text_3d", "animate", "opacity", "blending", "trim", "copy", "loop", "delete")))
 
         assertEquals(
             listOf("edit_captions", "reset_xform", "delete_captions"),
