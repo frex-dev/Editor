@@ -117,7 +117,7 @@ class EditorLandscapeRedesignTest {
         val imgOverlayActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.OVERLAY, isVideoOverlay = false)
         assertTrue(imgOverlayActions.containsAll(listOf("trim", "copy", "animate", "speed", "opacity", "blending", "crop", "transform", "filters", "adjustments", "loop", "delete")))
         assertFalse(imgOverlayActions.contains("fx"))
-        assertFalse(imgOverlayActions.contains("chroma"))
+        assertTrue(imgOverlayActions.contains("chroma"))
 
         val vidOverlayActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.OVERLAY, isVideoOverlay = true)
         assertTrue(vidOverlayActions.containsAll(listOf("chroma", "volume", "speed")))

@@ -446,7 +446,7 @@ fun EditorContextualPanel(
                                     .padding(end = 4.dp)
                                     .size(28.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(EditorStudioTokens.ChromeTile),
+                                    .background(EditorStudioTokens.ChromeElevated),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
