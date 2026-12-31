@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.foundation.shape.CircleShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,12 +62,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.projectmediapro.core.model.TrackType
+import com.projectmediapro.core.model.videoClips
+import com.projectmediapro.core.model.audioClips
+import com.projectmediapro.core.model.TimelineSanitizer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -87,6 +95,9 @@ import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.designsystem.theme.MediaProMotionEasing
 import com.projectmediapro.core.designsystem.theme.MediaProTransitions
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.sin
+import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /**
  * Forced dark charcoal Material color scheme scoped strictly to the editing workspace so all
@@ -294,9 +305,23 @@ fun EditorLandscapeWorkspace(
     val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
+    var requestedSubpage by remember { mutableStateOf<ContextualSubpage?>(null) }
+    var panZoomEditClipId by remember { mutableStateOf<String?>(null) }
+    var panZoomEditingEnd by remember { mutableStateOf(false) }
+    val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
+    val masterMuted by masterMutedFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(hasSelection) {
+        if (!hasSelection) {
+            panZoomEditClipId = null
+        }
+    }
 
     Row(modifier = Modifier.fillMaxSize().background(EditorStudioTokens.ChromeBar)) {
         EditorLeftVerticalToolbar(
+            isPlaying = isPlaying,
+            masterMuted = masterMuted,
+            playheadFlow = playheadFlow,
+            loaded = loaded,
             hasKeyframeTarget = isOverlayLayerSelected,
             canUndo = loaded.canUndo && !loaded.isBusy,
             canRedo = loaded.canRedo && !loaded.isBusy,
@@ -373,6 +398,8 @@ fun EditorLandscapeWorkspace(
                     compactLandscape = true,
                     isCapturing = isCapturingPreview,
                     onStageBoundsChanged = onStageBoundsChanged,
+                    panZoomEditClipId = panZoomEditClipId,
+                    panZoomEditingEnd = panZoomEditingEnd,
                 )
             }
 
@@ -398,6 +425,12 @@ fun EditorLandscapeWorkspace(
                             playheadProvider = { playheadFlow.value },
                             onEvent = onEvent,
                             onReplaceClip = onReplaceClip,
+                            requestedSubpage = requestedSubpage,
+                            onRequestedSubpageConsumed = { requestedSubpage = null },
+                            onPanZoomModeChange = { clipId, editingEnd ->
+                                panZoomEditClipId = clipId
+                                panZoomEditingEnd = editingEnd
+                            },
                         )
                     } else {
                         EditorRadialMenu(
@@ -444,6 +477,10 @@ fun EditorLandscapeWorkspace(
                 playheadFlow = playheadFlow,
                 onEvent = onEvent,
                 snapEnabled = magneticSnapEnabled,
+                onOpenTransition = { clipId ->
+                    onEvent(EditorEvent.SelectClip(clipId))
+                    requestedSubpage = ContextualSubpage.TRANSITION
+                },
             )
         }
         }
@@ -579,6 +616,10 @@ private fun StudioTimelineResizeBar(
  */
 @Composable
 private fun EditorLeftVerticalToolbar(
+    isPlaying: Boolean,
+    masterMuted: Boolean,
+    playheadFlow: StateFlow<Long>,
+    loaded: EditorUiState.Loaded,
     hasKeyframeTarget: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
@@ -608,6 +649,17 @@ private fun EditorLeftVerticalToolbar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (isPlaying) {
+            LeftToolbarLiveStereoMeter(
+                loaded = loaded,
+                masterMuted = masterMuted,
+                playheadFlow = playheadFlow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(5f)
+                    .padding(vertical = 4.dp),
+            )
+        } else {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -754,6 +806,7 @@ private fun EditorLeftVerticalToolbar(
                 tint = tint,
                 modifier = Modifier.size(21.dp),
             )
+        }
         }
         LeftToolbarLabeledAction(
             label = "Prev",
@@ -964,6 +1017,148 @@ private fun MenuBoxPlayPauseButton(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "Pause preview" else "Play preview",
                 modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun LeftToolbarLiveStereoMeter(
+    loaded: EditorUiState.Loaded,
+    masterMuted: Boolean,
+    playheadFlow: StateFlow<Long>,
+    modifier: Modifier = Modifier,
+) {
+    val latestProject by rememberUpdatedState(loaded.project)
+    val latestMuted by rememberUpdatedState(masterMuted)
+    var leftLevel by remember { mutableFloatStateOf(0.08f) }
+    var rightLevel by remember { mutableFloatStateOf(0.08f) }
+
+    LaunchedEffect(Unit) {
+        var smoothL = 0.08f
+        var smoothR = 0.08f
+        var phase = 0f
+        while (true) {
+            val ms = playheadFlow.value
+            val proj = latestProject
+            var targetL = 0f
+            var targetR = 0f
+            if (!latestMuted) {
+                val activeClips = proj.videoClips().filter { clip ->
+                    !clip.isStillImage && !clip.muted && clip.volume > 0.001f &&
+                        ms >= clip.startTimeMs && ms < clip.startTimeMs + TimelineSanitizer.effectiveDurationMs(clip)
+                } + proj.audioClips().filter { clip ->
+                    !clip.muted && clip.volume > 0.001f &&
+                        ms >= clip.startTimeMs && ms < clip.startTimeMs + TimelineSanitizer.effectiveDurationMs(clip)
+                }
+                if (activeClips.isNotEmpty()) {
+                    var sumL = 0f
+                    var sumR = 0f
+                    val t = ms / 1_000f
+                    for ((idx, c) in activeClips.withIndex()) {
+                        val vol = c.volume.coerceIn(0f, 2f)
+                        val enh = c.audioEnhance
+                        val chL = enh.safeLeftChannelGain.coerceIn(0f, 2f)
+                        val chR = enh.safeRightChannelGain.coerceIn(0f, 2f)
+                        val seed = (c.id.hashCode() and 0xFF) * 0.07f + idx * 1.13f
+                        val envL = (0.42f + 0.30f * abs(sin(t * 7.3f + seed + phase)) + 0.22f * abs(sin(t * 17.9f + seed * 1.7f)))
+                        val envR = (0.42f + 0.30f * abs(sin(t * 6.9f + seed + 0.9f + phase)) + 0.22f * abs(sin(t * 19.1f + seed * 1.3f)))
+                        sumL += (vol * chL * envL)
+                        sumR += (vol * chR * envR)
+                    }
+                    targetL = (sumL * 0.62f).coerceIn(0.05f, 1f)
+                    targetR = (sumR * 0.62f).coerceIn(0.05f, 1f)
+                }
+            }
+            // Fast attack, smooth decay for natural VU meter dancing motion
+            smoothL = if (targetL > smoothL) smoothL + (targetL - smoothL) * 0.52f else smoothL + (targetL - smoothL) * 0.24f
+            smoothR = if (targetR > smoothR) smoothR + (targetR - smoothR) * 0.52f else smoothR + (targetR - smoothR) * 0.24f
+            leftLevel = smoothL.coerceIn(0.02f, 1f)
+            rightLevel = smoothR.coerceIn(0.02f, 1f)
+            phase += 0.14f
+            delay(33L)
+        }
+    }
+
+    val gradientColors = remember {
+        listOf(
+            Color(0xFFEF4444), // Red peak
+            Color(0xFFFACC15), // Yellow hot
+            Color(0xFFA3E635), // Lime mid
+            Color(0xFF22C55E), // Green base
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(EditorStudioTokens.ChromePanel)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            val gap = 4.dp.toPx()
+            val barW = ((size.width - gap) / 2f).coerceAtLeast(4f)
+            val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            val trackBg = Color(0xFF151922)
+            val fullGradient = Brush.verticalGradient(
+                colors = gradientColors,
+                startY = 0f,
+                endY = size.height,
+            )
+
+            // Left channel track + dancing gradient fill
+            drawRoundRect(
+                color = trackBg,
+                topLeft = Offset(0f, 0f),
+                size = Size(barW, size.height),
+                cornerRadius = radius,
+            )
+            val leftH = (size.height * leftLevel).coerceIn(2f, size.height)
+            drawRoundRect(
+                brush = fullGradient,
+                topLeft = Offset(0f, size.height - leftH),
+                size = Size(barW, leftH),
+                cornerRadius = radius,
+            )
+
+            // Right channel track + dancing gradient fill
+            val rightX = barW + gap
+            drawRoundRect(
+                color = trackBg,
+                topLeft = Offset(rightX, 0f),
+                size = Size(barW, size.height),
+                cornerRadius = radius,
+            )
+            val rightH = (size.height * rightLevel).coerceIn(2f, size.height)
+            drawRoundRect(
+                brush = fullGradient,
+                topLeft = Offset(rightX, size.height - rightH),
+                size = Size(barW, rightH),
+                cornerRadius = radius,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Text(
+                text = "L",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF22C55E),
+            )
+            Text(
+                text = "R",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF22C55E),
             )
         }
     }

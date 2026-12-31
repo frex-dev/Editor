@@ -64,6 +64,8 @@ enum class PreviewQuality(val scaleFactor: Float, val displayLabel: String) {
 enum class ExportCodec {
     H264,
     HEVC,
+    VP9,
+    AV1,
 }
 
 @Serializable

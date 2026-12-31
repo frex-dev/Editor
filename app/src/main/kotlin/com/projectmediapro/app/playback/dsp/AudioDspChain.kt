@@ -94,6 +94,8 @@ data class AudioDspConfig(
     val compressorStrength: Float = 0f,
     val loudnessNormalizeEnabled: Boolean = false,
     val stereoWidth: Float = 1f,
+    val leftChannelGain: Float = 1f,
+    val rightChannelGain: Float = 1f,
 ) {
     val safeVoiceDenoiseStrength: Float
         get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
@@ -120,6 +122,10 @@ data class AudioDspConfig(
         get() = if (compressorStrength.isFinite()) compressorStrength.coerceIn(0f, 1f) else 0f
     val safeStereoWidth: Float
         get() = if (stereoWidth.isFinite()) stereoWidth.coerceIn(0f, AudioEnhanceConfig.MAX_STEREO_WIDTH) else 1f
+    val safeLeftChannelGain: Float
+        get() = if (leftChannelGain.isFinite()) leftChannelGain.coerceIn(0f, AudioEnhanceConfig.MAX_CHANNEL_GAIN) else 1f
+    val safeRightChannelGain: Float
+        get() = if (rightChannelGain.isFinite()) rightChannelGain.coerceIn(0f, AudioEnhanceConfig.MAX_CHANNEL_GAIN) else 1f
     val needsPitchShifter: Boolean
         get() = abs(safePitchSemitones) > 0.05f ||
             (!preservePitch && (abs(safePlaybackSpeed - 1f) > 0.01f || speedRamp != SpeedRampPreset.NONE))
@@ -155,6 +161,8 @@ data class AudioDspConfig(
             safeCompressorStrength <= 0.001f &&
             !loudnessNormalizeEnabled &&
             abs(safeStereoWidth - 1f) <= 0.01f &&
+            abs(safeLeftChannelGain - 1f) <= 0.01f &&
+            abs(safeRightChannelGain - 1f) <= 0.01f &&
             !noiseGateEnabled &&
             activeSweep == null &&
             !autoDuckEnabled &&
@@ -473,6 +481,8 @@ class AudioDspChain(
         duckGain = duckCoeff * duckGain + (1f - duckCoeff) * duckTarget
 
         val postGain = volume * boost * compGain * activeNormGain * fade * gateGain * duckGain
+        val leftGain = config.safeLeftChannelGain
+        val rightGain = config.safeRightChannelGain
         for (ch in 0 until channelCount) {
             var x = dry[ch]
             if (sweep != null) {
@@ -480,7 +490,12 @@ class AudioDspChain(
                 for (stage in sweepStages) wetSample = stage.process(wetSample, ch)
                 x = x * (1f - wet) + wetSample * wet
             }
-            val y = SoftKneeLimiter.process(x * postGain)
+            val chGain = when {
+                channelCount >= 2 && ch == 0 -> leftGain
+                channelCount >= 2 && ch == 1 -> rightGain
+                else -> (leftGain + rightGain) * 0.5f
+            }
+            val y = SoftKneeLimiter.process(x * postGain * chGain)
             val pcm = (y * 32767f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             output.putShort(pcm.toShort())
         }

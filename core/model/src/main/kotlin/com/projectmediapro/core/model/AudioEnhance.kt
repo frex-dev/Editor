@@ -80,6 +80,8 @@ data class AudioEnhanceConfig(
     val compressorStrength: Float = 0f,
     val loudnessNormalizeEnabled: Boolean = false,
     val stereoWidth: Float = 1f,
+    val leftChannelGain: Float = 1f,
+    val rightChannelGain: Float = 1f,
 ) {
     val safeVoiceDenoiseStrength: Float
         get() = if (voiceDenoiseStrength.isFinite()) voiceDenoiseStrength.coerceIn(0f, 1f) else 0f
@@ -106,6 +108,12 @@ data class AudioEnhanceConfig(
     val safeStereoWidth: Float
         get() = if (stereoWidth.isFinite()) stereoWidth.coerceIn(0f, MAX_STEREO_WIDTH) else 1f
 
+    val safeLeftChannelGain: Float
+        get() = if (leftChannelGain.isFinite()) leftChannelGain.coerceIn(0f, MAX_CHANNEL_GAIN) else 1f
+
+    val safeRightChannelGain: Float
+        get() = if (rightChannelGain.isFinite()) rightChannelGain.coerceIn(0f, MAX_CHANNEL_GAIN) else 1f
+
     val isIdentity: Boolean
         get() = eqPreset == AudioEqPreset.NONE &&
             !noiseGateEnabled &&
@@ -116,7 +124,9 @@ data class AudioEnhanceConfig(
             !hasActiveGraphicEq &&
             safeCompressorStrength <= 0.001f &&
             !loudnessNormalizeEnabled &&
-            kotlin.math.abs(safeStereoWidth - 1f) <= 0.01f
+            kotlin.math.abs(safeStereoWidth - 1f) <= 0.01f &&
+            kotlin.math.abs(safeLeftChannelGain - 1f) <= 0.01f &&
+            kotlin.math.abs(safeRightChannelGain - 1f) <= 0.01f
 
     fun sanitized(): AudioEnhanceConfig = copy(
         voiceDenoiseStrength = safeVoiceDenoiseStrength,
@@ -125,12 +135,15 @@ data class AudioEnhanceConfig(
         eqBandsDb = if (hasActiveGraphicEq) safeEqBandsDb else emptyList(),
         compressorStrength = safeCompressorStrength,
         stereoWidth = safeStereoWidth,
+        leftChannelGain = safeLeftChannelGain,
+        rightChannelGain = safeRightChannelGain,
     )
 
     companion object {
         const val GRAPHIC_EQ_BAND_COUNT: Int = 10
         const val MAX_EQ_BAND_DB: Float = 12f
         const val MAX_STEREO_WIDTH: Float = 2f
+        const val MAX_CHANNEL_GAIN: Float = 2f
         val GRAPHIC_EQ_FREQUENCIES_HZ: FloatArray = floatArrayOf(
             31f, 62f, 125f, 250f, 500f, 1_000f, 2_000f, 4_000f, 8_000f, 16_000f,
         )

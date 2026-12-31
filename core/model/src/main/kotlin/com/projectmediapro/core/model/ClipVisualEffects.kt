@@ -65,6 +65,9 @@ enum class ClipTransition {
     GLITCH_SLICES,
     KALEIDO_SPIN,
     HEX_DISSOLVE,
+    PULSE,
+    MIRROR,
+    PAGE_TURN,
 }
 
 @Serializable
@@ -738,6 +741,26 @@ data class ClipVisualEffects(
             ClipTransition.HEX_DISSOLVE -> ClipTransitionTransform(
                 glTransitionMode = ClipTransitionTransform.GL_MODE_HEX_DISSOLVE,
                 glTransitionProgress = eased.coerceIn(0f, 1f),
+            )
+            ClipTransition.PULSE -> ClipTransitionTransform(
+                scale = 1f + kotlin.math.sin(eased * kotlin.math.PI).toFloat() * 0.28f,
+                lumaBurn = kotlin.math.sin(eased * kotlin.math.PI).toFloat() * 0.45f,
+                scrimAlpha = (eased * 0.20f).coerceIn(0f, 0.30f),
+                scrimIsWhite = true,
+            )
+            ClipTransition.MIRROR -> ClipTransitionTransform(
+                scale = 1f + eased * 0.16f,
+                rotationDegrees = -dir * 180f * eased,
+                scrimAlpha = (eased * 0.35f).coerceIn(0f, 0.45f),
+                scrimIsWhite = false,
+                mirrorEdges = eased > 0.001f,
+            )
+            ClipTransition.PAGE_TURN -> ClipTransitionTransform(
+                scale = 1f - eased * 0.14f,
+                translationXFraction = -dir * 0.85f * eased,
+                rotationDegrees = -dir * 18f * eased,
+                scrimAlpha = (eased * 0.40f).coerceIn(0f, 0.50f),
+                scrimIsWhite = false,
             )
         }
     }

@@ -1081,6 +1081,7 @@ internal fun ExportQualitySheet(
     var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
     var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
     var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
+    var selectedCodec by remember(project.exportCodec) { mutableStateOf(project.exportCodec) }
     var customBitrateMbps by remember(project.customVideoBitrateMbps) {
         mutableFloatStateOf(project.customVideoBitrateMbps)
     }
@@ -1138,6 +1139,16 @@ internal fun ExportQualitySheet(
                 }
             }
 
+            val presetMbps = remember(quality, frameRate, bitrate, selectedCodec, project.canvasAspect) {
+                com.projectmediapro.app.data.export.ExportResolutionPlanner.presetBitrateMbps(
+                    project.copy(
+                        exportQuality = quality,
+                        exportFrameRate = frameRate,
+                        exportBitrate = bitrate,
+                        exportCodec = selectedCodec,
+                    ),
+                )
+            }
             Text("Video Bitrate", style = MaterialTheme.typography.labelMedium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = ExportBitrate.entries, key = { it.name }) { br ->
@@ -1156,19 +1167,32 @@ internal fun ExportQualitySheet(
                     )
                 }
             }
-            val bitrateLabel = if (customBitrateMbps < 0.1f) {
-                "Auto"
-            } else {
-                String.format(Locale.US, "%.0f Mbps", customBitrateMbps)
-            }
-            val safeBitrateValue = customBitrateMbps.coerceIn(0f, 50f)
+            val displayedBitrateMbps = if (customBitrateMbps < 0.1f) presetMbps else customBitrateMbps
+            val bitrateLabel = String.format(Locale.US, "%.1f Mbps", displayedBitrateMbps.coerceIn(1f, 50f))
             LabeledSlider(
-                label = "Custom Bitrate",
+                label = "Bitrate",
                 valueText = bitrateLabel,
-                value = safeBitrateValue,
-                range = 0f..50f,
+                value = displayedBitrateMbps.coerceIn(1f, 50f),
+                range = 1f..50f,
                 onValueChange = { customBitrateMbps = it },
             )
+
+            Text("Encoding Format", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = com.projectmediapro.core.model.ExportCodec.entries, key = { it.name }) { codec ->
+                    val codecLabel = when (codec) {
+                        com.projectmediapro.core.model.ExportCodec.H264 -> "H.264 (AVC)"
+                        com.projectmediapro.core.model.ExportCodec.HEVC -> "H.265 (HEVC)"
+                        com.projectmediapro.core.model.ExportCodec.VP9 -> "VP9"
+                        com.projectmediapro.core.model.ExportCodec.AV1 -> "AV1"
+                    }
+                    FilterChip(
+                        selected = selectedCodec == codec,
+                        onClick = { selectedCodec = codec },
+                        label = { Text(codecLabel) },
+                    )
+                }
+            }
 
             Text("Audio Bitrate", style = MaterialTheme.typography.labelMedium)
             val audioBitrates = remember { listOf(64, 96, 128, 192, 256, 320) }
@@ -1194,7 +1218,7 @@ internal fun ExportQualitySheet(
                 }
             }
 
-            val estBytes = remember(quality, frameRate, bitrate, customBitrateMbps, audioBitrateKbps, selectedContainer, totalMs, project.canvasAspect) {
+            val estBytes = remember(quality, frameRate, bitrate, customBitrateMbps, audioBitrateKbps, selectedContainer, selectedCodec, totalMs, project.canvasAspect) {
                 val previewProject = project.copy(
                     exportQuality = quality,
                     exportFrameRate = frameRate,
@@ -1202,6 +1226,7 @@ internal fun ExportQualitySheet(
                     customVideoBitrateMbps = customBitrateMbps,
                     audioBitrateKbps = audioBitrateKbps,
                     exportContainer = selectedContainer,
+                    exportCodec = selectedCodec,
                 )
                 val spec = com.projectmediapro.app.data.export.ExportResolutionPlanner.plan(previewProject)
                 com.projectmediapro.app.data.export.ExportResolutionPlanner.estimateOutputBytes(
@@ -1230,6 +1255,7 @@ internal fun ExportQualitySheet(
                                 container = selectedContainer,
                                 customVideoBitrateMbps = customBitrateMbps,
                                 audioBitrateKbps = audioBitrateKbps,
+                                codec = selectedCodec,
                             ),
                         )
                         onDismiss()
@@ -1249,6 +1275,7 @@ internal fun ExportQualitySheet(
                                 container = selectedContainer,
                                 customVideoBitrateMbps = customBitrateMbps,
                                 audioBitrateKbps = audioBitrateKbps,
+                                codec = selectedCodec,
                             ),
                         )
                     },

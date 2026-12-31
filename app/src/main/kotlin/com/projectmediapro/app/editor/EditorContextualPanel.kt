@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -70,6 +71,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,9 +104,9 @@ object EditorContextualPanelPolicy {
     ): List<String> = when (kind) {
         ToolbarSelectionKind.NONE -> emptyList()
         ToolbarSelectionKind.VIDEO -> listOf(
-            "trim", "copy", "volume", "speed",
+            "trim", "copy", "volume", "speed", "reverse",
             "adjustments", "filters", "fx", "animate",
-            "pan_zoom", "crop", "transform", "mask", "chroma", "loop",
+            "pan_zoom", "crop", "transform", "mask", "loop",
             "extract_audio", "freeze", "silence", "replace",
             "snapshot", "beats", "delete",
         )
@@ -114,7 +117,7 @@ object EditorContextualPanelPolicy {
             "snapshot", "delete",
         )
         ToolbarSelectionKind.AUDIO -> listOf(
-            "trim", "copy", "volume", "speed",
+            "trim", "copy", "volume", "speed", "reverse",
             "audition", "loop", "beats", "delete",
         )
         ToolbarSelectionKind.OVERLAY -> if (isMorphShape) {
@@ -140,6 +143,7 @@ object EditorContextualPanelPolicy {
                 add("chroma")
                 if (isVideoOverlay) {
                     add("volume")
+                    add("reverse")
                 }
                 add("keyframes")
                 add("loop")
@@ -181,12 +185,35 @@ fun EditorContextualPanel(
     onEvent: (EditorEvent) -> Unit,
     onReplaceClip: () -> Unit,
     modifier: Modifier = Modifier,
+    requestedSubpage: ContextualSubpage? = null,
+    onRequestedSubpageConsumed: () -> Unit = {},
+    onPanZoomModeChange: (clipId: String?, editingEnd: Boolean) -> Unit = { _, _ -> },
 ) {
     val selected = loaded.selectedLocation()
     val clip = selected?.clip
     val isBusy = loaded.isBusy
     var activeSubpage by remember(clip?.id, loaded.isCaptionsSelected, loaded.selectedNewsOverlayId) {
         mutableStateOf(ContextualSubpage.ROOT)
+    }
+    var panZoomEditingEnd by remember(clip?.id) { mutableStateOf(false) }
+
+    LaunchedEffect(requestedSubpage, clip?.id) {
+        if (requestedSubpage != null && clip != null) {
+            activeSubpage = requestedSubpage
+            onRequestedSubpageConsumed()
+        }
+    }
+
+    LaunchedEffect(activeSubpage, clip?.id, panZoomEditingEnd) {
+        if (activeSubpage == ContextualSubpage.PAN_ZOOM && clip != null) {
+            onPanZoomModeChange(clip.id, panZoomEditingEnd)
+        } else {
+            onPanZoomModeChange(null, false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onPanZoomModeChange(null, false) }
     }
 
     BackHandler(enabled = activeSubpage != ContextualSubpage.ROOT) {
@@ -245,6 +272,7 @@ fun EditorContextualPanel(
         clip?.isBrushStroke,
         clip?.muted,
         clip?.loopEnabled,
+        clip?.isReversed,
         clip?.hasActiveMask,
         clip?.hasActiveAnimation,
         clip?.hasActiveCrop,
@@ -299,6 +327,17 @@ fun EditorContextualPanel(
                         add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
                         add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
                         add(ContextualToolItem("speed", "Speed", Icons.Rounded.Speed) { activeSubpage = ContextualSubpage.SPEED })
+                        if (!clip.isStillImage && (selected.trackType == TrackType.VIDEO || selected.trackType == TrackType.AUDIO || (selected.trackType == TrackType.OVERLAY && clip.isVideo))) {
+                            add(
+                                ContextualToolItem(
+                                    id = "reverse",
+                                    label = if (clip.isReversed) "Rev ON" else "Reverse",
+                                    icon = Icons.Rounded.FastRewind,
+                                    tint = if (clip.isReversed) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TrackVideo,
+                                    highlighted = clip.isReversed,
+                                ) { onEvent(EditorEvent.ToggleClipReverse(clip.id)) },
+                            )
+                        }
                         add(ContextualToolItem("loop", if (clip.loopEnabled) "Loop ON" else "Loop", Icons.Rounded.Loop, EditorStudioTokens.TrackAudio, clip.loopEnabled) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) })
                         add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
                         add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
@@ -345,7 +384,7 @@ fun EditorContextualPanel(
                             add(ContextualToolItem("blending", "Blending", Icons.Rounded.Layers, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_BLEND })
                             add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
                         }
-                        if (selected.trackType == TrackType.OVERLAY || selected.trackType == TrackType.VIDEO) {
+                        if (selected.trackType == TrackType.OVERLAY) {
                             add(ContextualToolItem("chroma", "Chroma Key", Icons.Rounded.Key, EditorStudioTokens.TrackAudio, clip.hasActiveChromaKey) { onEvent(EditorEvent.OpenChromaKey) })
                         }
                         // Loop toggle for EVERY kind of layer (allows infinite right-edge drag!)
@@ -383,20 +422,23 @@ fun EditorContextualPanel(
         modifier = modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Contextual header: Back (when in subpage) + Permanent Green Tick + Badge + Delete
+            // Contextual header:
+            // On ROOT -> compact 3-button row (Tick, 3-Dots, Delete) with no type badge text.
+            // On subpages -> Back, subpage title, and Green Tick.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(36.dp)
                     .background(EditorStudioTokens.ChromeBar)
-                    .padding(horizontal = 4.dp),
+                    .padding(start = 6.dp, end = 6.dp + EditorStudioTokens.CurvedDisplaySafeEnd),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (activeSubpage != ContextualSubpage.ROOT) {
                     IconButton(
                         onClick = { activeSubpage = ContextualSubpage.ROOT },
                         enabled = !isBusy,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -405,59 +447,78 @@ fun EditorContextualPanel(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                }
-                IconButton(
-                    onClick = {
-                        activeSubpage = ContextualSubpage.ROOT
-                        onEvent(EditorEvent.ClearSelection)
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Apply and close inspector",
-                        tint = EditorStudioTokens.AccentConfirmGreen,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(3.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(badgeColor.copy(alpha = 0.2f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                ) {
                     Text(
-                        text = if (activeSubpage == ContextualSubpage.ROOT) badgeLabel else activeSubpage.title.uppercase(),
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor,
+                        text = activeSubpage.title,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EditorStudioTokens.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                if (deleteAction != null && activeSubpage == ContextualSubpage.ROOT) {
+                    IconButton(
+                        onClick = {
+                            activeSubpage = ContextualSubpage.ROOT
+                            onEvent(EditorEvent.ClearSelection)
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.18f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Apply and close inspector",
+                            tint = EditorStudioTokens.AccentConfirmGreen,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    // 1. Tick button
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.18f))
+                            .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isBusy, role = Role.Button) {
+                                activeSubpage = ContextualSubpage.ROOT
+                                onEvent(EditorEvent.ClearSelection)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Apply and close inspector",
+                            tint = EditorStudioTokens.AccentConfirmGreen,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    // 2. 3-Dots layer order button
                     var layerMenuExpanded by remember { mutableStateOf(false) }
-                    if (selected != null) {
-                        Box {
-                            IconButton(
-                                onClick = { layerMenuExpanded = true },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(EditorStudioTokens.ChromeElevated),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Layer order options",
-                                    tint = EditorStudioTokens.TextPrimary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                    Box(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(EditorStudioTokens.ChromeElevated)
+                                .border(1.dp, EditorStudioTokens.BorderSubtle, RoundedCornerShape(6.dp))
+                                .clickable(enabled = !isBusy && selected != null, role = Role.Button) {
+                                    layerMenuExpanded = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Layer order options",
+                                tint = EditorStudioTokens.TextPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        if (selected != null) {
                             DropdownMenu(
                                 expanded = layerMenuExpanded,
                                 onDismissRequest = { layerMenuExpanded = false },
@@ -486,21 +547,23 @@ fun EditorContextualPanel(
                             }
                         }
                     }
+                    // 3. Delete button
                     Box(
                         modifier = Modifier
-                            .padding(end = EditorStudioTokens.CurvedDisplaySafeEnd)
+                            .weight(1f)
+                            .height(28.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(EditorStudioTokens.AccentDestructive)
-                            .clickable(enabled = !isBusy, role = Role.Button, onClick = deleteAction)
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                            .clickable(enabled = !isBusy && deleteAction != null, role = Role.Button) {
+                                deleteAction?.invoke()
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "Delete",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Delete selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -524,7 +587,7 @@ fun EditorContextualPanel(
             ) { page ->
                 if (page == ContextualSubpage.ROOT || clip == null || selected == null) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 52.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -582,7 +645,13 @@ fun EditorContextualPanel(
                         ContextualSubpage.ANIMATION -> ContextualAnimationSubpage(clip, onEvent)
                         ContextualSubpage.SPEED -> ContextualSpeedSubpage(clip, onEvent)
                         ContextualSubpage.CROP -> ContextualCropSubpage(clip, onEvent)
-                        ContextualSubpage.PAN_ZOOM -> ContextualPanZoomSubpage(clip, onEvent)
+                        ContextualSubpage.PAN_ZOOM -> ContextualPanZoomSubpage(
+                            clip = clip,
+                            editingEnd = panZoomEditingEnd,
+                            onEditingEndChange = { panZoomEditingEnd = it },
+                            onEvent = onEvent,
+                        )
+                        ContextualSubpage.TRANSITION -> ContextualTransitionSubpage(clip, onEvent)
                         ContextualSubpage.TRANSFORM -> ContextualTransformSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_PICKER -> ContextualShapePickerSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_COLOR -> ContextualShapeColorSubpage(clip, onEvent)

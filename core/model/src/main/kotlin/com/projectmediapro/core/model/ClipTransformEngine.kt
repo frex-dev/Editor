@@ -51,8 +51,25 @@ object ClipTransformEngine {
             clips.toMutableList().apply { set(clipIndex, clip.copy(keyframes = sanitized)) }
         }
 
+    fun toggleReverse(project: Project, clipId: String): Project =
+        TrackMutations.modifyClipTrack(
+            project = project,
+            clipId = clipId,
+            trackFilter = { it == TrackType.VIDEO || it == TrackType.AUDIO || it == TrackType.OVERLAY },
+        ) { clips, clipIndex ->
+            val clip = clips[clipIndex]
+            if (clip.isStillImage) return@modifyClipTrack null
+            clips.toMutableList().apply {
+                set(clipIndex, clip.copy(isReversed = !clip.isReversed))
+            }
+        }
+
     fun setVisualEffects(project: Project, clipId: String, effects: ClipVisualEffects): Project =
-        TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.VIDEO) { clips, clipIndex ->
+        TrackMutations.modifyClipTrack(
+            project = project,
+            clipId = clipId,
+            trackFilter = { it == TrackType.VIDEO || it == TrackType.OVERLAY },
+        ) { clips, clipIndex ->
             val clip = clips[clipIndex]
             val sanitized = effects.sanitized(TimelineSanitizer.effectiveDurationMs(clip))
             val normalized: ClipVisualEffects? = if (sanitized.isIdentity) null else sanitized

@@ -1,5 +1,7 @@
 package com.projectmediapro.app.data.export
 
+import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -73,6 +75,7 @@ class ExportOverlayCompositor(
     private val captionFrameSource: CaptionFrameSource? = null,
     private val onHostRelease: (() -> Unit)? = null,
     maxCompositorLongEdge: Int = MAX_COMPOSITOR_LONG_EDGE,
+    private val context: Context? = null,
 ) : BitmapOverlay() {
 
     private val overlays: List<Clip> = project.overlayClips().filterNot { it.isFxLayer }
@@ -149,10 +152,17 @@ class ExportOverlayCompositor(
         for (clip in overlays) {
             if (clip.isMorphShape || clip.isBrushStroke) continue
             if (!clip.isVideo) continue
-            val file = mediaStorage.resolve(clip.mediaUri) ?: continue
-            if (!file.exists() || file.length() <= 0L) continue
             val retriever = MediaMetadataRetriever()
-            val ok = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+            val ok = if (mediaStorage.isContentUri(clip.mediaUri) && context != null) {
+                runCatching { retriever.setDataSource(context, Uri.parse(clip.mediaUri)) }.isSuccess
+            } else {
+                val file = mediaStorage.resolve(clip.mediaUri)
+                if (file != null && file.exists() && file.length() > 0L) {
+                    runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+                } else {
+                    false
+                }
+            }
             if (ok) {
                 pipRetrievers[clip.id] = retriever
             } else {
@@ -170,12 +180,13 @@ class ExportOverlayCompositor(
     private fun decodeStaticOverlay(clip: Clip): Bitmap? {
         if (clip.id in failedStaticDecode) return null
         val maxOverlayDim = max(safeW, safeH).coerceAtMost(MAX_STATIC_OVERLAY_DIM)
-        val file = mediaStorage.resolve(clip.mediaUri)
-        if (file == null || !file.exists() || file.length() <= 0L) {
-            failedStaticDecode.add(clip.id)
-            return null
+        val bmp = if (mediaStorage.isContentUri(clip.mediaUri) && context != null) {
+            decodeSampledBitmapFromUri(context, Uri.parse(clip.mediaUri), maxOverlayDim)
+        } else {
+            val file = mediaStorage.resolve(clip.mediaUri)
+            if (file == null || !file.exists() || file.length() <= 0L) null
+            else decodeSampledBitmap(file.absolutePath, maxOverlayDim)
         }
-        val bmp = decodeSampledBitmap(file.absolutePath, maxOverlayDim)
         if (bmp == null) {
             failedStaticDecode.add(clip.id)
             return null
@@ -1195,6 +1206,23 @@ class ExportOverlayCompositor(
             if (transformed !== bitmap && !bitmap.isRecycled) bitmap.recycle()
             transformed
         }.getOrDefault(bitmap)
+    }
+
+    private fun decodeSampledBitmapFromUri(ctx: Context, uri: Uri, maxDim: Int): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxDim * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull()
     }
 
     companion object {

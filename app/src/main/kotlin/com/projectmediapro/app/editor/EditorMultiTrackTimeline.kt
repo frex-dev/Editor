@@ -28,11 +28,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Icon
@@ -79,6 +81,7 @@ import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.audioClips
@@ -108,6 +111,7 @@ fun EditorMultiTrackTimeline(
     playheadFlow: StateFlow<Long>,
     onEvent: (EditorEvent) -> Unit,
     snapEnabled: Boolean = true,
+    onOpenTransition: ((clipId: String) -> Unit)? = null,
 ) {
     val project = loaded.project
     val videoClips = remember(project) { project.videoClips() }
@@ -150,8 +154,10 @@ fun EditorMultiTrackTimeline(
     val isTimelineDragged by horizontalScroll.interactionSource.collectIsDraggedAsState()
     val latestIsDragged by rememberUpdatedState(isTimelineDragged)
 
-    // 1. User horizontal drag/fling -> continuously scrubs playhead & video
+    // 1. User horizontal drag/fling -> continuously scrubs playhead & video smoothly (60Hz throttled)
     LaunchedEffect(horizontalScroll, pxPerMs, totalDurationMs) {
+        var lastScrubEmitWallMs = 0L
+        var lastScrubTargetMs = Long.MIN_VALUE
         snapshotFlow { Triple(horizontalScroll.value, horizontalScroll.isScrollInProgress, latestIsDragged) }
             .collect { (scrollPx, isScrolling, isDragged) ->
                 if (isProgrammaticScroll[0]) return@collect
@@ -159,14 +165,21 @@ fun EditorMultiTrackTimeline(
                     return@collect
                 }
                 val targetMs = (scrollPx.toFloat() / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                val nowWallMs = SystemClock.elapsedRealtime()
                 if (isDragged || (userScrollingState[0] && isScrolling)) {
                     userScrollingState[0] = true
                     lastProgrammaticPx[0] = -1
-                    lastUserSeekWallMs[0] = SystemClock.elapsedRealtime()
-                    latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
+                    lastUserSeekWallMs[0] = nowWallMs
+                    if (nowWallMs - lastScrubEmitWallMs >= 16L && abs(targetMs - lastScrubTargetMs) >= 8L) {
+                        lastScrubEmitWallMs = nowWallMs
+                        lastScrubTargetMs = targetMs
+                        latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
+                    }
                 } else if (userScrollingState[0]) {
                     userScrollingState[0] = false
-                    lastUserSeekWallMs[0] = SystemClock.elapsedRealtime()
+                    lastUserSeekWallMs[0] = nowWallMs
+                    lastScrubEmitWallMs = nowWallMs
+                    lastScrubTargetMs = targetMs
                     latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
                 }
             }
@@ -251,6 +264,9 @@ fun EditorMultiTrackTimeline(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { latestOnEvent(EditorEvent.ClearSelection) }
+                    }
                     .verticalScroll(verticalScroll),
             ) {
                 // One shared horizontal scroll area keeps the ruler and every lane aligned.
@@ -307,7 +323,7 @@ fun EditorMultiTrackTimeline(
                     if (showVideoLane) {
                         TimelineTrackRow(
                             laneColor = EditorStudioTokens.TrackVideo,
-                            laneBackground = EditorStudioTokens.TimelineLaneBg,
+                            laneBackground = EditorStudioTokens.TimelineBackground,
                             laneHeight = 56.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -336,6 +352,7 @@ fun EditorMultiTrackTimeline(
                                 onEvent(EditorEvent.SelectClip(clipId))
                                 onEvent(EditorEvent.ApplyTrim(newTrimStartMs, newTrimEndMs))
                             },
+                            onOpenTransition = onOpenTransition,
                         )
                     }
 
@@ -343,7 +360,7 @@ fun EditorMultiTrackTimeline(
                     if (showAudioLane) {
                         TimelineTrackRow(
                             laneColor = EditorStudioTokens.TrackAudio,
-                            laneBackground = EditorStudioTokens.TimelineLaneAltBg,
+                            laneBackground = EditorStudioTokens.TimelineBackground,
                             laneHeight = 32.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -371,7 +388,7 @@ fun EditorMultiTrackTimeline(
                     if (showOverlayLane) {
                         TimelineTrackRow(
                             laneColor = EditorStudioTokens.TrackOverlay,
-                            laneBackground = EditorStudioTokens.TimelineLaneBg,
+                            laneBackground = EditorStudioTokens.TimelineBackground,
                             laneHeight = 26.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -403,7 +420,7 @@ fun EditorMultiTrackTimeline(
                     if (showTextLane) {
                         TimelineTrackRow(
                             laneColor = EditorStudioTokens.TrackText,
-                            laneBackground = EditorStudioTokens.TimelineLaneAltBg,
+                            laneBackground = EditorStudioTokens.TimelineBackground,
                             laneHeight = 26.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -436,7 +453,7 @@ fun EditorMultiTrackTimeline(
                         Row(
                             modifier = Modifier
                                 .height(24.dp)
-                                .background(EditorStudioTokens.TimelineLaneBg),
+                                .background(EditorStudioTokens.TimelineBackground),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Spacer(modifier = Modifier.width(halfViewportDp))
@@ -471,7 +488,7 @@ fun EditorMultiTrackTimeline(
                                                         if (isCapSelected) Color(0xFF701A43) else Color(0xFF3E182B),
                                                     )
                                                     .border(
-                                                        width = if (isCapSelected) 1.5.dp else 1.dp,
+                                                        width = if (isCapSelected) 1.2.dp else 0.75.dp,
                                                         color = if (isCapSelected) EditorStudioTokens.SelectionGold else EditorStudioTokens.TrackCaptions.copy(alpha = 0.6f),
                                                         shape = RoundedCornerShape(3.dp),
                                                     )
@@ -506,7 +523,7 @@ fun EditorMultiTrackTimeline(
                         Row(
                             modifier = Modifier
                                 .height(24.dp)
-                                .background(EditorStudioTokens.TimelineLaneAltBg),
+                                .background(EditorStudioTokens.TimelineBackground),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Spacer(modifier = Modifier.width(halfViewportDp))
@@ -539,7 +556,7 @@ fun EditorMultiTrackTimeline(
                                                         if (isNewsSelected) Color(0xFF7F1D1D) else Color(0xFF471618),
                                                     )
                                                     .border(
-                                                        width = if (isNewsSelected) 1.5.dp else 1.dp,
+                                                        width = if (isNewsSelected) 1.2.dp else 0.75.dp,
                                                         color = if (isNewsSelected) EditorStudioTokens.SelectionGold else EditorStudioTokens.TrackNews.copy(alpha = 0.7f),
                                                         shape = RoundedCornerShape(3.dp),
                                                     )
@@ -946,6 +963,7 @@ private fun TimelineTrackRow(
     onTrimVideoClip: ((clipId: String, newTrimStartMs: Long, newTrimEndMs: Long) -> Unit)? = null,
     allowTimedTrim: Boolean = false,
     onReorderLayerZ: ((clipId: String, delta: Int) -> Unit)? = null,
+    onOpenTransition: ((clipId: String) -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -954,7 +972,6 @@ private fun TimelineTrackRow(
         modifier = Modifier
             .height(laneHeight)
             .background(laneBackground)
-            .border(width = 0.5.dp, color = EditorStudioTokens.Hairline.copy(alpha = 0.45f))
             .pointerInput(Unit) {
                 detectTapGestures { onClearSelection() }
             },
@@ -1100,7 +1117,10 @@ private fun TimelineTrackRow(
                                 )
                                 .width(effectiveWidthDp)
                                 .fillMaxHeight()
-                                .padding(vertical = 2.dp)
+                                .padding(
+                                    horizontal = if (!isFreeTimedLane) 1.5.dp else 0.dp,
+                                    vertical = 2.dp,
+                                )
                                 .clip(clipCorner)
                                 .background(
                                     run {
@@ -1229,7 +1249,7 @@ private fun TimelineTrackRow(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .border(
-                                        width = if (isDragging || isSelected) 2.dp else 1.dp,
+                                        width = if (isDragging || isSelected) 1.2.dp else 0.75.dp,
                                         color = if (isDragging || isSelected) EditorStudioTokens.SelectionGold else (if (clip.isFxLayer) EditorStudioTokens.TrackFx else laneColor).copy(alpha = 0.72f),
                                         shape = clipCorner,
                                     ),
@@ -1477,6 +1497,50 @@ private fun TimelineTrackRow(
                                             .background(EditorStudioTokens.SelectionGoldDark),
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+                // Visual '+' transition button between every 2 adjacent main media clips (not layers)
+                if (!isFreeTimedLane && clips.size >= 2 && onOpenTransition != null) {
+                    for (idx in 0 until clips.lastIndex) {
+                        val nextClip = clips[idx + 1]
+                        val junctionMs = nextClip.startTimeMs.coerceAtLeast(0L)
+                        val junctionXDp = ((junctionMs / 1_000f) * dpPerSecond).dp
+                        val hasTransition = nextClip.transitionIn != ClipTransition.NONE
+                        key("trans_${nextClip.id}") {
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = junctionXDp - 10.dp)
+                                    .align(Alignment.CenterStart)
+                                    .zIndex(25f)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (hasTransition) {
+                                            EditorStudioTokens.SelectionGold
+                                        } else {
+                                            EditorStudioTokens.ChromeElevated
+                                        },
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (hasTransition) {
+                                            Color.Black.copy(alpha = 0.7f)
+                                        } else {
+                                            EditorStudioTokens.TextPrimary.copy(alpha = 0.75f)
+                                        },
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { onOpenTransition(nextClip.id) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Add transition",
+                                    tint = if (hasTransition) Color.Black else EditorStudioTokens.TextPrimary,
+                                    modifier = Modifier.size(13.dp),
+                                )
                             }
                         }
                     }

@@ -19,6 +19,7 @@ import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportCodec
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportContainer
 import com.projectmediapro.core.model.ExportQuality
@@ -153,6 +154,7 @@ sealed interface EditorEvent {
         val capturedPngPath: String? = null,
     ) : EditorEvent
     data class SetClipLoopEnabled(val clipId: String, val enabled: Boolean) : EditorEvent
+    data class ToggleClipReverse(val clipId: String) : EditorEvent
     data class AddFxEffectLayer(val fxId: String, val displayName: String, val playheadMs: Long) : EditorEvent
     data class AddDefaultShapeLayer(val playheadMs: Long) : EditorEvent
 
@@ -303,6 +305,7 @@ sealed interface EditorEvent {
         val container: ExportContainer? = null,
         val customVideoBitrateMbps: Float? = null,
         val audioBitrateKbps: Int? = null,
+        val codec: ExportCodec? = null,
     ) : EditorEvent
     data class StartExport(
         val destinationUri: String? = null,
@@ -312,6 +315,7 @@ sealed interface EditorEvent {
         val container: ExportContainer? = null,
         val customVideoBitrateMbps: Float? = null,
         val audioBitrateKbps: Int? = null,
+        val codec: ExportCodec? = null,
     ) : EditorEvent
     data class AddBatchExportRange(val label: String, val startMs: Long, val endMs: Long) : EditorEvent
     data class RemoveBatchExportRange(val rangeId: String) : EditorEvent

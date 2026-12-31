@@ -17,6 +17,7 @@ import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportCodec
 import com.projectmediapro.core.model.ExportContainer
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
@@ -747,6 +748,7 @@ class EditorExportCoordinator(
         container: ExportContainer? = null,
         customVideoBitrateMbps: Float? = null,
         audioBitrateKbps: Int? = null,
+        codec: ExportCodec? = null,
     ) {
         store.transition(keepActiveDialog = true, undoable = false) { project ->
             val updated = project.copy(
@@ -756,6 +758,7 @@ class EditorExportCoordinator(
                 exportContainer = container ?: project.exportContainer,
                 customVideoBitrateMbps = customVideoBitrateMbps?.coerceIn(0f, 50f) ?: project.customVideoBitrateMbps,
                 audioBitrateKbps = audioBitrateKbps?.coerceIn(64, 320) ?: project.audioBitrateKbps,
+                exportCodec = codec ?: project.exportCodec,
             )
             updated.takeIf { it != project }
         }
@@ -769,13 +772,15 @@ class EditorExportCoordinator(
         container: ExportContainer? = null,
         customVideoBitrateMbps: Float? = null,
         audioBitrateKbps: Int? = null,
+        codec: ExportCodec? = null,
     ) {
-        if (container != null || customVideoBitrateMbps != null || audioBitrateKbps != null) {
+        if (container != null || customVideoBitrateMbps != null || audioBitrateKbps != null || codec != null) {
             store.transition(keepActiveDialog = true, undoable = false) { project ->
                 project.copy(
                     exportContainer = container ?: project.exportContainer,
                     customVideoBitrateMbps = customVideoBitrateMbps?.coerceIn(0f, 50f) ?: project.customVideoBitrateMbps,
                     audioBitrateKbps = audioBitrateKbps?.coerceIn(64, 320) ?: project.audioBitrateKbps,
+                    exportCodec = codec ?: project.exportCodec,
                 ).takeIf { it != project }
             }
         }

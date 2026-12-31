@@ -117,6 +117,12 @@ class EditorTimelineCoordinator(
         }
     }
 
+    suspend fun toggleClipReverse(clipId: String): EditorEditOutcome =
+        store.transition(preferredSelectedClipId = clipId, undoable = true) { project ->
+            val updated = ClipTransformEngine.toggleReverse(project, clipId)
+            updated.takeIf { it != project }
+        }
+
     suspend fun applySpeed(
         speed: Float,
         speedRamp: SpeedRampPreset,

@@ -316,10 +316,45 @@ class EditorViewModel(
                 timelineCoordinator.splitAtPlayhead(event.timelinePositionMs)
             }
             is EditorEvent.TrimLeftToPlayhead -> launchSerial {
-                timelineCoordinator.trimLeftToPlayhead(event.timelinePositionMs)
+                val targetId = store.loadedOrNull?.selectedClipId
+                val outcome = timelineCoordinator.trimLeftToPlayhead(event.timelinePositionMs)
+                if (outcome == EditorEditOutcome.APPLIED) {
+                    val fresh = store.loadedOrNull
+                    val trimmedClip = fresh?.project?.tracks?.asSequence()
+                        ?.flatMap { it.clips.asSequence() }
+                        ?.firstOrNull { it.id == (targetId ?: fresh.selectedClipId) }
+                    val snapMs = trimmedClip?.startTimeMs?.coerceAtLeast(0L)
+                        ?: event.timelinePositionMs.coerceAtLeast(0L)
+                    playback.seekTo(snapMs, isScrubbing = false)
+                }
             }
             is EditorEvent.TrimRightToPlayhead -> launchSerial {
-                timelineCoordinator.trimRightToPlayhead(event.timelinePositionMs)
+                val targetId = store.loadedOrNull?.selectedClipId
+                val outcome = timelineCoordinator.trimRightToPlayhead(event.timelinePositionMs)
+                if (outcome == EditorEditOutcome.APPLIED) {
+                    val fresh = store.loadedOrNull
+                    val trimmedClip = fresh?.project?.tracks?.asSequence()
+                        ?.flatMap { it.clips.asSequence() }
+                        ?.firstOrNull { it.id == (targetId ?: fresh.selectedClipId) }
+                    val snapMs = if (trimmedClip != null) {
+                        com.projectmediapro.core.model.TimelineSanitizer.saturatingAdd(
+                            trimmedClip.startTimeMs,
+                            com.projectmediapro.core.model.TimelineSanitizer.effectiveDurationMs(trimmedClip),
+                        ).coerceAtLeast(0L)
+                    } else {
+                        event.timelinePositionMs.coerceAtLeast(0L)
+                    }
+                    playback.seekTo(snapMs, isScrubbing = false)
+                }
+            }
+            is EditorEvent.ToggleClipReverse -> launchSerial {
+                val outcome = timelineCoordinator.toggleClipReverse(event.clipId)
+                if (outcome == EditorEditOutcome.APPLIED) {
+                    val isNowRev = store.loadedOrNull?.selectedLocation()?.clip?.isReversed == true
+                    effectChannel.trySend(
+                        EditorEffect.ShowMessage(if (isNowRev) "Reverse enabled" else "Reverse disabled"),
+                    )
+                }
             }
             is EditorEvent.ApplySpeed -> launchSerial {
                 timelineCoordinator.applySpeed(event.speed, event.speedRamp, event.preservePitch)
@@ -767,6 +802,7 @@ class EditorViewModel(
                     container = event.container,
                     customVideoBitrateMbps = event.customVideoBitrateMbps,
                     audioBitrateKbps = event.audioBitrateKbps,
+                    codec = event.codec,
                 )
             }
             is EditorEvent.StartExport -> {
@@ -781,6 +817,7 @@ class EditorViewModel(
                         container = event.container,
                         customVideoBitrateMbps = event.customVideoBitrateMbps,
                         audioBitrateKbps = event.audioBitrateKbps,
+                        codec = event.codec,
                     )
                 }
                 exportCoordinator.trackExportJob(job)
@@ -1031,6 +1068,7 @@ class EditorViewModel(
                     emitEffect = { effectChannel.send(it) },
                     ioDispatcher = ioDispatcher,
                     sileroVadDetector = sileroVadDetector,
+                    appContext = appContext,
                 )
                 val captionsAndBeatsCoordinator = EditorCaptionsAndBeatsCoordinator(
                     store = store,

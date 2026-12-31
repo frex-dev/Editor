@@ -28,6 +28,8 @@ data class ExportSpec(
     companion object {
         const val MIME_H264 = "video/avc"
         const val MIME_HEVC = "video/hevc"
+        const val MIME_VP9 = "video/x-vnd.on2.vp9"
+        const val MIME_AV1 = "video/av01"
         const val MIME_AAC = "audio/mp4a-latm"
     }
 }
@@ -107,9 +109,10 @@ object ExportResolutionPlanner {
         }
 
         val baseBps = when (project.exportQuality) {
-            ExportQuality.SD_360P -> 1_800_000
-            ExportQuality.SD_480P -> 3_000_000
-            ExportQuality.HD_720P -> 5_000_000
+            ExportQuality.SD_360P -> 1_500_000
+            ExportQuality.SD_480P -> 2_200_000
+            // 2_758_621 * 1.45 (60fps) = 4_000_000 bps (4.0 Mbps default at 720p 60fps Medium)
+            ExportQuality.HD_720P -> 2_758_621
             ExportQuality.FULL_HD_1080P -> 10_000_000
             ExportQuality.QHD_1440P -> 18_000_000
             ExportQuality.UHD_4K -> 32_000_000
@@ -135,7 +138,12 @@ object ExportResolutionPlanner {
             ExportBitrate.STANDARD -> 1.0f
             ExportBitrate.HIGH -> 1.5f
         }
-        val codecEfficiency = if (project.exportCodec == ExportCodec.HEVC) 0.78f else 1.0f
+        val codecEfficiency = when (project.exportCodec) {
+            ExportCodec.H264 -> 1.0f
+            ExportCodec.HEVC -> 0.78f
+            ExportCodec.VP9 -> 0.75f
+            ExportCodec.AV1 -> 0.68f
+        }
         val bitrateBps = if (project.customVideoBitrateMbps > 0.1f) {
             (project.customVideoBitrateMbps * 1_000_000f)
                 .roundToInt()
@@ -147,8 +155,10 @@ object ExportResolutionPlanner {
         }
 
         val primaryMime = when (project.exportCodec) {
-            ExportCodec.HEVC -> ExportSpec.MIME_HEVC
             ExportCodec.H264 -> ExportSpec.MIME_H264
+            ExportCodec.HEVC -> ExportSpec.MIME_HEVC
+            ExportCodec.VP9 -> ExportSpec.MIME_VP9
+            ExportCodec.AV1 -> ExportSpec.MIME_AV1
         }
 
         return ExportSpec(
@@ -160,6 +170,12 @@ object ExportResolutionPlanner {
             primaryVideoMimeType = primaryMime,
             fallbackVideoMimeType = ExportSpec.MIME_H264,
         )
+    }
+
+    /** Returns the computed preset video bitrate in Mbps (ignoring any custom override). */
+    fun presetBitrateMbps(project: Project): Float {
+        val spec = plan(project.copy(customVideoBitrateMbps = 0f))
+        return (spec.videoBitrateBps / 1_000_000f).coerceIn(1f, 50f)
     }
 
     /**

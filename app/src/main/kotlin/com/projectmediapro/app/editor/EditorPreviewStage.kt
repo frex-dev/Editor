@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,6 +53,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -87,6 +90,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -103,6 +107,9 @@ import com.projectmediapro.core.model.CanvasBackground
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.ClipCrop
+import com.projectmediapro.core.model.ChromaKeyConfig
+import com.projectmediapro.core.model.ChromaKeyMath
+import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipTransitionTransform
 import com.projectmediapro.core.model.ClipAnimationEvaluator
@@ -147,6 +154,8 @@ fun EditorPreviewStage(
     compactLandscape: Boolean = false,
     isCapturing: Boolean = false,
     onStageBoundsChanged: PreviewBoundsCallback? = null,
+    panZoomEditClipId: String? = null,
+    panZoomEditingEnd: Boolean = false,
 ) {
     val project = loaded.project
     val stageContext = LocalContext.current
@@ -330,19 +339,34 @@ fun EditorPreviewStage(
 
                 // 3b. Direct On-Canvas Manipulation Overlay (tap select, drag/pinch/rotate, handles & snap guides)
                 if (!isCapturing) {
-                    CanvasDirectManipulationOverlay(
-                        loaded = loaded,
-                        engine = engine,
-                        playheadFlow = playheadFlow,
-                        stageWidthPx = stageWidthPx,
-                        stageHeightPx = stageHeightPx,
-                        liveOverride = liveOverride,
-                        activeSnap = activeSnap,
-                        onLiveOverrideChange = { liveOverride = it },
-                        onActiveSnapChange = { activeSnap = it },
-                        onEvent = onEvent,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    val panZoomClip = remember(project, panZoomEditClipId) {
+                        if (panZoomEditClipId == null) null
+                        else project.videoClips().firstOrNull { it.id == panZoomEditClipId }
+                    }
+                    if (panZoomClip != null) {
+                        PanZoomPreviewGestureOverlay(
+                            clip = panZoomClip,
+                            editingEnd = panZoomEditingEnd,
+                            stageWidthPx = stageWidthPx,
+                            stageHeightPx = stageHeightPx,
+                            onEvent = onEvent,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        CanvasDirectManipulationOverlay(
+                            loaded = loaded,
+                            engine = engine,
+                            playheadFlow = playheadFlow,
+                            stageWidthPx = stageWidthPx,
+                            stageHeightPx = stageHeightPx,
+                            liveOverride = liveOverride,
+                            activeSnap = activeSnap,
+                            onLiveOverrideChange = { liveOverride = it },
+                            onActiveSnapChange = { activeSnap = it },
+                            onEvent = onEvent,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 // 4. Playback Diagnostic Pill
@@ -780,6 +804,7 @@ private fun PreviewDynamicLayers(
                                     borderWidthFraction = borderFrac,
                                     borderColor = borderColor,
                                     blendMode = style?.blendMode ?: OverlayBlendMode.NORMAL,
+                                    chromaKey = overlay.chromaKey,
                                     colorFilter = overlayColorFilter,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1526,16 +1551,23 @@ private fun StaticOverlayImage(
     borderWidthFraction: Float,
     borderColor: Color,
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
+    chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
     colorFilter: ColorFilter? = null,
     modifier: Modifier = Modifier,
 ) {
     val overlayContext = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = blendMode) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = blendMode, key3 = chromaKey) {
         value = if (path.isNullOrBlank()) {
             null
         } else {
             withContext(Dispatchers.IO) {
-                decodeSampledBitmap(overlayContext, path, maxDimPx = 1024, blendMode = blendMode)
+                decodeSampledBitmap(
+                    context = overlayContext,
+                    path = path,
+                    maxDimPx = 1024,
+                    blendMode = blendMode,
+                    chromaKey = chromaKey,
+                )
             }
         }
     }
@@ -1577,6 +1609,7 @@ private fun decodeSampledBitmap(
     maxDimPx: Int,
     crop: ClipCrop? = null,
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
+    chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
 ): ImageBitmap? {
     val isContentUri = path.startsWith("content://")
     val uri = if (isContentUri) runCatching { Uri.parse(path) }.getOrNull() else null
@@ -1611,12 +1644,19 @@ private fun decodeSampledBitmap(
     } ?: return null
     val oriented = applyExifOrientationWithContext(context, path, raw)
     val cropped = if (crop != null) applyNormalizedCrop(oriented, crop) else oriented
-    val finalBitmap = if (blendMode != OverlayBlendMode.NORMAL) {
-        applyOverlayBlendMode(cropped, blendMode).also {
+    val keyedBitmap = if (chromaKey.enabled) {
+        applyChromaKeyToBitmap(cropped, chromaKey).also {
             if (it !== cropped && !cropped.isRecycled) cropped.recycle()
         }
     } else {
         cropped
+    }
+    val finalBitmap = if (blendMode != OverlayBlendMode.NORMAL) {
+        applyOverlayBlendMode(keyedBitmap, blendMode).also {
+            if (it !== keyedBitmap && !keyedBitmap.isRecycled) keyedBitmap.recycle()
+        }
+    } else {
+        keyedBitmap
     }
     return finalBitmap.asImageBitmap()
 }
@@ -1716,6 +1756,9 @@ private val COMPOSE_PREVIEWED_TRANSITIONS: Set<ClipTransition> = setOf(
     ClipTransition.SPIN_CCW,
     ClipTransition.FLASH_ZOOM,
     ClipTransition.LUMA_BURN,
+    ClipTransition.PULSE,
+    ClipTransition.MIRROR,
+    ClipTransition.PAGE_TURN,
 )
 
 // Video clips also preview MORPH_CUT live via MorphCutGlEffect unless bypassed in bypassedPreviewEffects.
@@ -1774,3 +1817,130 @@ private data class PreviewClipWindow(
     val endMs: Long,
     val durationMs: Long,
 )
+
+
+private fun applyChromaKeyToBitmap(src: Bitmap, config: ChromaKeyConfig): Bitmap {
+    if (!config.enabled) return src
+    return try {
+        val safe = config.sanitized()
+        val (keyCb, keyCr) = safe.keyChroma()
+        val sim = safe.similarity
+        val smooth = safe.smoothness
+        val spill = safe.spillSuppression
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val srcA = (px ushr 24) and 0xFF
+            if (srcA == 0) continue
+            val r = ((px ushr 16) and 0xFF) / 255f
+            val g = ((px ushr 8) and 0xFF) / 255f
+            val b = (px and 0xFF) / 255f
+            val (cb, cr) = ChromaKeyMath.rgbToCbCr(r, g, b)
+            val dist = ChromaKeyMath.chromaDistance(cb, cr, keyCb, keyCr)
+            val mask = ChromaKeyMath.keyAlpha(dist, sim, smooth)
+            val outA = (srcA * mask).roundToInt().coerceIn(0, 255)
+            if (outA == 0) {
+                pixels[i] = 0
+            } else if (spill > 0.001f && mask < 0.999f) {
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val despillAmt = ((1f - mask) * spill).coerceIn(0f, 1f)
+                val nr = ((r + (luma - r) * despillAmt) * 255f).roundToInt().coerceIn(0, 255)
+                val ng = ((g + (luma - g) * despillAmt) * 255f).roundToInt().coerceIn(0, 255)
+                val nb = ((b + (luma - b) * despillAmt) * 255f).roundToInt().coerceIn(0, 255)
+                pixels[i] = (outA shl 24) or (nr shl 16) or (ng shl 8) or nb
+            } else {
+                pixels[i] = (outA shl 24) or (px and 0x00FFFFFF)
+            }
+        }
+        val out = if (src.isMutable && src.config == Bitmap.Config.ARGB_8888) {
+            src
+        } else {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        }
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        out
+    } catch (_: OutOfMemoryError) {
+        src
+    }
+}
+
+@Composable
+private fun PanZoomPreviewGestureOverlay(
+    clip: Clip,
+    editingEnd: Boolean,
+    stageWidthPx: Float,
+    stageHeightPx: Float,
+    onEvent: (EditorEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestClip by rememberUpdatedState(clip)
+    val latestEditingEnd by rememberUpdatedState(editingEnd)
+    val latestOnEvent by rememberUpdatedState(onEvent)
+    val latestW by rememberUpdatedState(stageWidthPx.coerceAtLeast(1f))
+    val latestH by rememberUpdatedState(stageHeightPx.coerceAtLeast(1f))
+    val activePz = (clip.panZoom ?: PanZoomConfig()).sanitized()
+    val badgeText = when {
+        activePz.linked -> "PAN & ZOOM · START = END (PINCH / DRAG)"
+        editingEnd -> "PAN & ZOOM · END FRAME (PINCH / DRAG)"
+        else -> "PAN & ZOOM · START FRAME (PINCH / DRAG)"
+    }
+
+    Box(
+        modifier = modifier
+            .border(1.5.dp, EditorStudioTokens.SelectionGold.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+            .pointerInput(clip.id) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val current = (latestClip.panZoom ?: PanZoomConfig()).sanitized()
+                    val isEnd = latestEditingEnd && !current.linked
+                    val curScale = if (isEnd) current.endScale else current.startScale
+                    val curX = if (isEnd) current.endOffsetX else current.startOffsetX
+                    val curY = if (isEnd) current.endOffsetY else current.startOffsetY
+                    val nextScale = (curScale * zoom).coerceIn(PanZoomConfig.MIN_SCALE, PanZoomConfig.MAX_SCALE)
+                    val dxFrac = pan.x / (latestW * 0.5f)
+                    val dyFrac = pan.y / (latestH * 0.5f)
+                    val nextX = (curX + dxFrac).coerceIn(PanZoomConfig.MIN_OFFSET, PanZoomConfig.MAX_OFFSET)
+                    val nextY = (curY + dyFrac).coerceIn(PanZoomConfig.MIN_OFFSET, PanZoomConfig.MAX_OFFSET)
+                    val updated = when {
+                        current.linked -> current.copy(
+                            startScale = nextScale,
+                            startOffsetX = nextX,
+                            startOffsetY = nextY,
+                            endScale = nextScale,
+                            endOffsetX = nextX,
+                            endOffsetY = nextY,
+                        )
+                        isEnd -> current.copy(
+                            endScale = nextScale,
+                            endOffsetX = nextX,
+                            endOffsetY = nextY,
+                        )
+                        else -> current.copy(
+                            startScale = nextScale,
+                            startOffsetX = nextX,
+                            startOffsetY = nextY,
+                        )
+                    }
+                    latestOnEvent(EditorEvent.ApplyPanZoom(updated.sanitized(), latestClip.id))
+                }
+            },
+    ) {
+        Surface(
+            color = EditorStudioTokens.ChromePanel.copy(alpha = 0.82f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp),
+        ) {
+            Text(
+                text = badgeText,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EditorStudioTokens.SelectionGold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}

@@ -103,7 +103,7 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
         }
         val span = segment.sourceSpanMs.coerceAtLeast(1L)
         val speed = PlaybackSanitize.speed(segment.playbackSpeed)
-        return if (segment.speedRamp != SpeedRampPreset.NONE) {
+        val forward = if (segment.speedRamp != SpeedRampPreset.NONE) {
             SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                 timelineOffsetMs = positionInClipMs,
                 sourceSpanMs = span,
@@ -113,6 +113,7 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
         } else {
             (positionInClipMs * speed).roundToLong().coerceIn(0L, span)
         }
+        return if (segment.isReversed) (span - forward).coerceIn(0L, span) else forward
     }
 
 
@@ -123,15 +124,20 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
         }
         val span = segment.sourceSpanMs.coerceAtLeast(1L)
         val speed = PlaybackSanitize.speed(segment.playbackSpeed)
+        val effectiveSource = if (segment.isReversed) {
+            (span - sourcePositionMs.coerceIn(0L, span)).coerceIn(0L, span)
+        } else {
+            sourcePositionMs.coerceIn(0L, span)
+        }
         return if (segment.speedRamp != SpeedRampPreset.NONE) {
             SpeedRampEvaluator.sourceOffsetToTimelineOffsetMs(
-                sourceOffsetMs = sourcePositionMs.coerceIn(0L, span),
+                sourceOffsetMs = effectiveSource,
                 sourceSpanMs = span,
                 baseSpeed = speed,
                 preset = segment.speedRamp,
             ).coerceIn(0L, entry.timelineDurationMs)
         } else {
-            (sourcePositionMs / speed).roundToLong().coerceIn(0L, entry.timelineDurationMs)
+            (effectiveSource / speed).roundToLong().coerceIn(0L, entry.timelineDurationMs)
         }
     }
 

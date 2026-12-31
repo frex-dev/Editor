@@ -1,9 +1,12 @@
 package com.projectmediapro.app.editor
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import com.projectmediapro.app.data.export.FrameSnapshotSaver
 import com.projectmediapro.app.data.export.buildSnapshotFileName
@@ -71,6 +74,7 @@ class EditorMediaCoordinator(
     private val idProvider: () -> String = { UUID.randomUUID().toString() },
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val sileroVadDetector: (suspend (ShortArray) -> List<LongRange>?)? = null,
+    private val appContext: Context? = null,
 ) {
     private var silenceScanJob: Job? = null
     private var cachedSilenceSamples: ShortArray? = null
@@ -686,33 +690,15 @@ class EditorMediaCoordinator(
                             timelinePositionMs >= clip.startTimeMs && timelinePositionMs <= end
                         } ?: loaded.project.videoClips().firstOrNull()
                             ?: throw IOException("No clip available to capture")
-                        val videoFile = mediaStorage.resolve(targetClip.mediaUri)
-                            ?: throw IOException("Unable to resolve video file")
-                        if (targetClip.isStillImage) {
-                            val decoded = decodeSampledSnapshotBitmap(videoFile.absolutePath, MAX_SNAPSHOT_LONG_EDGE)
-                                ?: throw IOException("Unable to decode still image")
-                            try {
-                                tmp.outputStream().use { out ->
-                                    if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                                        throw IOException("Unable to encode layer PNG")
-                                    }
-                                    out.flush()
-                                    out.fd.sync()
-                                }
-                            } finally {
-                                if (!decoded.isRecycled) decoded.recycle()
-                            }
-                        } else {
-                            val deltaTimelineMs = (timelinePositionMs - targetClip.startTimeMs).coerceAtLeast(0L)
-                            val sourceOffsetMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
-                                timelineOffsetMs = deltaTimelineMs,
-                                sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(targetClip),
-                                baseSpeed = targetClip.playbackSpeed,
-                                preset = targetClip.speedRamp,
-                            )
-                            val absoluteSourceUs = (TimelineSanitizer.effectiveTrimStartMs(targetClip) + sourceOffsetMs) * 1_000L
-                            freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, tmp)
-                        }
+                        val deltaTimelineMs = (timelinePositionMs - targetClip.startTimeMs).coerceAtLeast(0L)
+                        val sourceOffsetMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+                            timelineOffsetMs = deltaTimelineMs,
+                            sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(targetClip),
+                            baseSpeed = targetClip.playbackSpeed,
+                            preset = targetClip.speedRamp,
+                        )
+                        val absoluteSourceUs = (TimelineSanitizer.effectiveTrimStartMs(targetClip) + sourceOffsetMs) * 1_000L
+                        extractClipFrameToPng(targetClip, absoluteSourceUs, tmp)
                     }
                     if (!tmp.renameTo(destFile)) {
                         tmp.copyTo(destFile, overwrite = true)
@@ -754,6 +740,68 @@ class EditorMediaCoordinator(
         }
     }
 
+    private suspend fun extractClipFrameToPng(clip: Clip, absoluteSourceUs: Long, outPng: File) {
+        if (mediaStorage.isContentUri(clip.mediaUri)) {
+            val ctx = appContext ?: throw IOException("No context available to resolve content URI")
+            val uri = Uri.parse(clip.mediaUri)
+            if (clip.isStillImage) {
+                val decoded = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                } ?: throw IOException("Unable to decode still image URI")
+                try {
+                    outPng.outputStream().use { out ->
+                        if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            throw IOException("Unable to encode snapshot PNG")
+                        }
+                        out.flush()
+                    }
+                } finally {
+                    if (!decoded.isRecycled) decoded.recycle()
+                }
+            } else {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(ctx, uri)
+                    val frame = retriever.getFrameAtTime(absoluteSourceUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getFrameAtTime(absoluteSourceUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: throw IOException("Unable to extract video frame from URI")
+                    try {
+                        outPng.outputStream().use { out ->
+                            if (!frame.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                throw IOException("Unable to encode video frame PNG")
+                            }
+                            out.flush()
+                        }
+                    } finally {
+                        if (!frame.isRecycled) frame.recycle()
+                    }
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }
+            return
+        }
+        val videoFile = mediaStorage.resolve(clip.mediaUri)
+            ?: throw IOException("Unable to resolve video file")
+        if (clip.isStillImage) {
+            val decoded = decodeSampledSnapshotBitmap(videoFile.absolutePath, MAX_SNAPSHOT_LONG_EDGE)
+                ?: throw IOException("Unable to decode still image")
+            try {
+                outPng.outputStream().use { out ->
+                    if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                        throw IOException("Unable to encode layer PNG")
+                    }
+                    out.flush()
+                }
+            } finally {
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+        } else {
+            freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, outPng)
+        }
+    }
+
     suspend fun saveFrameSnapshot(
         timelinePositionMs: Long,
         destinationUri: String?,
@@ -782,10 +830,6 @@ class EditorMediaCoordinator(
                     store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
                     return
                 }
-                val videoFile = mediaStorage.resolve(targetClip.mediaUri) ?: run {
-                    store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
-                    return
-                }
                 val deltaTimelineMs = (timelinePositionMs - targetClip.startTimeMs).coerceAtLeast(0L)
                 val sourceOffsetMs = SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
                     timelineOffsetMs = deltaTimelineMs,
@@ -794,31 +838,10 @@ class EditorMediaCoordinator(
                     preset = targetClip.speedRamp,
                 )
                 val absoluteSourceUs = (TimelineSanitizer.effectiveTrimStartMs(targetClip) + sourceOffsetMs) * 1_000L
-                if (targetClip.isStillImage) {
-                    val canUseDirectPng = videoFile.name.endsWith(".png", ignoreCase = true) &&
-                        withContext(ioDispatcher) { isDirectSnapshotPngSafe(videoFile.absolutePath, MAX_SNAPSHOT_LONG_EDGE) }
-                    if (canUseDirectPng) {
-                        videoFile
-                    } else {
-                        withContext(ioDispatcher) {
-                            val decoded = decodeSampledSnapshotBitmap(videoFile.absolutePath, MAX_SNAPSHOT_LONG_EDGE)
-                                ?: throw IOException("Unable to decode still image snapshot")
-                            try {
-                                tempPng.outputStream().use { out ->
-                                    if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                                        throw IOException("Unable to encode snapshot PNG")
-                                    }
-                                }
-                            } finally {
-                                if (!decoded.isRecycled) decoded.recycle()
-                            }
-                        }
-                        tempPng
-                    }
-                } else {
-                    freezeFrameExtractor.extractFrame(videoFile, absoluteSourceUs, tempPng)
-                    tempPng
+                withContext(ioDispatcher) {
+                    extractClipFrameToPng(targetClip, absoluteSourceUs, tempPng)
                 }
+                tempPng
             }
             if (destinationUri != null) {
                 frameSnapshotSaver.savePngToUri(sourcePng, destinationUri)

@@ -1,9 +1,11 @@
 package com.projectmediapro.app.editor
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -78,6 +81,7 @@ import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipInAnimation
 import com.projectmediapro.core.model.ClipLoopAnimation
 import com.projectmediapro.core.model.ClipOutAnimation
+import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.MorphShapePreset
@@ -85,6 +89,7 @@ import com.projectmediapro.core.model.OverlayBlendMode
 import com.projectmediapro.core.model.OverlayVisualStyle
 import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.SpeedRampEvaluator
+import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.VideoFilterPreset
@@ -109,6 +114,7 @@ enum class ContextualSubpage(val title: String) {
     SPEED("Speed"),
     CROP("Crop"),
     PAN_ZOOM("Pan & Zoom"),
+    TRANSITION("Transition"),
     TRANSFORM("Transform"),
     SHAPE_PICKER("Shapes"),
     SHAPE_COLOR("Color"),
@@ -256,6 +262,8 @@ internal fun ContextualVolumeSubpage(
     val initEnhance = clip.audioEnhance ?: AudioEnhanceConfig()
     var volume by remember(clip.id, clip.volume) { mutableFloatStateOf(clip.volume) }
     var boost by remember(clip.id, clip.audioBoost) { mutableFloatStateOf(clip.audioBoost) }
+    var leftGain by remember(clip.id, initEnhance.leftChannelGain) { mutableFloatStateOf(initEnhance.safeLeftChannelGain) }
+    var rightGain by remember(clip.id, initEnhance.rightChannelGain) { mutableFloatStateOf(initEnhance.safeRightChannelGain) }
     var eqBands by remember(clip.id, initEnhance.eqBandsDb) {
         val b = initEnhance.safeEqBandsDb
         mutableStateOf(
@@ -265,7 +273,13 @@ internal fun ContextualVolumeSubpage(
     }
     val bandLabels = remember { listOf("60", "230", "910", "3.6k", "14k") }
 
-    fun pushMix(nextVol: Float = volume, nextBoost: Float = boost, nextBands: List<Float> = eqBands) {
+    fun pushMix(
+        nextVol: Float = volume,
+        nextBoost: Float = boost,
+        nextBands: List<Float> = eqBands,
+        nextLeft: Float = leftGain,
+        nextRight: Float = rightGain,
+    ) {
         val activeEq = if (nextBands.any { kotlin.math.abs(it) > 0.05f }) nextBands else emptyList()
         onEvent(
             EditorEvent.ApplyVolume(
@@ -273,7 +287,11 @@ internal fun ContextualVolumeSubpage(
                 audioBoost = nextBoost,
                 fadeInMs = clip.audioFadeInMs,
                 fadeOutMs = clip.audioFadeOutMs,
-                audioEnhance = initEnhance.copy(eqBandsDb = activeEq),
+                audioEnhance = initEnhance.copy(
+                    eqBandsDb = activeEq,
+                    leftChannelGain = nextLeft.coerceIn(0f, AudioEnhanceConfig.MAX_CHANNEL_GAIN),
+                    rightChannelGain = nextRight.coerceIn(0f, AudioEnhanceConfig.MAX_CHANNEL_GAIN),
+                ),
             ),
         )
     }
@@ -320,11 +338,11 @@ internal fun ContextualVolumeSubpage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
+                .height(138.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(EditorStudioTokens.ChromeBar)
                 .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp))
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -338,29 +356,126 @@ internal fun ContextualVolumeSubpage(
                 ) {
                     Text(
                         text = if (db >= 0f) "+${db.roundToInt()}" else "${db.roundToInt()}",
-                        fontSize = 7.sp,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = EditorStudioTokens.TextMuted,
                         maxLines = 1,
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     VerticalBarControl(
                         fraction = frac,
                         activeColor = EditorStudioTokens.TrackAudio,
-                        modifier = Modifier.weight(1f).width(16.dp),
+                        modifier = Modifier.weight(1f).width(22.dp),
                     ) { nextFrac ->
                         val nextDb = (nextFrac * 24f - 12f).coerceIn(-12f, 12f)
                         val updated = eqBands.toMutableList().apply { set(i, nextDb) }
                         eqBands = updated
                         pushMix(nextBands = updated)
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = bandLabels[i],
-                        fontSize = 7.sp,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Medium,
                         color = EditorStudioTokens.TextSecondary,
                         maxLines = 1,
                     )
                 }
+            }
+        }
+
+        // Parallel LHS / RHS Stereo Channel Controls below Equalizer
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Channels (LHS / RHS)",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EditorStudioTokens.TextSecondary,
+            )
+            Text(
+                text = "Reset",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EditorStudioTokens.TrackVideo,
+                modifier = Modifier.clickable {
+                    leftGain = 1f
+                    rightGain = 1f
+                    pushMix(nextLeft = 1f, nextRight = 1f)
+                },
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(116.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(EditorStudioTokens.ChromeBar)
+                .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp))
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "${(leftGain * 100f).roundToInt()}%",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EditorStudioTokens.TextPrimary,
+                    maxLines = 1,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                VerticalBarControl(
+                    fraction = (leftGain / AudioEnhanceConfig.MAX_CHANNEL_GAIN).coerceIn(0f, 1f),
+                    activeColor = EditorStudioTokens.TrackAudio,
+                    modifier = Modifier.weight(1f).width(28.dp),
+                ) { nextFrac ->
+                    val nextL = (nextFrac * AudioEnhanceConfig.MAX_CHANNEL_GAIN).coerceIn(0f, AudioEnhanceConfig.MAX_CHANNEL_GAIN)
+                    leftGain = nextL
+                    pushMix(nextLeft = nextL)
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "LHS",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EditorStudioTokens.TextSecondary,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "${(rightGain * 100f).roundToInt()}%",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EditorStudioTokens.TextPrimary,
+                    maxLines = 1,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                VerticalBarControl(
+                    fraction = (rightGain / AudioEnhanceConfig.MAX_CHANNEL_GAIN).coerceIn(0f, 1f),
+                    activeColor = EditorStudioTokens.TrackVideo,
+                    modifier = Modifier.weight(1f).width(28.dp),
+                ) { nextFrac ->
+                    val nextR = (nextFrac * AudioEnhanceConfig.MAX_CHANNEL_GAIN).coerceIn(0f, AudioEnhanceConfig.MAX_CHANNEL_GAIN)
+                    rightGain = nextR
+                    pushMix(nextRight = nextR)
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "RHS",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EditorStudioTokens.TextSecondary,
+                )
             }
         }
     }
@@ -479,7 +594,7 @@ internal fun ContextualFiltersSubpage(
         }
         // Filter presets within family (sub-sub-option)
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(3),
             modifier = Modifier.fillMaxWidth().height(110.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -528,7 +643,7 @@ internal fun ContextualFxSubpage(
     onEvent: (EditorEvent) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(3),
         contentPadding = PaddingValues(6.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -681,7 +796,7 @@ internal fun ContextualAnimationSubpage(
         when (tab) {
             0 -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxWidth().height(92.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -700,7 +815,7 @@ internal fun ContextualAnimationSubpage(
             }
             1 -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxWidth().height(112.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -716,7 +831,7 @@ internal fun ContextualAnimationSubpage(
             }
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxWidth().height(92.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -744,14 +859,13 @@ internal fun ContextualSpeedSubpage(
 ) {
     var speed by remember(clip.id, clip.playbackSpeed) { mutableFloatStateOf(clip.playbackSpeed) }
     var ramp by remember(clip.id, clip.speedRamp) { mutableStateOf(clip.speedRamp) }
-    var reversed by remember(clip.id, clip.isReversed) { mutableStateOf(clip.isReversed) }
-    val presets = remember { listOf(0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f, 8.0f) }
+    val presets = remember { listOf(0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f) }
 
-    fun push() {
+    fun push(nextSpeed: Float = speed, nextRamp: SpeedRampPreset = ramp) {
         onEvent(
             EditorEvent.ApplySpeed(
-                speed = speed.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED),
-                speedRamp = ramp,
+                speed = nextSpeed.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED),
+                speedRamp = nextRamp,
                 preservePitch = clip.preservePitch,
             ),
         )
@@ -764,75 +878,154 @@ internal fun ContextualSpeedSubpage(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Mini live speed curve graph
+        // Live speed curve graph
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .height(48.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(EditorStudioTokens.ChromeBar)
                 .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp)),
         ) {
             val segs = SpeedRampEvaluator.segmentSpeeds(ramp).map { (it * speed).coerceIn(0.25f, 8f) }
+            val baseY = size.height * 0.78f
+            drawLine(
+                color = EditorStudioTokens.Hairline,
+                start = androidx.compose.ui.geometry.Offset(0f, baseY),
+                end = androidx.compose.ui.geometry.Offset(size.width, baseY),
+                strokeWidth = 1.dp.toPx(),
+            )
             if (segs.isNotEmpty()) {
                 val path = Path()
                 val stepX = if (segs.size > 1) size.width / (segs.size - 1) else size.width
                 segs.forEachIndexed { idx, v ->
                     val x = idx * stepX
-                    val y = size.height - ((v / 8f).coerceIn(0.05f, 0.95f) * size.height)
+                    val norm = ((v - 0.25f) / 4.25f).coerceIn(0.06f, 0.94f)
+                    val y = size.height - norm * size.height
                     if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-                drawPath(path, EditorStudioTokens.TrackVideo, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(path, EditorStudioTokens.TrackVideo, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+
+        CompactMenuSlider(
+            label = "Speed",
+            valueText = String.format(Locale.US, "%.2fx", speed),
+            value = speed.coerceIn(0.25f, 4.0f),
+            range = 0.25f..4.0f,
+        ) { next ->
+            speed = next
+            ramp = SpeedRampPreset.NONE
+            push(nextSpeed = next, nextRamp = SpeedRampPreset.NONE)
+        }
+
+        // 3-column constant speed presets
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxWidth().height(64.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box(modifier = Modifier.width(56.dp)) {
-                MiniPresetChip("−0.1x", false, EditorStudioTokens.TextSecondary, onClick = {
-                    speed = (speed - 0.1f).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
-                    push()
-                })
-            }
-            Text(
-                text = String.format(Locale.US, "%.2fx", speed),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = EditorStudioTokens.TextPrimary,
-            )
-            Box(modifier = Modifier.width(56.dp)) {
-                MiniPresetChip("+0.1x", false, EditorStudioTokens.TextSecondary, onClick = {
-                    speed = (speed + 0.1f).coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
-                    push()
-                })
-            }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(presets, key = { it }) { p ->
-                val isSpeedSelected = kotlin.math.abs(speed - p) < 0.02f
+                val isSpeedSelected = ramp == SpeedRampPreset.NONE && kotlin.math.abs(speed - p) < 0.02f
                 MiniPresetChip(
                     label = "${p}x",
                     selected = isSpeedSelected,
                     accent = EditorStudioTokens.TrackVideo,
                     onClick = {
                         speed = p
-                        push()
+                        ramp = SpeedRampPreset.NONE
+                        push(nextSpeed = p, nextRamp = SpeedRampPreset.NONE)
                     },
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+
+        // Speed Curve Templates with visual curve thumbnails (3 per row)
+        Text(
+            text = "Speed Curve Templates",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = EditorStudioTokens.TextSecondary,
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxWidth().height(152.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Reverse", fontSize = 10.sp, color = EditorStudioTokens.TextPrimary)
-            Switch(checked = reversed, onCheckedChange = { reversed = it; push() })
+            items(SpeedRampPreset.entries, key = { it.name }) { preset ->
+                val sel = ramp == preset
+                val label = when (preset) {
+                    SpeedRampPreset.NONE -> "Normal"
+                    SpeedRampPreset.MONTAGE -> "Montage"
+                    SpeedRampPreset.HERO -> "Hero"
+                    SpeedRampPreset.BULLET -> "Bullet"
+                    SpeedRampPreset.FLASH_IN -> "Flash In"
+                    SpeedRampPreset.JUMP_CUT -> "Jump Cut"
+                    SpeedRampPreset.CINEMATIC_RAMP -> "Cinematic"
+                    SpeedRampPreset.SMOOTH_EASE -> "Smooth"
+                    SpeedRampPreset.SLOW_MO_CURVE -> "Slow-Mo"
+                    SpeedRampPreset.SPEED_UP_RAMP -> "Speed Up"
+                    SpeedRampPreset.PULSE_BEAT -> "Pulse"
+                    SpeedRampPreset.FLASH_CUT -> "Flash Cut"
+                    SpeedRampPreset.DRAMATIC_DIP -> "Dip"
+                    SpeedRampPreset.SMOOTH_BOUNCE -> "Bounce"
+                    SpeedRampPreset.HERO_FREEZE -> "Freeze"
+                    SpeedRampPreset.WAVE_FLOW -> "Wave"
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (sel) EditorStudioTokens.TrackVideo.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated)
+                        .border(
+                            width = if (sel) 1.2.dp else 0.8.dp,
+                            color = if (sel) EditorStudioTokens.TrackVideo else EditorStudioTokens.Hairline,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .clickable(role = Role.RadioButton) {
+                            ramp = preset
+                            if (preset != SpeedRampPreset.NONE) speed = 1f
+                            push(nextSpeed = if (preset != SpeedRampPreset.NONE) 1f else speed, nextRamp = preset)
+                        }
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxWidth().height(22.dp)) {
+                        val segs = SpeedRampEvaluator.segmentSpeeds(preset)
+                        if (segs.isNotEmpty()) {
+                            val path = Path()
+                            val stepX = if (segs.size > 1) size.width / (segs.size - 1) else size.width
+                            segs.forEachIndexed { idx, v ->
+                                val x = idx * stepX
+                                val norm = ((v - 0.25f) / 3.25f).coerceIn(0.10f, 0.90f)
+                                val y = size.height - norm * size.height
+                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            drawPath(
+                                path = path,
+                                color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.TrackVideo,
+                                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        fontSize = 8.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
+
         if (clip.isVideo) {
-            SubpageActionRow("Export Speed Audio", Icons.Rounded.AudioFile, EditorStudioTokens.TrackAudio) {
+            SubpageActionRow("Extract Audio", Icons.Rounded.AudioFile, EditorStudioTokens.TrackAudio) {
                 onEvent(EditorEvent.ExtractAudioFromSelected)
             }
         }
@@ -1058,10 +1251,11 @@ internal fun ContextualShapePickerSubpage(
 @Composable
 internal fun ContextualPanZoomSubpage(
     clip: Clip,
+    editingEnd: Boolean = false,
+    onEditingEndChange: (Boolean) -> Unit = {},
     onEvent: (EditorEvent) -> Unit,
 ) {
     val initial = remember(clip.id, clip.panZoom) { (clip.panZoom ?: PanZoomConfig()).sanitized() }
-    var editingEnd by remember(clip.id) { mutableStateOf(false) }
     var linked by remember(clip.id, initial.linked) { mutableStateOf(initial.linked) }
     var startScale by remember(clip.id, initial.startScale) { mutableFloatStateOf(initial.startScale) }
     var startX by remember(clip.id, initial.startOffsetX) { mutableFloatStateOf(initial.startOffsetX) }
@@ -1119,7 +1313,7 @@ internal fun ContextualPanZoomSubpage(
                         shape = RoundedCornerShape(6.dp),
                     )
                     .clickable {
-                        editingEnd = false
+                        onEditingEndChange(false)
                         onEvent(EditorEvent.SeekTimeline(clip.startTimeMs, isScrubbing = false))
                     }
                     .padding(vertical = 6.dp),
@@ -1158,7 +1352,7 @@ internal fun ContextualPanZoomSubpage(
                         shape = RoundedCornerShape(6.dp),
                     )
                     .clickable {
-                        editingEnd = true
+                        onEditingEndChange(true)
                         val endMs = (clip.startTimeMs + clip.durationMs - 33L).coerceAtLeast(clip.startTimeMs)
                         onEvent(EditorEvent.SeekTimeline(endMs, isScrubbing = false))
                     }
@@ -1217,6 +1411,12 @@ internal fun ContextualPanZoomSubpage(
             }
         }
 
+        Text(
+            text = "Tip: Pinch or drag directly on preview to frame",
+            fontSize = 8.5.sp,
+            color = EditorStudioTokens.TextMuted,
+        )
+
         SubpageActionRow(
             label = "Reset Pan & Zoom",
             icon = Icons.Rounded.Refresh,
@@ -1230,6 +1430,116 @@ internal fun ContextualPanZoomSubpage(
             endX = 0f
             endY = 0f
             onEvent(EditorEvent.ApplyPanZoom(null, clip.id))
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTransitionSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val init = clip.visualEffects ?: ClipVisualEffects()
+    var activeTransition by remember(clip.id, init.transitionIn) { mutableStateOf(init.transitionIn) }
+    var durationMs by remember(clip.id, init.fadeInMs) {
+        mutableFloatStateOf(
+            if (init.fadeInMs > 0L) init.fadeInMs.toFloat() else ClipVisualEffects.DEFAULT_FADE_MS.toFloat(),
+        )
+    }
+
+    val options = remember {
+        listOf(
+            ClipTransition.NONE to "None",
+            ClipTransition.FADE_BLACK to "Fade",
+            ClipTransition.FADE_WHITE to "White",
+            ClipTransition.SLIDE_UP to "Slide Up",
+            ClipTransition.SLIDE_DOWN to "Slide Dn",
+            ClipTransition.WHIP_LEFT to "Whip L",
+            ClipTransition.WHIP_RIGHT to "Whip R",
+            ClipTransition.PULSE to "Pulse",
+            ClipTransition.MIRROR to "Mirror",
+            ClipTransition.PAGE_TURN to "Page Turn",
+            ClipTransition.GLITCH_WHIP to "Glitch",
+            ClipTransition.GLITCH_SLICES to "Slices",
+            ClipTransition.ZOOM_IN to "Zoom In",
+            ClipTransition.ZOOM_OUT to "Zoom Out",
+            ClipTransition.SPIN_CW to "Spin",
+            ClipTransition.FLASH_ZOOM to "Flash",
+            ClipTransition.DREAM_BLUR to "Blur",
+            ClipTransition.MORPH_CUT to "Morph",
+            ClipTransition.RIPPLE_WAVE to "Ripple",
+            ClipTransition.PIXEL_MOSAIC to "Mosaic",
+            ClipTransition.CIRCLE_IRIS to "Iris",
+        )
+    }
+
+    fun push(nextTrans: ClipTransition = activeTransition, nextDurMs: Float = durationMs) {
+        val cleanDur = if (nextTrans == ClipTransition.NONE) 0L else nextDurMs.roundToInt().toLong().coerceIn(150L, 2_000L)
+        onEvent(
+            EditorEvent.ApplyClipEffects(
+                effects = init.copy(
+                    transitionIn = nextTrans,
+                    fadeInMs = cleanDur,
+                ).sanitized(),
+                keepDialogOpen = true,
+            ),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxWidth().height(216.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(options, key = { it.first.name }) { (trans, label) ->
+                val sel = activeTransition == trans
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (sel) EditorStudioTokens.SelectionGold.copy(alpha = 0.24f) else EditorStudioTokens.ChromeElevated)
+                        .border(
+                            width = if (sel) 1.2.dp else 0.8.dp,
+                            color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .clickable(role = Role.RadioButton) {
+                            activeTransition = trans
+                            push(nextTrans = trans)
+                        }
+                        .padding(horizontal = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 8.5.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (activeTransition != ClipTransition.NONE) {
+            CompactMenuSlider(
+                label = "Duration",
+                valueText = String.format(Locale.US, "%.2fs", durationMs / 1_000f),
+                value = durationMs.coerceIn(150f, 2_000f),
+                range = 150f..2_000f,
+            ) { next ->
+                durationMs = next
+                push(nextDurMs = next)
+            }
         }
     }
 }
@@ -1343,7 +1653,7 @@ internal fun ContextualBlendSubpage(
 ) {
     val currentMode = clip.overlayStyle?.blendMode ?: OverlayBlendMode.NORMAL
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(3),
         contentPadding = PaddingValues(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1449,17 +1759,49 @@ private fun VerticalBarControl(
     modifier: Modifier = Modifier,
     onChange: (Float) -> Unit,
 ) {
+    var isDragging by remember { mutableStateOf(false) }
+    var localFraction by remember { mutableFloatStateOf(fraction.coerceIn(0f, 1f)) }
+    val latestOnChange by rememberUpdatedState(onChange)
+    val lastEmitMs = remember { longArrayOf(0L) }
+
+    if (!isDragging) {
+        localFraction = fraction.coerceIn(0f, 1f)
+    }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(EditorStudioTokens.ChromeElevated)
             .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp))
             .pointerInput(Unit) {
-                detectVerticalDragGestures { change, _ ->
+                detectTapGestures { offset ->
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val next = (1f - (offset.y / h)).coerceIn(0f, 1f)
+                    localFraction = next
+                    latestOnChange(next)
+                }
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { isDragging = true },
+                    onDragEnd = {
+                        isDragging = false
+                        latestOnChange(localFraction)
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        latestOnChange(localFraction)
+                    },
+                ) { change, _ ->
                     change.consume()
                     val h = size.height.toFloat().coerceAtLeast(1f)
                     val next = (1f - (change.position.y / h)).coerceIn(0f, 1f)
-                    onChange(next)
+                    localFraction = next
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastEmitMs[0] >= 28L) {
+                        lastEmitMs[0] = now
+                        latestOnChange(next)
+                    }
                 }
             },
         contentAlignment = Alignment.BottomCenter,
@@ -1467,9 +1809,23 @@ private fun VerticalBarControl(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(fraction.coerceIn(0.02f, 1f))
+                .fillMaxHeight(localFraction.coerceIn(0.03f, 1f))
                 .background(activeColor),
         )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(localFraction.coerceIn(0.03f, 1f)),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.White.copy(alpha = 0.85f)),
+            )
+        }
     }
 }
 
@@ -1481,6 +1837,15 @@ private fun CompactMenuSlider(
     range: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
 ) {
+    var isDragging by remember { mutableStateOf(false) }
+    var localValue by remember { mutableFloatStateOf(value.coerceIn(range.start, range.endInclusive)) }
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val lastEmitMs = remember { longArrayOf(0L) }
+
+    if (!isDragging) {
+        localValue = value.coerceIn(range.start, range.endInclusive)
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1490,8 +1855,21 @@ private fun CompactMenuSlider(
             Text(valueText, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = EditorStudioTokens.TextPrimary, maxLines = 1)
         }
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
+            value = localValue.coerceIn(range.start, range.endInclusive),
+            onValueChange = { next ->
+                isDragging = true
+                val clamped = next.coerceIn(range.start, range.endInclusive)
+                localValue = clamped
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastEmitMs[0] >= 32L) {
+                    lastEmitMs[0] = now
+                    latestOnChange(clamped)
+                }
+            },
+            onValueChangeFinished = {
+                isDragging = false
+                latestOnChange(localValue.coerceIn(range.start, range.endInclusive))
+            },
             valueRange = range,
             modifier = Modifier.fillMaxWidth().height(26.dp),
         )

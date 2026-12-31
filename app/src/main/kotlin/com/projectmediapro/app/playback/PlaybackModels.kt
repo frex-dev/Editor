@@ -72,6 +72,7 @@ data class PlaybackVideoSegment(
     val stillDurationMs: Long,
     val playbackSpeed: Float,
     val speedRamp: SpeedRampPreset,
+    val isReversed: Boolean = false,
     val audio: AudioDspConfig,
     val grade: ColorGradeParams,
     val rain: RainGlassParams,

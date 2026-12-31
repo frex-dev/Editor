@@ -144,20 +144,25 @@ class Media3VideoExporter(
                     primaryCompositor?.releaseHostResources()
                 }
             } catch (primaryErr: VideoExportException) {
-                val canFallbackToH264 = spec.primaryVideoMimeType != spec.fallbackVideoMimeType &&
-                    primaryErr.reason != VideoExportException.Reason.NO_SPACE
-                if (!canFallbackToH264) {
+                val canFallback = primaryErr.reason != VideoExportException.Reason.NO_SPACE &&
+                    (spec.primaryVideoMimeType != spec.fallbackVideoMimeType || spec.enforceFrameRate || spec.videoBitrateBps > 4_000_000)
+                if (!canFallback) {
                     runCatching { if (outputFile.exists()) outputFile.delete() }
                     throw primaryErr
                 }
                 runCatching { if (outputFile.exists()) outputFile.delete() }
-                val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
+                val fallbackSpec = spec.copy(
+                    enforceFrameRate = false,
+                    videoBitrateBps = spec.videoBitrateBps.coerceAtMost(4_000_000),
+                    primaryVideoMimeType = spec.fallbackVideoMimeType,
+                )
+                val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, fallbackSpec, silentGapFile, captionDocument)
                 try {
                     runTransformer(
                         composition = fallbackComposition,
                         outputFile = outputFile,
-                        spec = spec,
-                        videoMimeType = spec.fallbackVideoMimeType,
+                        spec = fallbackSpec,
+                        videoMimeType = fallbackSpec.fallbackVideoMimeType,
                         onProgress = onProgress,
                     )
                 } catch (cancelled: CancellationException) {
@@ -209,20 +214,18 @@ class Media3VideoExporter(
         val hasBeatFx = project.beatMarkers.isNotEmpty() &&
             (project.soundReactiveEnabled || project.beatMarkers.any { it.effect != BeatEffectKind.NONE })
 
-        val resolvedVideoEntries = mutableListOf<Triple<Clip, File, Long>>()
+        val resolvedVideoEntries = mutableListOf<Triple<Clip, Uri, Long>>()
         val exportSpans = mutableListOf<MorphCutClipSpan>()
         var spanCursorMs = 0L
         for (clip in project.videoClips()) {
-            val file = mediaStorage.resolve(clip.mediaUri)
-            if (file == null || !file.exists() || file.length() <= 0L) {
-                throw VideoExportException(
+            val uri = resolvePlayableUri(mediaStorage, clip.mediaUri)
+                ?: throw VideoExportException(
                     reason = VideoExportException.Reason.FAILED,
                     message = "Missing video or image file for clip ${clip.id}.",
                 )
-            }
             val clipDurMs = TimelineSanitizer.effectiveDurationMs(clip)
             if (clipDurMs <= 0L) continue
-            resolvedVideoEntries.add(Triple(clip, file, clipDurMs))
+            resolvedVideoEntries.add(Triple(clip, uri, clipDurMs))
             exportSpans.add(MorphCutClipSpan(clip.id, spanCursorMs, clipDurMs, clip.visualEffects))
             spanCursorMs += clipDurMs
         }
@@ -244,8 +247,8 @@ class Media3VideoExporter(
         var hasAudioLessVideoItem = false
         var hasAudioBearingVideoItem = false
         for (idx in resolvedVideoEntries.indices) {
-            val (clip, file, clipDurMs) = resolvedVideoEntries[idx]
-            if (clip.isStillImage || clip.muted || !hasAudioTrack(file)) {
+            val (clip, mediaUri, clipDurMs) = resolvedVideoEntries[idx]
+            if (clip.isStillImage || clip.muted || !hasAudioTrack(mediaUri)) {
                 hasAudioLessVideoItem = true
             } else {
                 hasAudioBearingVideoItem = true
@@ -256,7 +259,7 @@ class Media3VideoExporter(
                 buildVideoEditedItem(
                     project = project,
                     clip = clip,
-                    file = file,
+                    mediaUri = mediaUri,
                     spec = spec,
                     clipTimelineStartMs = videoCursorMs,
                     duckGainAtTimelineMs = duckGainAtTimelineMs,
@@ -292,8 +295,7 @@ class Media3VideoExporter(
             var cursorMs = 0L
 
             for (clip in activeClips) {
-                val file = mediaStorage.resolve(clip.mediaUri) ?: continue
-                if (!file.exists() || file.length() <= 0L) continue
+                val mediaUri = resolvePlayableUri(mediaStorage, clip.mediaUri) ?: continue
                 val startMs = clip.startTimeMs.coerceAtLeast(0L)
                 if (startMs >= totalVideoDurationMs) continue
                 val rawDurMs = TimelineSanitizer.effectiveDurationMs(clip)
@@ -309,7 +311,7 @@ class Media3VideoExporter(
                     }
                     val spillItems = mutableListOf<EditedMediaItem>()
                     appendSilentGapItems(spillItems, silentGapFile, startMs)
-                    spillItems.add(buildAudioEditedItem(clip, file, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
+                    spillItems.add(buildAudioEditedItem(clip, mediaUri, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
                     sequences.add(EditedMediaItemSequence(spillItems))
                 } else {
                     val gapMs = startMs - cursorMs
@@ -320,7 +322,7 @@ class Media3VideoExporter(
                         }
                         appendSilentGapItems(laneItems, silentGapFile, gapMs)
                     }
-                    laneItems.add(buildAudioEditedItem(clip, file, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
+                    laneItems.add(buildAudioEditedItem(clip, mediaUri, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
                     cursorMs = startMs + durMs
                 }
             }
@@ -331,8 +333,8 @@ class Media3VideoExporter(
 
         // Unmuted PiP video overlay audio (positioned & clamped to totalVideoDurationMs)
         for (pipClip in project.overlayClips().filter { it.isVideo && !it.muted }) {
-            val file = mediaStorage.resolve(pipClip.mediaUri) ?: continue
-            if (!file.exists() || file.length() <= 0L || !hasAudioTrack(file)) continue
+            val pipUri = resolvePlayableUri(mediaStorage, pipClip.mediaUri) ?: continue
+            if (!hasAudioTrack(pipUri)) continue
             val startMs = pipClip.startTimeMs.coerceAtLeast(0L)
             if (startMs >= totalVideoDurationMs) continue
             val maxAllowedDurMs = (totalVideoDurationMs - startMs).coerceAtLeast(0L)
@@ -345,7 +347,7 @@ class Media3VideoExporter(
                 }
                 appendSilentGapItems(pipAudioItems, silentGapFile, startMs)
             }
-            pipAudioItems.add(buildAudioEditedItem(pipClip, file, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
+            pipAudioItems.add(buildAudioEditedItem(pipClip, pipUri, startMs, maxAllowedDurMs, duckGainAtTimelineMs))
             sequences.add(EditedMediaItemSequence(pipAudioItems))
         }
 
@@ -608,6 +610,7 @@ class Media3VideoExporter(
                     mediaStorage = mediaStorage,
                     widthPx = spec.width,
                     heightPx = spec.height,
+                    context = appContext,
                     captionDocument = captionDocument,
                     captionFrameSource = exportCaptionSource,
                     onHostRelease = { exportRendererRef?.release() },
@@ -629,7 +632,7 @@ class Media3VideoExporter(
     private fun buildVideoEditedItem(
         project: Project,
         clip: Clip,
-        file: File,
+        mediaUri: Uri,
         spec: ExportSpec,
         clipTimelineStartMs: Long,
         duckGainAtTimelineMs: ((Long) -> Float)?,
@@ -642,7 +645,7 @@ class Media3VideoExporter(
         val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
         val speed = TimelineSanitizer.effectiveSpeed(clip)
 
-        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(file))
+        val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
         if (!clip.isStillImage && trimEnd > trimStart) {
             mediaItemBuilder.setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
@@ -763,7 +766,7 @@ class Media3VideoExporter(
 
     private fun buildAudioEditedItem(
         clip: Clip,
-        file: File,
+        mediaUri: Uri,
         clipTimelineStartMs: Long,
         maxTimelineDurationMs: Long,
         duckGainAtTimelineMs: ((Long) -> Float)?,
@@ -794,7 +797,7 @@ class Media3VideoExporter(
             else -> rawTrimEnd
         }
 
-        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(file))
+        val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
         if (trimEnd > trimStart) {
             mediaItemBuilder.setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
@@ -874,10 +877,29 @@ class Media3VideoExporter(
         }
     }
 
-    private fun hasAudioTrack(file: File): Boolean {
+    private fun resolvePlayableUri(mediaStorage: ProjectMediaStorage, rawUri: String): Uri? {
+        if (rawUri.isBlank()) return null
+        if (mediaStorage.isContentUri(rawUri)) {
+            val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+            val readable = runCatching {
+                appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true }
+                    ?: appContext.contentResolver.openInputStream(uri)?.use { true }
+                    ?: false
+            }.getOrDefault(false)
+            return if (readable) uri else null
+        }
+        val file = mediaStorage.resolve(rawUri) ?: return null
+        return if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
+    }
+
+    private fun hasAudioTrack(uri: Uri): Boolean {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(file.absolutePath)
+            if (uri.scheme.equals("file", ignoreCase = true) && !uri.path.isNullOrBlank()) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(appContext, uri)
+            }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
         } catch (ignored: Exception) {
             false
@@ -938,18 +960,33 @@ class Media3VideoExporter(
         val first = project.videoClips().firstOrNull() ?: return null to null
         val userRot = ((first.rotationDegrees % 360) + 360) % 360
         val userQuarterTurn = userRot == 90 || userRot == 270
+        val mediaUri = resolvePlayableUri(mediaStorage, first.mediaUri) ?: return null to null
         if (first.isStillImage) {
-            val stillFile = mediaStorage.resolve(first.mediaUri) ?: return null to null
-            if (!stillFile.exists()) return null to null
             return try {
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(stillFile.absolutePath, opts)
+                if (mediaUri.scheme.equals("file", ignoreCase = true) && !mediaUri.path.isNullOrBlank()) {
+                    BitmapFactory.decodeFile(mediaUri.path, opts)
+                } else {
+                    appContext.contentResolver.openInputStream(mediaUri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, opts)
+                    }
+                }
                 if (opts.outWidth > 0 && opts.outHeight > 0) {
                     val orientation = runCatching {
-                        ExifInterface(stillFile.absolutePath).getAttributeInt(
-                            ExifInterface.TAG_ORIENTATION,
-                            ExifInterface.ORIENTATION_NORMAL,
-                        )
+                        val localPath = mediaUri.path
+                        if (mediaUri.scheme.equals("file", ignoreCase = true) && !localPath.isNullOrBlank()) {
+                            ExifInterface(localPath).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION,
+                                ExifInterface.ORIENTATION_NORMAL,
+                            )
+                        } else {
+                            appContext.contentResolver.openInputStream(mediaUri)?.use { stream ->
+                                ExifInterface(stream).getAttributeInt(
+                                    ExifInterface.TAG_ORIENTATION,
+                                    ExifInterface.ORIENTATION_NORMAL,
+                                )
+                            } ?: ExifInterface.ORIENTATION_NORMAL
+                        }
                     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
                     val exifQuarterTurn = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
                         orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
@@ -964,11 +1001,13 @@ class Media3VideoExporter(
                 null to null
             }
         }
-        val file = mediaStorage.resolve(first.mediaUri) ?: return null to null
-        if (!file.exists()) return null to null
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(file.absolutePath)
+            if (mediaUri.scheme.equals("file", ignoreCase = true) && !mediaUri.path.isNullOrBlank()) {
+                retriever.setDataSource(mediaUri.path)
+            } else {
+                retriever.setDataSource(appContext, mediaUri)
+            }
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0

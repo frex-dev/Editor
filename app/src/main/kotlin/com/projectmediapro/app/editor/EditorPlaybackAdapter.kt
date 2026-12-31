@@ -114,6 +114,7 @@ object EditorPlaybackMapper {
                 stillDurationMs = if (clip.isStillImage) durMs else 0L,
                 playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
                 speedRamp = clip.speedRamp,
+                isReversed = clip.isReversed,
                 audio = seamAudio,
                 grade = toColorGradeParams(clip.visualEffects),
                 rain = toRainGlassParams(clip.visualEffects?.rainGlass),
@@ -402,6 +403,8 @@ object EditorPlaybackMapper {
             compressorStrength = safeEnhance?.compressorStrength ?: 0f,
             loudnessNormalizeEnabled = safeEnhance?.loudnessNormalizeEnabled == true,
             stereoWidth = safeEnhance?.stereoWidth ?: 1f,
+            leftChannelGain = safeEnhance?.safeLeftChannelGain ?: 1f,
+            rightChannelGain = safeEnhance?.safeRightChannelGain ?: 1f,
         )
     }
 

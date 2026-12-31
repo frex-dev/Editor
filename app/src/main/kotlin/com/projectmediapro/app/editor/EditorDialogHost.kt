@@ -1068,4 +1068,7 @@ internal fun formatTransitionLabel(transition: ClipTransition): String = when (t
     ClipTransition.GLITCH_SLICES -> "Glitch Slices"
     ClipTransition.KALEIDO_SPIN -> "Kaleido Spin"
     ClipTransition.HEX_DISSOLVE -> "Hex Dissolve"
+    ClipTransition.PULSE -> "Pulse"
+    ClipTransition.MIRROR -> "Mirror"
+    ClipTransition.PAGE_TURN -> "Page Turn"
 }
