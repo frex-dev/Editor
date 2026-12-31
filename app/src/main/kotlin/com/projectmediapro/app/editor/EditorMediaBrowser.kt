@@ -1,8 +1,10 @@
 package com.projectmediapro.app.editor
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -13,6 +15,9 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -368,10 +373,39 @@ fun EditorMediaBrowser(
         buildProjectMediaItems(loaded)
     }
 
+    val requiredMediaPerms = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_AUDIO,
+            )
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+    var mediaPermGrantCounter by remember { mutableStateOf(0) }
+    val hasMediaAccess = remember(context, mediaPermGrantCounter) {
+        requiredMediaPerms.any {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+    val mediaPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        mediaPermGrantCounter++
+    }
+    LaunchedEffect(Unit) {
+        if (!hasMediaAccess) {
+            mediaPermLauncher.launch(requiredMediaPerms)
+        }
+    }
+
     val deviceFolders by produceState<List<MediaFolderEntry>>(
         initialValue = emptyList(),
         context,
         pinnedTreeUris,
+        mediaPermGrantCounter,
     ) {
         value = withContext(Dispatchers.IO) {
             val saf = scanPinnedTreeFolders(context.contentResolver, pinnedTreeUris)
@@ -1487,7 +1521,7 @@ private fun scanMediaStoreFolders(resolver: ContentResolver): List<MediaFolderEn
                 val bNameIdx = cursor.getColumnIndex(COL_BUCKET_DISPLAY_NAME)
                 if (idIdx < 0 || bIdIdx < 0 || bNameIdx < 0) return@use
                 var scanned = 0
-                while (cursor.moveToNext() && scanned < 2_500) {
+                while (cursor.moveToNext() && scanned < 15_000) {
                     scanned++
                     val itemId = cursor.getLong(idIdx)
                     val bId = cursor.getString(bIdIdx)?.takeIf { it.isNotBlank() } ?: continue

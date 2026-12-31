@@ -170,11 +170,26 @@ internal fun ContextualTrimSubpage(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        SubpageActionRow("Trim Left", Icons.Rounded.FirstPage, EditorStudioTokens.TrackVideo) {
-            onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
-        }
-        SubpageActionRow("Trim Right", Icons.Rounded.LastPage, EditorStudioTokens.TrackVideo) {
-            onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SubpageActionRow(
+                label = "Trim Left",
+                icon = Icons.Rounded.FirstPage,
+                tint = EditorStudioTokens.TrackVideo,
+                modifier = Modifier.weight(1f),
+            ) {
+                onEvent(EditorEvent.TrimLeftToPlayhead(playheadProvider()))
+            }
+            SubpageActionRow(
+                label = "Trim Right",
+                icon = Icons.Rounded.LastPage,
+                tint = EditorStudioTokens.TrackVideo,
+                modifier = Modifier.weight(1f),
+            ) {
+                onEvent(EditorEvent.TrimRightToPlayhead(playheadProvider()))
+            }
         }
         SubpageActionRow("Split at Playhead", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) {
             if (trackType == TrackType.AUDIO) {
@@ -1333,24 +1348,25 @@ private fun SubpageActionRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(38.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(EditorStudioTokens.ChromeElevated)
             .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
             color = EditorStudioTokens.TextPrimary,
             maxLines = 1,

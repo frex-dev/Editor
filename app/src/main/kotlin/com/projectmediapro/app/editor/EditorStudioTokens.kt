@@ -14,22 +14,22 @@ object EditorStudioTokens {
     // Surfaces & backdrops
     // Preview screen background = normal black (#000000); editing UI = dark black; behind main video = dark black.
     val PreviewVoid = Color(0xFF000000)
-    val VideoCanvasDarkBg = Color(0xFF0B0B0F)
-    val ChromeBar = Color(0xFF0A0A0D)
-    val ChromePanel = Color(0xFF0E0E12)
-    val ChromeElevated = Color(0xFF17171D)
-    val ChromePressed = Color(0xFF22222B)
-    val WheelSurface = Color(0xFF141419)
-    val WheelSegment = Color(0xFF1C1C23)
+    val VideoCanvasDarkBg = Color(0xFF030304)
+    val ChromeBar = Color(0xFF050506)
+    val ChromePanel = Color(0xFF070709)
+    val ChromeElevated = Color(0xFF101014)
+    val ChromePressed = Color(0xFF1A1A20)
+    val WheelSurface = Color(0xFF0B0B0E)
+    val WheelSegment = Color(0xFF121217)
     val WheelCenter = Color(0xFFD93832)
-    val WheelCenterDisabled = Color(0xFF2F2F37)
+    val WheelCenterDisabled = Color(0xFF26262C)
 
     // Timeline surfaces
-    val TimelineBackground = Color(0xFF070709)
-    val TimelineRulerBg = Color(0xFF0B0B0E)
-    val TimelineHeaderBg = Color(0xFF0E0E13)
-    val TimelineLaneBg = Color(0xFF0A0A0D)
-    val TimelineLaneAltBg = Color(0xFF0D0D11)
+    val TimelineBackground = Color(0xFF040405)
+    val TimelineRulerBg = Color(0xFF060608)
+    val TimelineHeaderBg = Color(0xFF08080B)
+    val TimelineLaneBg = Color(0xFF050507)
+    val TimelineLaneAltBg = Color(0xFF08080A)
 
     // Dividers & strokes
     val Hairline = Color(0xFF2A2A31)

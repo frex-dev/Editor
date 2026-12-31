@@ -945,17 +945,17 @@ private fun MenuBoxPlayPauseButton(
     modifier: Modifier = Modifier,
 ) {
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
-    val accent = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onToggle,
         shape = CircleShape,
-        color = if (isPlaying) EditorStudioTokens.ChromeElevated else accent,
+        color = EditorStudioTokens.AccentExport,
         contentColor = Color.White,
+        shadowElevation = 4.dp,
         modifier = modifier
-            .size(36.dp)
+            .size(40.dp)
             .border(
                 width = 1.dp,
-                color = if (isPlaying) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.35f),
+                color = Color.White.copy(alpha = 0.25f),
                 shape = CircleShape,
             ),
     ) {
