@@ -166,7 +166,11 @@ object OverlayTrackEngine {
 
     fun updateTiming(project: Project, clipId: String, startTimeMs: Long, durationMs: Long): Project {
         val totalVideoMs = videoDurationMs(project)
-        val existingClip = project.findClipLocation(clipId)?.clip
+        val existingClip = project.tracks
+            .asSequence()
+            .filter { it.type == TrackType.OVERLAY }
+            .flatMap { it.clips.asSequence() }
+            .firstOrNull { it.id == clipId }
         val isLooping = existingClip?.loopEnabled == true
         if (!isLooping && totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
         val (clampedStartMs, clampedDurationMs) = if (isLooping) {

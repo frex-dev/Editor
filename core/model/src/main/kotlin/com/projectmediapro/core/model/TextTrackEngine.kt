@@ -71,7 +71,12 @@ object TextTrackEngine {
 
     fun updateTiming(project: Project, clipId: String, startTimeMs: Long, durationMs: Long): Project {
         val totalVideoMs = videoDurationMs(project)
-        val isLooping = project.findClipLocation(clipId)?.clip?.loopEnabled == true
+        val isLooping = project.tracks
+            .asSequence()
+            .filter { it.type == TrackType.TEXT }
+            .flatMap { it.clips.asSequence() }
+            .firstOrNull { it.id == clipId }
+            ?.loopEnabled == true
         if (!isLooping && totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
         val (clampedStartMs, clampedDurationMs) = if (isLooping) {
             startTimeMs.coerceAtLeast(0L) to durationMs.coerceIn(TimelineSanitizer.MIN_CLIP_DURATION_MS, 3_600_000L)
