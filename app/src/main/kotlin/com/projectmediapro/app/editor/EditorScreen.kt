@@ -92,6 +92,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -513,11 +514,21 @@ fun EditorScreen(
         if (prevCount != null && currentClipCount < prevCount) {
             pendingDeletedClipCount = null
             val isNowEmpty = currentClipCount == 0
-            val result = snackbarHostState.showSnackbar(
-                message = if (isNowEmpty) "Last clip removed — timeline is now empty." else "Clip removed.",
-                actionLabel = "Undo",
-                duration = SnackbarDuration.Long,
-            )
+            val dismissJob = coroutineScope.launch {
+                delay(2_000L)
+                if (snackbarHostState.currentSnackbarData?.visuals?.actionLabel == "Undo") {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                }
+            }
+            val result = try {
+                snackbarHostState.showSnackbar(
+                    message = if (isNowEmpty) "Last clip removed — timeline is now empty." else "Clip removed.",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Indefinite,
+                )
+            } finally {
+                dismissJob.cancel()
+            }
             if (result == SnackbarResult.ActionPerformed) {
                 dispatchEvent(EditorEvent.Undo)
             }

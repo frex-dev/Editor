@@ -153,7 +153,7 @@ data class MorphShapeConfig(
         const val MAX_CYCLE_DURATION_MS: Long = 10_000L
         const val DEFAULT_CYCLE_DURATION_MS: Long = 1_600L
         const val MAX_SPIN_DEG_PER_SEC: Float = 180f
-        const val DEFAULT_STROKE_WIDTH_FRACTION: Float = 0.04f
+        const val DEFAULT_STROKE_WIDTH_FRACTION: Float = 0f
         const val MAX_STROKE_WIDTH_FRACTION: Float = 0.15f
         const val MAX_LABEL_LENGTH: Int = 24
         const val DEFAULT_FILL_COLOR_ARGB: Long = 0xFF38BDF8L

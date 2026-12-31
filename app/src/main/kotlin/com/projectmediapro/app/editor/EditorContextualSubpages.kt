@@ -1319,27 +1319,58 @@ private fun CompactSwatchGrid(
     selectedArgb: Long,
     onSelect: (Long) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(5),
-        modifier = Modifier.fillMaxWidth().height(104.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        items(swatches, key = { it }) { argb ->
-            val sel = argb == selectedArgb
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color(argb.toInt()))
-                    .border(
-                        width = if (sel) 2.dp else 1.dp,
-                        color = if (sel) Color.White else EditorStudioTokens.BorderStrong,
-                        shape = CircleShape,
-                    )
-                    .clickable(role = Role.RadioButton) { onSelect(argb) },
+    var showWheel by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StudioCustomColorButton(
+                selectedArgb = selectedArgb,
+                onClick = { showWheel = true },
+                size = 28.dp,
+            )
+            Text(
+                text = "Custom color wheel",
+                fontSize = 9.5.sp,
+                color = EditorStudioTokens.TextSecondary,
+                modifier = Modifier.clickable { showWheel = true },
             )
         }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(5),
+            modifier = Modifier.fillMaxWidth().height(104.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            items(swatches, key = { it }) { argb ->
+                val sel = argb == selectedArgb
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb.toInt()))
+                        .border(
+                            width = if (sel) 2.dp else 1.dp,
+                            color = if (sel) Color.White else EditorStudioTokens.BorderStrong,
+                            shape = CircleShape,
+                        )
+                        .clickable(role = Role.RadioButton) { onSelect(argb) },
+                )
+            }
+        }
+    }
+    if (showWheel) {
+        StudioColorWheelDialog(
+            title = "Pick Color",
+            initialArgb = selectedArgb,
+            onDismiss = { showWheel = false },
+            onColorSelected = { argb ->
+                showWheel = false
+                onSelect(argb)
+            },
+        )
     }
 }
 

@@ -322,7 +322,7 @@ fun EditorMultiTrackTimeline(
                             showWaveform = true,
                             isVideoWaveform = true,
                             maxTimedEndMs = null,
-                            emptyHint = "Tap Media on the wheel to add video or photos",
+                            emptyHint = "",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = null,
@@ -358,7 +358,7 @@ fun EditorMultiTrackTimeline(
                             showWaveform = true,
                             isVideoWaveform = false,
                             maxTimedEndMs = null,
-                            emptyHint = "Audio / Music / Voiceover",
+                            emptyHint = "",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = { clipId, newStartMs, durMs ->
@@ -386,7 +386,7 @@ fun EditorMultiTrackTimeline(
                             showWaveform = false,
                             isVideoWaveform = false,
                             maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
-                            emptyHint = "Overlays / Stickers / Drawing",
+                            emptyHint = "",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = { clipId, newStartMs, durMs ->
@@ -394,6 +394,9 @@ fun EditorMultiTrackTimeline(
                             },
                             onReorderVideoClip = null,
                             allowTimedTrim = true,
+                            onReorderLayerZ = { clipId, delta ->
+                                onEvent(EditorEvent.ReorderLayerZ(clipId, delta))
+                            },
                         )
                     }
 
@@ -415,7 +418,7 @@ fun EditorMultiTrackTimeline(
                             showWaveform = false,
                             isVideoWaveform = false,
                             maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
-                            emptyHint = "Text layers",
+                            emptyHint = "",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
                             onMoveTimedClip = { clipId, newStartMs, durMs ->
@@ -423,6 +426,9 @@ fun EditorMultiTrackTimeline(
                             },
                             onReorderVideoClip = null,
                             allowTimedTrim = true,
+                            onReorderLayerZ = { clipId, delta ->
+                                onEvent(EditorEvent.ReorderLayerZ(clipId, delta))
+                            },
                         )
                     }
 
@@ -442,13 +448,10 @@ fun EditorMultiTrackTimeline(
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 if (captionLines.isEmpty()) {
-                                    Text(
-                                        text = "Tap Captions to generate or import",
-                                        fontSize = 10.sp,
-                                        color = EditorStudioTokens.TextMuted,
+                                    Box(
                                         modifier = Modifier
-                                            .clickable { onEvent(EditorEvent.OpenCaptions) }
-                                            .padding(start = 10.dp),
+                                            .fillMaxSize()
+                                            .clickable { onEvent(EditorEvent.OpenCaptions) },
                                     )
                                 } else {
                                     for (line in captionLines) {
@@ -515,13 +518,10 @@ fun EditorMultiTrackTimeline(
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 if (newsOverlays.isEmpty()) {
-                                    Text(
-                                        text = "Tap News to add broadcast graphics",
-                                        fontSize = 10.sp,
-                                        color = EditorStudioTokens.TextMuted,
+                                    Box(
                                         modifier = Modifier
-                                            .clickable { onEvent(EditorEvent.OpenNewsStudio) }
-                                            .padding(start = 10.dp),
+                                            .fillMaxSize()
+                                            .clickable { onEvent(EditorEvent.OpenNewsStudio) },
                                     )
                                 } else {
                                     for (item in newsOverlays) {
@@ -572,14 +572,20 @@ fun EditorMultiTrackTimeline(
                 }
             }
 
-            // Fixed Center Playhead Line Overlay (KineMaster-style crisp vertical red beam)
-            CenterFixedPlayheadBeam()
+            // Fixed Center Playhead Line Overlay (tap cap to toggle marker at playhead)
+            CenterFixedPlayheadBeam(
+                onToggleMarker = {
+                    onEvent(EditorEvent.ToggleMarkerAtPlayhead(playheadFlow.value))
+                },
+            )
         }
     }
 }
 
 @Composable
-private fun CenterFixedPlayheadBeam() {
+private fun CenterFixedPlayheadBeam(
+    onToggleMarker: () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -613,6 +619,13 @@ private fun CenterFixedPlayheadBeam() {
             capPath.close()
             drawPath(path = capPath, color = red)
         }
+        // Generous clickable hit target over the playhead cap to mark/unmark this timestamp.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .size(width = 34.dp, height = 24.dp)
+                .clickable(onClick = onToggleMarker),
+        )
     }
 }
 
@@ -933,6 +946,7 @@ private fun TimelineTrackRow(
     onResizeStillClip: ((clipId: String, newDurationMs: Long) -> Unit)? = null,
     onTrimVideoClip: ((clipId: String, newTrimStartMs: Long, newTrimEndMs: Long) -> Unit)? = null,
     allowTimedTrim: Boolean = false,
+    onReorderLayerZ: ((clipId: String, delta: Int) -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -955,12 +969,14 @@ private fun TimelineTrackRow(
             contentAlignment = Alignment.CenterStart,
         ) {
             if (clips.isEmpty()) {
-                Text(
-                    text = emptyHint,
-                    fontSize = 10.sp,
-                    color = EditorStudioTokens.TextMuted,
-                    modifier = Modifier.padding(start = 10.dp),
-                )
+                if (emptyHint.isNotBlank()) {
+                    Text(
+                        text = emptyHint,
+                        fontSize = 10.sp,
+                        color = EditorStudioTokens.TextMuted,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
             } else {
                 for (clip in clips) {
                     key(clip.id) {
@@ -988,6 +1004,7 @@ private fun TimelineTrackRow(
 
                         var isDragging by remember(clip.id) { mutableStateOf(false) }
                         var dragDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                        var dragDeltaYPx by remember(clip.id) { mutableFloatStateOf(0f) }
                         var isResizingStill by remember(clip.id) { mutableStateOf(false) }
                         var resizeDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
                         var activeTrimEdge by remember(clip.id) { mutableStateOf<TimelineTrimEdge?>(null) }
@@ -1000,6 +1017,7 @@ private fun TimelineTrackRow(
                         val latestMaxTimedEndMs by rememberUpdatedState(maxTimedEndMs)
                         val latestMoveTimed by rememberUpdatedState(onMoveTimedClip)
                         val latestReorderVideo by rememberUpdatedState(onReorderVideoClip)
+                        val latestReorderLayerZ by rememberUpdatedState(onReorderLayerZ)
                         val latestResizeStill by rememberUpdatedState(onResizeStillClip)
                         val latestTrimVideo by rememberUpdatedState(onTrimVideoClip)
                         val isTrimmingEdge = activeTrimEdge != null
@@ -1077,7 +1095,10 @@ private fun TimelineTrackRow(
                         Box(
                             modifier = Modifier
                                 .zIndex(if (isDragging || isResizingStill || isTrimmingEdge) 10f else if (isSelected) 2f else 0f)
-                                .offset(x = visualOffsetDp)
+                                .offset(
+                                    x = visualOffsetDp,
+                                    y = if (isDragging && latestReorderLayerZ != null) with(density) { (dragDeltaYPx * 0.4f).toDp() } else 0.dp,
+                                )
                                 .width(effectiveWidthDp)
                                 .fillMaxHeight()
                                 .padding(vertical = 2.dp)
@@ -1098,10 +1119,14 @@ private fun TimelineTrackRow(
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             isDragging = true
                                             dragDeltaPx = 0f
+                                            dragDeltaYPx = 0f
                                         },
                                         onDrag = { change, dragAmount ->
                                             if (!isDragging || latestIsResizingStill) return@detectDragGesturesAfterLongPress
                                             change.consume()
+                                            if (latestReorderLayerZ != null) {
+                                                dragDeltaYPx = (dragDeltaYPx + dragAmount.y).coerceIn(-120f, 120f)
+                                            }
                                             val basePx = latestBaseStartMs.toFloat() * latestPxPerMs
                                             val nextDelta = dragDeltaPx + dragAmount.x
                                             if (isFreeTimedLane) {
@@ -1121,8 +1146,15 @@ private fun TimelineTrackRow(
                                         onDragEnd = {
                                             if (!isDragging) return@detectDragGesturesAfterLongPress
                                             val totalPx = dragDeltaPx
+                                            val totalYPx = dragDeltaYPx
                                             isDragging = false
                                             dragDeltaPx = 0f
+                                            dragDeltaYPx = 0f
+                                            val zThresholdPx = with(density) { 24.dp.toPx() }
+                                            if (latestReorderLayerZ != null && abs(totalYPx) >= zThresholdPx) {
+                                                val zDelta = if (totalYPx < 0f) 1 else -1
+                                                latestReorderLayerZ?.invoke(clip.id, zDelta)
+                                            }
                                             if (isFreeTimedLane) {
                                                 val deltaMs = (totalPx / latestPxPerMs).toLong()
                                                 val maxEnd = latestMaxTimedEndMs
@@ -1148,6 +1180,7 @@ private fun TimelineTrackRow(
                                         onDragCancel = {
                                             isDragging = false
                                             dragDeltaPx = 0f
+                                            dragDeltaYPx = 0f
                                         },
                                     )
                                 },

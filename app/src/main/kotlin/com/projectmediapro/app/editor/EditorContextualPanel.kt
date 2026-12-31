@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Loop
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Refresh
@@ -61,6 +62,8 @@ import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,7 +103,7 @@ object EditorContextualPanelPolicy {
         ToolbarSelectionKind.VIDEO -> listOf(
             "trim", "copy", "volume", "speed",
             "adjustments", "filters", "fx", "animate",
-            "crop", "transform", "mask", "loop",
+            "crop", "transform", "mask", "chroma", "loop",
             "extract_audio", "freeze", "silence", "replace",
             "snapshot", "beats", "delete",
         )
@@ -134,8 +137,8 @@ object EditorContextualPanelPolicy {
                 add("filters")
                 add("adjustments")
                 add("mask")
+                add("chroma")
                 if (isVideoOverlay) {
-                    add("chroma")
                     add("volume")
                 }
                 add("keyframes")
@@ -339,7 +342,7 @@ fun EditorContextualPanel(
                             add(ContextualToolItem("blending", "Blending", Icons.Rounded.Layers, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_BLEND })
                             add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
                         }
-                        if (selected.trackType == TrackType.OVERLAY && clip.isVideo) {
+                        if (selected.trackType == TrackType.OVERLAY || selected.trackType == TrackType.VIDEO) {
                             add(ContextualToolItem("chroma", "Chroma Key", Icons.Rounded.Key, EditorStudioTokens.TrackAudio, clip.hasActiveChromaKey) { onEvent(EditorEvent.OpenChromaKey) })
                         }
                         // Loop toggle for EVERY kind of layer (allows infinite right-edge drag!)
@@ -433,20 +436,68 @@ fun EditorContextualPanel(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 if (deleteAction != null && activeSubpage == ContextualSubpage.ROOT) {
-                    IconButton(
-                        onClick = deleteAction,
-                        enabled = !isBusy,
+                    var layerMenuExpanded by remember { mutableStateOf(false) }
+                    if (selected != null) {
+                        Box {
+                            IconButton(
+                                onClick = { layerMenuExpanded = true },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(EditorStudioTokens.ChromeTile),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Layer order options",
+                                    tint = EditorStudioTokens.TextPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = layerMenuExpanded,
+                                onDismissRequest = { layerMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Bring Forward", fontSize = 12.sp) },
+                                    onClick = {
+                                        layerMenuExpanded = false
+                                        onEvent(EditorEvent.ReorderLayerZ(selected.clip.id, 1))
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Send Backward", fontSize = 12.sp) },
+                                    onClick = {
+                                        layerMenuExpanded = false
+                                        onEvent(EditorEvent.ReorderLayerZ(selected.clip.id, -1))
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Bring to Front", fontSize = 12.sp) },
+                                    onClick = {
+                                        layerMenuExpanded = false
+                                        onEvent(EditorEvent.ReorderLayerZ(selected.clip.id, 999))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Box(
                         modifier = Modifier
                             .padding(end = EditorStudioTokens.CurvedDisplaySafeEnd)
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(EditorStudioTokens.AccentDestructive.copy(alpha = 0.14f)),
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(EditorStudioTokens.AccentDestructive)
+                            .clickable(enabled = !isBusy, role = Role.Button, onClick = deleteAction)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Delete selected",
-                            tint = EditorStudioTokens.AccentDestructive,
-                            modifier = Modifier.size(16.dp),
+                        Text(
+                            text = "Delete",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
                         )
                     }
                 }

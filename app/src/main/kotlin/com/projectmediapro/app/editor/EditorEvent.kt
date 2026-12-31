@@ -184,6 +184,7 @@ sealed interface EditorEvent {
     data class AddKeyframeAtPlayhead(val timeMs: Long) : EditorEvent
     data class RemoveKeyframeAtPlayhead(val timeMs: Long) : EditorEvent
     data class ToggleMarkerAtPlayhead(val timeMs: Long) : EditorEvent
+    data class ReorderLayerZ(val clipId: String, val delta: Int) : EditorEvent
     data class SetPreviewQuality(val quality: PreviewQuality) : EditorEvent
     data class ApplyClipAnimation(val animation: ClipAnimationConfig?) : EditorEvent
     data class ApplyClipMask(val mask: ClipMaskStack?) : EditorEvent

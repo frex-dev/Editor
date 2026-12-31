@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.Typeface
+import android.content.Context
 import android.media.ExifInterface
+import android.net.Uri
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedContent
@@ -1303,12 +1305,13 @@ private fun MainStillImageLayer(
     val colorFilter = remember(gradeParams) {
         buildStillColorFilter(gradeParams)
     }
+    val stillContext = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = imagePath, key2 = activeCrop) {
         value = if (imagePath.isNullOrBlank()) {
             null
         } else {
             withContext(Dispatchers.IO) {
-                decodeSampledBitmap(imagePath, maxDimPx = 1440, crop = activeCrop)
+                decodeSampledBitmap(stillContext, imagePath, maxDimPx = 1440, crop = activeCrop)
             }
         }
     }
@@ -1519,12 +1522,13 @@ private fun StaticOverlayImage(
     colorFilter: ColorFilter? = null,
     modifier: Modifier = Modifier,
 ) {
+    val overlayContext = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = blendMode) {
         value = if (path.isNullOrBlank()) {
             null
         } else {
             withContext(Dispatchers.IO) {
-                decodeSampledBitmap(path, maxDimPx = 1024, blendMode = blendMode)
+                decodeSampledBitmap(overlayContext, path, maxDimPx = 1024, blendMode = blendMode)
             }
         }
     }
@@ -1561,21 +1565,44 @@ private fun StaticOverlayImage(
 }
 
 private fun decodeSampledBitmap(
+    context: Context,
     path: String,
     maxDimPx: Int,
     crop: ClipCrop? = null,
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
 ): ImageBitmap? {
+    val isContentUri = path.startsWith("content://")
+    val uri = if (isContentUri) runCatching { Uri.parse(path) }.getOrNull() else null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
+    if (uri != null) {
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+        }
+    } else {
+        BitmapFactory.decodeFile(path, bounds)
+    }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sampleSize = 1
     while (bounds.outWidth / sampleSize > maxDimPx || bounds.outHeight / sampleSize > maxDimPx) {
         sampleSize *= 2
     }
-    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    val raw = BitmapFactory.decodeFile(path, opts) ?: return null
-    val oriented = applyExifOrientation(path, raw)
+    // Always decode as ARGB_8888 so PNG alpha transparency is preserved accurately.
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val raw = if (uri != null) {
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        }.getOrNull()
+    } else {
+        BitmapFactory.decodeFile(path, opts)
+    } ?: return null
+    val oriented = applyExifOrientation(context, path, raw)
     val cropped = if (crop != null) applyNormalizedCrop(oriented, crop) else oriented
     val finalBitmap = if (blendMode != OverlayBlendMode.NORMAL) {
         applyOverlayBlendMode(cropped, blendMode).also {
@@ -1629,9 +1656,15 @@ private fun applyNormalizedCrop(bitmap: Bitmap, crop: ClipCrop): Bitmap {
     }.getOrDefault(bitmap)
 }
 
-private fun applyExifOrientation(path: String, bitmap: Bitmap): Bitmap {
+private fun applyExifOrientation(context: Context, path: String, bitmap: Bitmap): Bitmap {
     val orientation = runCatching {
-        ExifInterface(path).getAttributeInt(
+        val exif = if (path.startsWith("content://")) {
+            val stream = context.contentResolver.openInputStream(Uri.parse(path)) ?: return@runCatching ExifInterface.ORIENTATION_NORMAL
+            stream.use { ExifInterface(it) }
+        } else {
+            ExifInterface(path)
+        }
+        exif.getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL,
         )

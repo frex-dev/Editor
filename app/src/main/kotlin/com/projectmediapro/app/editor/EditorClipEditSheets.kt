@@ -867,14 +867,37 @@ internal fun TextEditSheet(
                 "Black" to 0xFF000000L,
             )
         }
-        LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = textPalette, key = { it.first }) { (label, argb) ->
-                FilterChip(
-                    selected = textColorArgb == argb,
-                    onClick = { textColorArgb = argb },
-                    label = { Text(label) },
-                )
+        var showTextColorWheel by remember { mutableStateOf(false) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StudioCustomColorButton(
+                selectedArgb = textColorArgb,
+                onClick = { showTextColorWheel = true },
+                size = 28.dp,
+            )
+            LazyRow(modifier = Modifier.weight(1f).horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items = textPalette, key = { it.first }) { (label, argb) ->
+                    FilterChip(
+                        selected = textColorArgb == argb,
+                        onClick = { textColorArgb = argb },
+                        label = { Text(label) },
+                    )
+                }
             }
+        }
+        if (showTextColorWheel) {
+            StudioColorWheelDialog(
+                title = "Text Color",
+                initialArgb = textColorArgb,
+                onDismiss = { showTextColorWheel = false },
+                onColorSelected = { argb ->
+                    showTextColorWheel = false
+                    textColorArgb = argb
+                },
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = isBold, onClick = { isBold = !isBold }, label = { Text("Bold") })

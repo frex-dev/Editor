@@ -441,6 +441,9 @@ class EditorViewModel(
                 val remaining = clip.keyframes.filterNot { it === nearest }
                 timelineCoordinator.applyKeyframes(remaining)
             }
+            is EditorEvent.ReorderLayerZ -> launchSerial {
+                timelineCoordinator.reorderLayerZ(event.clipId, event.delta)
+            }
             is EditorEvent.ToggleMarkerAtPlayhead -> launchSerial {
                 store.transition(keepActiveDialog = true, undoable = true) { project ->
                     val target = event.timeMs.coerceAtLeast(0L)

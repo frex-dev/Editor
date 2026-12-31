@@ -1094,14 +1094,38 @@ internal fun ClipEffectsSheet(
                     "Red" to 0xFFFB7185.toInt(),
                 )
             }
-            LazyRow(modifier = Modifier.fillMaxWidth().horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(items = glowPresets, key = { it.first }) { (label, argb) ->
-                    FilterChip(
-                        selected = glowColorArgb == argb,
-                        onClick = { glowColorArgb = argb; emitLiveEffects() },
-                        label = { Text(label) },
-                    )
+            var showGlowWheel by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                StudioCustomColorButton(
+                    selectedArgb = glowColorArgb.toLong() and 0xFFFFFFFFL,
+                    onClick = { showGlowWheel = true },
+                    size = 26.dp,
+                )
+                LazyRow(modifier = Modifier.weight(1f).horizontalEdgeFade(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = glowPresets, key = { it.first }) { (label, argb) ->
+                        FilterChip(
+                            selected = glowColorArgb == argb,
+                            onClick = { glowColorArgb = argb; emitLiveEffects() },
+                            label = { Text(label) },
+                        )
+                    }
                 }
+            }
+            if (showGlowWheel) {
+                StudioColorWheelDialog(
+                    title = "Glow Color",
+                    initialArgb = glowColorArgb.toLong() and 0xFFFFFFFFL,
+                    onDismiss = { showGlowWheel = false },
+                    onColorSelected = { argb ->
+                        showGlowWheel = false
+                        glowColorArgb = argb.toInt()
+                        emitLiveEffects()
+                    },
+                )
             }
             LabeledSlider(
                 "Threshold",
@@ -1419,20 +1443,44 @@ internal fun ClipEffectsSheet(
                     onValueChangeFinished = { emitLiveEffects() },
                 ) { lsStrokeWidth = it }
                 if (lsStrokeWidth > 0.01f) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                    var showStrokeWheel by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(items = styleSwatches, key = { "stroke_${it.first}" }) { (label, argb) ->
-                            FilterChip(
-                                selected = lsStrokeColor == argb,
-                                onClick = {
-                                    lsStrokeColor = argb
-                                    emitLiveEffects()
-                                },
-                                label = { Text(label) },
-                            )
+                        StudioCustomColorButton(
+                            selectedArgb = lsStrokeColor.toLong() and 0xFFFFFFFFL,
+                            onClick = { showStrokeWheel = true },
+                            size = 26.dp,
+                        )
+                        LazyRow(
+                            modifier = Modifier.weight(1f).horizontalEdgeFade(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(items = styleSwatches, key = { "stroke_${it.first}" }) { (label, argb) ->
+                                FilterChip(
+                                    selected = lsStrokeColor == argb,
+                                    onClick = {
+                                        lsStrokeColor = argb
+                                        emitLiveEffects()
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
                         }
+                    }
+                    if (showStrokeWheel) {
+                        StudioColorWheelDialog(
+                            title = "Border / Stroke Color",
+                            initialArgb = lsStrokeColor.toLong() and 0xFFFFFFFFL,
+                            onDismiss = { showStrokeWheel = false },
+                            onColorSelected = { argb ->
+                                showStrokeWheel = false
+                                lsStrokeColor = argb.toInt()
+                                emitLiveEffects()
+                            },
+                        )
                     }
                     LabeledSlider(
                         label = stringResource(R.string.editor_layer_style_stroke_opacity),
@@ -1462,20 +1510,44 @@ internal fun ClipEffectsSheet(
                     lsGlowRadius = newRadius
                 }
                 if (lsGlowRadius > 0.01f) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().horizontalEdgeFade(),
+                    var showLsGlowWheel by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(items = styleSwatches, key = { "glow_${it.first}" }) { (label, argb) ->
-                            FilterChip(
-                                selected = lsGlowColor == argb,
-                                onClick = {
-                                    lsGlowColor = argb
-                                    emitLiveEffects()
-                                },
-                                label = { Text(label) },
-                            )
+                        StudioCustomColorButton(
+                            selectedArgb = lsGlowColor.toLong() and 0xFFFFFFFFL,
+                            onClick = { showLsGlowWheel = true },
+                            size = 26.dp,
+                        )
+                        LazyRow(
+                            modifier = Modifier.weight(1f).horizontalEdgeFade(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(items = styleSwatches, key = { "glow_${it.first}" }) { (label, argb) ->
+                                FilterChip(
+                                    selected = lsGlowColor == argb,
+                                    onClick = {
+                                        lsGlowColor = argb
+                                        emitLiveEffects()
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
                         }
+                    }
+                    if (showLsGlowWheel) {
+                        StudioColorWheelDialog(
+                            title = "Outer Glow Color",
+                            initialArgb = lsGlowColor.toLong() and 0xFFFFFFFFL,
+                            onDismiss = { showLsGlowWheel = false },
+                            onColorSelected = { argb ->
+                                showLsGlowWheel = false
+                                lsGlowColor = argb.toInt()
+                                emitLiveEffects()
+                            },
+                        )
                     }
                     LabeledSlider(
                         label = stringResource(R.string.editor_layer_style_glow_intensity),

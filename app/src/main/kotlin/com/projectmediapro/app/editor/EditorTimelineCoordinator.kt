@@ -645,6 +645,57 @@ class EditorTimelineCoordinator(
     }
 
     /**
+     * Adjusts a layer's Z-order hierarchy within [project.tracks]:
+     * delta > 0 moves forward (+1, higher/on top), delta < 0 moves backward (-1, lower/behind),
+     * delta >= 999 brings straight to front.
+     */
+    suspend fun reorderLayerZ(clipId: String, delta: Int): EditorEditOutcome {
+        if (delta == 0) return EditorEditOutcome.NO_CHANGE
+        return store.transition(preferredSelectedClipId = clipId, undoable = true) { project ->
+            val trackIdx = project.tracks.indexOfFirst { track -> track.clips.any { it.id == clipId } }
+            if (trackIdx < 0) return@transition null
+            val targetTrack = project.tracks[trackIdx]
+
+            // If multiple clips live in the same track, shift clip order within the track first.
+            if (targetTrack.clips.size > 1) {
+                val clipIdx = targetTrack.clips.indexOfFirst { it.id == clipId }
+                if (clipIdx >= 0) {
+                    val destClipIdx = if (delta >= 999) {
+                        targetTrack.clips.lastIndex
+                    } else {
+                        (clipIdx + delta).coerceIn(0, targetTrack.clips.lastIndex)
+                    }
+                    if (destClipIdx != clipIdx) {
+                        val nextClips = targetTrack.clips.toMutableList()
+                        val moved = nextClips.removeAt(clipIdx)
+                        nextClips.add(destClipIdx, moved)
+                        val nextTracks = project.tracks.toMutableList()
+                        nextTracks[trackIdx] = targetTrack.copy(clips = nextClips)
+                        return@transition project.copy(tracks = nextTracks)
+                    }
+                }
+            }
+
+            // Reorder tracks of the same type so Z-hierarchy changes by 1 layer step.
+            val sameTypeIndices = project.tracks.indices.filter { project.tracks[it].type == targetTrack.type }
+            val posInType = sameTypeIndices.indexOf(trackIdx)
+            if (posInType < 0 || sameTypeIndices.size <= 1) return@transition null
+            val targetPosInType = if (delta >= 999) {
+                sameTypeIndices.lastIndex
+            } else {
+                (posInType + delta).coerceIn(0, sameTypeIndices.lastIndex)
+            }
+            if (targetPosInType == posInType) return@transition null
+
+            val destTrackIdx = sameTypeIndices[targetPosInType]
+            val nextTracks = project.tracks.toMutableList()
+            val movedTrack = nextTracks.removeAt(trackIdx)
+            nextTracks.add(destTrackIdx, movedTrack)
+            project.copy(tracks = nextTracks)
+        }
+    }
+
+    /**
      * Immediately inserts an editable 4-corner Rectangle shape layer at the playhead and selects it
      * so the right-side Shape Studio inspector opens right away.
      */
@@ -658,7 +709,8 @@ class EditorTimelineCoordinator(
             fillColorArgb = 0xFF38BDF8L,
             gradientEndColorArgb = null,
             strokeColorArgb = 0xFFFFFFFFL,
-            strokeWidthFraction = 0.02f,
+            strokeWidthFraction = 0f,
+            glowIntensity = 0f,
             cornerCount = 4,
             fillOpacity = 1f,
             shadowEnabled = false,

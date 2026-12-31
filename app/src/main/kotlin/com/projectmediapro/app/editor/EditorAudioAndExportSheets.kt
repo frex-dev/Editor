@@ -1507,7 +1507,18 @@ internal fun CanvasSheet(
                     "Cream" to 0xFFF8FAFCL,
                 )
             }
-            Text("Custom Canvas Color", style = MaterialTheme.typography.labelMedium)
+            var showCanvasWheel by remember { mutableStateOf(false) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Custom Canvas Color", style = MaterialTheme.typography.labelMedium)
+                StudioCustomColorButton(
+                    selectedArgb = customColorArgb,
+                    onClick = { showCanvasWheel = true },
+                    size = 26.dp,
+                )
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = palette, key = { it.first }) { (label, argb) ->
                     FilterChip(
@@ -1516,6 +1527,17 @@ internal fun CanvasSheet(
                         label = { Text(label) },
                     )
                 }
+            }
+            if (showCanvasWheel) {
+                StudioColorWheelDialog(
+                    title = "Canvas Background Color",
+                    initialArgb = customColorArgb,
+                    onDismiss = { showCanvasWheel = false },
+                    onColorSelected = { argb ->
+                        showCanvasWheel = false
+                        customColorArgb = argb
+                    },
+                )
             }
         }
 
