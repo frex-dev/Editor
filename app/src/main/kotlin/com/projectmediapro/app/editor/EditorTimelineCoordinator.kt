@@ -596,17 +596,16 @@ class EditorTimelineCoordinator(
 
     suspend fun setClipLoopEnabled(clipId: String, enabled: Boolean): EditorEditOutcome =
         store.transition(undoable = true) { project ->
-            val loc = project.findClipLocation(clipId) ?: return@transition null
-            val updated = com.projectmediapro.core.model.TrackMutations.modifyClipTrack(
-                project,
-                clipId,
-                requiredTrackType = loc.trackType,
-            ) { clips, idx ->
-                val clip = clips[idx]
-                if (clip.loopEnabled == enabled) return@modifyClipTrack null
-                clips.toMutableList().apply { set(idx, clip.copy(loopEnabled = enabled)) }
-            }
-            updated.takeIf { it != project }
+            val trackIdx = project.tracks.indexOfFirst { track -> track.clips.any { it.id == clipId } }
+            if (trackIdx < 0) return@transition null
+            val track = project.tracks[trackIdx]
+            val clipIdx = track.clips.indexOfFirst { it.id == clipId }
+            if (clipIdx < 0) return@transition null
+            val clip = track.clips[clipIdx]
+            if (clip.loopEnabled == enabled) return@transition null
+            val nextClips = track.clips.toMutableList().apply { set(clipIdx, clip.copy(loopEnabled = enabled)) }
+            val nextTracks = project.tracks.toMutableList().apply { set(trackIdx, track.copy(clips = nextClips)) }
+            project.copy(tracks = nextTracks)
         }
 
     /**
