@@ -142,10 +142,16 @@ class StudioPlaybackEngine(
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (released || owner !== _videoPlayer.value) return
             if (videoSize.width > 0 && videoSize.height > 0) {
-                val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
-                    videoSize.height.toFloat()
+                val rot = ((videoSize.unappliedRotationDegrees % 360) + 360) % 360
+                val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                val dispW = if (rot == 90 || rot == 270) videoSize.height.toFloat() else videoSize.width.toFloat() * par
+                val dispH = if (rot == 90 || rot == 270) videoSize.width.toFloat() * par else videoSize.height.toFloat()
+                val ratio = if (dispH > 0f) dispW / dispH else 0f
                 if (ratio.isFinite() && ratio > 0f) {
                     _videoAspectRatio.value = ratio.coerceIn(0.25f, 3.2f)
+                    if (timeline.fxLayers.isNotEmpty()) {
+                        applyVideoAt(_playheadMs.value)
+                    }
                 }
             }
         }
@@ -290,8 +296,55 @@ class StudioPlaybackEngine(
             forcePausedFrameRedraw(forceImmediate = true)
         }
     }
+    private var stageAspectRatio: Float = 16f / 9f
     private var liveFxRegionOverrideClipId: String? = null
     private var liveFxRegionOverride: com.projectmediapro.core.model.FloraFxRegion? = null
+
+    /** Keeps the playback engine informed of the preview stage aspect ratio so FX regions map 1:1 into video UVs. */
+    fun setStageAspectRatio(ratio: Float) {
+        if (!ratio.isFinite() || ratio <= 0f) return
+        val clamped = ratio.coerceIn(0.25f, 3.2f)
+        if (kotlin.math.abs(stageAspectRatio - clamped) < 0.002f) return
+        stageAspectRatio = clamped
+        if (timeline.fxLayers.isNotEmpty()) {
+            applyVideoAt(_playheadMs.value)
+            if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = false)
+        }
+    }
+
+    private fun mapStageRegionToVideoUv(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ): com.projectmediapro.core.model.FloraFxRegion {
+        val videoRatio = _videoAspectRatio.value ?: return com.projectmediapro.core.model.FloraFxRegion(left, top, right, bottom)
+        val stageRatio = stageAspectRatio
+        if (kotlin.math.abs(videoRatio - stageRatio) / stageRatio < 0.015f) {
+            return com.projectmediapro.core.model.FloraFxRegion(left, top, right, bottom)
+        }
+        return if (videoRatio > stageRatio) {
+            // Video is letterboxed top/bottom inside stage
+            val vScaleY = (stageRatio / videoRatio).coerceIn(0.05f, 1f)
+            val vTop = (1f - vScaleY) * 0.5f
+            com.projectmediapro.core.model.FloraFxRegion(
+                left = left.coerceIn(0f, 1f),
+                top = ((top - vTop) / vScaleY).coerceIn(0f, 1f),
+                right = right.coerceIn(0f, 1f),
+                bottom = ((bottom - vTop) / vScaleY).coerceIn(0f, 1f),
+            )
+        } else {
+            // Video is pillarboxed left/right inside stage
+            val vScaleX = (videoRatio / stageRatio).coerceIn(0.05f, 1f)
+            val vLeft = (1f - vScaleX) * 0.5f
+            com.projectmediapro.core.model.FloraFxRegion(
+                left = ((left - vLeft) / vScaleX).coerceIn(0f, 1f),
+                top = top.coerceIn(0f, 1f),
+                right = ((right - vLeft) / vScaleX).coerceIn(0f, 1f),
+                bottom = bottom.coerceIn(0f, 1f),
+            )
+        }
+    }
 
     /** Updates an active FX layer's normalized region in-place on the GL shader without rebuilding ExoPlayer. */
     fun updateLiveFxRegion(clipId: String?, region: com.projectmediapro.core.model.FloraFxRegion?) {
@@ -314,16 +367,17 @@ class StudioPlaybackEngine(
             val ovRegion = liveFxRegionOverride
             for (fx in timeline.fxLayers) {
                 if (fx.isActiveAt(timelineMs)) {
-                    val fxGrade = if (ovId != null && ovRegion != null && fx.clipId == ovId) {
-                        fx.grade.copy(
-                            fxRegionLeft = ovRegion.left,
-                            fxRegionTop = ovRegion.top,
-                            fxRegionRight = ovRegion.right,
-                            fxRegionBottom = ovRegion.bottom,
-                        )
-                    } else {
-                        fx.grade
-                    }
+                    val rawLeft = if (ovId != null && ovRegion != null && fx.clipId == ovId) ovRegion.left else fx.grade.fxRegionLeft
+                    val rawTop = if (ovId != null && ovRegion != null && fx.clipId == ovId) ovRegion.top else fx.grade.fxRegionTop
+                    val rawRight = if (ovId != null && ovRegion != null && fx.clipId == ovId) ovRegion.right else fx.grade.fxRegionRight
+                    val rawBottom = if (ovId != null && ovRegion != null && fx.clipId == ovId) ovRegion.bottom else fx.grade.fxRegionBottom
+                    val mapped = mapStageRegionToVideoUv(rawLeft, rawTop, rawRight, rawBottom)
+                    val fxGrade = fx.grade.copy(
+                        fxRegionLeft = mapped.left,
+                        fxRegionTop = mapped.top,
+                        fxRegionRight = mapped.right,
+                        fxRegionBottom = mapped.bottom,
+                    )
                     // Fold FX glow & rain-distortion into single-pass GPU LiveColorGradeGlEffect so
                     // FX layers stay strictly masked inside uFxRegion and NEVER trigger swapVideoPlayer() lag.
                     val foldedFxGrade = fxGrade.copy(
@@ -348,17 +402,17 @@ class StudioPlaybackEngine(
         if (released || _isPlaying.value || videoPlayer.mediaItemCount <= 0) return
         val now = nowMs()
         val elapsed = now - lastPausedGradeRefreshMs
-        if (!forceImmediate && (elapsed < 16L || videoPlayer.isLoading)) {
+        if (!forceImmediate && (elapsed < 33L || videoPlayer.isLoading)) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, (18L - elapsed).coerceIn(12L, 24L))
+                handler.postDelayed(deferredPausedRedrawRunnable, (34L - elapsed).coerceIn(16L, 36L))
             }
             return
         }
         if (videoPlayer.isLoading || videoPlayer.playbackState != Player.STATE_READY) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, 20L)
+                handler.postDelayed(deferredPausedRedrawRunnable, 32L)
             }
             return
         }
@@ -1628,6 +1682,7 @@ class StudioPlaybackEngine(
         val now = nowMs()
         val videoCooldownReady = label != "Video" || lastVideoRetryAtMs == 0L || (now - lastVideoRetryAtMs) >= VIDEO_RETRY_COOLDOWN_MS
         val detail = formatPlaybackErrorDetail(error)
+        com.projectmediapro.app.diagnostics.FloraAppLogger.logError("Playback-$label", detail, error)
         val isVideoQueueRace = label == "Video" && (
             error.cause is NoSuchElementException ||
                 detail.contains("NoSuchElementException", ignoreCase = true)

@@ -78,7 +78,18 @@ object TextTrackEngine {
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.TEXT) { clips, clipIndex ->
             val clip = clips[clipIndex]
             if (clip.startTimeMs == clampedStartMs && clip.durationMs == clampedDurationMs) return@modifyClipTrack null
-            clips.toMutableList().apply { set(clipIndex, clip.copy(startTimeMs = clampedStartMs, durationMs = clampedDurationMs)) }
+            clips.toMutableList().apply {
+                set(
+                    clipIndex,
+                    clip.copy(
+                        startTimeMs = clampedStartMs,
+                        durationMs = clampedDurationMs,
+                        trimStartMs = 0L,
+                        trimEndMs = clampedDurationMs,
+                        sourceDurationMs = maxOf(clip.sourceDurationMs, clampedDurationMs),
+                    ),
+                )
+            }
         }
     }
 

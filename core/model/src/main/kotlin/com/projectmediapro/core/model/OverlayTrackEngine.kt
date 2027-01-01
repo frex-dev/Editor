@@ -206,6 +206,14 @@ object OverlayTrackEngine {
                 }
                 val actualDuration = TimelineSanitizer.scaledDurationMs(nextTrimEnd - trimStart, speed)
                 clip.copy(startTimeMs = clampedStartMs, durationMs = actualDuration, trimEndMs = nextTrimEnd)
+            } else if (!clip.isVideo) {
+                clip.copy(
+                    startTimeMs = clampedStartMs,
+                    durationMs = clampedDurationMs,
+                    trimStartMs = 0L,
+                    trimEndMs = clampedDurationMs,
+                    sourceDurationMs = maxOf(clip.sourceDurationMs, clampedDurationMs),
+                )
             } else {
                 clip.copy(startTimeMs = clampedStartMs, durationMs = clampedDurationMs)
             }

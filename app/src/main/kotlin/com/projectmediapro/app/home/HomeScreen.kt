@@ -812,7 +812,7 @@ fun HomeScreen(
 
     if (showCreateDialog) {
         var draftTitle by rememberSaveable { mutableStateOf("") }
-        var draftAspect by rememberSaveable { mutableStateOf(CanvasAspect.RATIO_16_9) }
+        var draftAspect by rememberSaveable { mutableStateOf(CanvasAspect.ORIGINAL) }
         var draftCustomW by rememberSaveable { mutableStateOf("16") }
         var draftCustomH by rememberSaveable { mutableStateOf("9") }
 

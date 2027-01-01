@@ -631,7 +631,9 @@ private fun buildVisibleHitBoxes(
         val target = CanvasTransformTarget.OverlayClip(overlay.id)
         val ov = liveOverride?.takeIf { it.target == target }
         val localOffsetMs = (playheadMs - start).coerceIn(0L, dur.coerceAtLeast(1L))
-        val resolved = if (overlay.isFxLayer) {
+        val hasDynamicTransform = !overlay.isFxLayer &&
+            (overlay.keyframes.isNotEmpty() || overlay.animation != null || overlay.parentLink != null)
+        val resolved = if (!hasDynamicTransform) {
             null
         } else {
             val baseResolved = KeyframeInterpolator.evaluateAtTime(

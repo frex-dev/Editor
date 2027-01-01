@@ -202,20 +202,25 @@ fun EditorPreviewStage(
     // player and the first frame renders again instead of a dead black surface.
     val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
     val videoSize = activeVideoPlayer.videoSize
-    val firstMainStillAspect = remember(project.tracks, loaded.clipFilePaths) {
-        val firstMain = project.videoClips().firstOrNull()
-        if (firstMain != null && firstMain.isStillImage) {
-            val path = loaded.clipFilePaths[firstMain.id]
-            if (!path.isNullOrBlank()) resolveOverlayImageAspect(path).coerceIn(0.25f, 3.2f) else null
+    val firstMainClipAspect = remember(project.tracks, loaded.clipFilePaths) {
+        val firstMain = project.videoClips().firstOrNull() ?: return@remember null
+        val path = loaded.clipFilePaths[firstMain.id]
+        if (path.isNullOrBlank()) return@remember null
+        if (firstMain.isStillImage) {
+            resolveOverlayImageAspect(path).coerceIn(0.25f, 3.2f)
         } else {
-            null
+            resolveVideoFileAspect(path)
         }
     }
     val originalRatio = observedVideoRatio ?: if (videoSize.width > 0 && videoSize.height > 0) {
-        val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
-        if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(0.25f, 3.2f) else (firstMainStillAspect ?: (16f / 9f))
+        val rot = ((videoSize.unappliedRotationDegrees % 360) + 360) % 360
+        val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+        val dispW = if (rot == 90 || rot == 270) videoSize.height.toFloat() else videoSize.width.toFloat() * par
+        val dispH = if (rot == 90 || rot == 270) videoSize.width.toFloat() * par else videoSize.height.toFloat()
+        val ratio = if (dispH > 0f) dispW / dispH else 0f
+        if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(0.25f, 3.2f) else (firstMainClipAspect ?: (16f / 9f))
     } else {
-        firstMainStillAspect ?: (16f / 9f)
+        firstMainClipAspect ?: (16f / 9f)
     }
     val canvasRatio = when (project.canvasAspect) {
         CanvasAspect.ORIGINAL -> originalRatio
@@ -258,8 +263,11 @@ fun EditorPreviewStage(
             .fillMaxSize()
             .background(if (compactLandscape) EditorStudioTokens.PreviewVoid else MaterialTheme.colorScheme.background),
     ) {
+        LaunchedEffect(canvasRatio) {
+            engine.setStageAspectRatio(canvasRatio)
+        }
         // Video Canvas Area
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -269,11 +277,19 @@ fun EditorPreviewStage(
                 ),
             contentAlignment = Alignment.Center,
         ) {
+            val availW = this.maxWidth
+            val availH = this.maxHeight
+            val availRatio = if (availH > 0.dp) (availW / availH) else (16f / 9f)
+            val fittedW = if (canvasRatio >= availRatio) availW else (availH * canvasRatio)
+            val fittedH = if (canvasRatio >= availRatio) (availW / canvasRatio) else availH
+            val stageDensity = LocalDensity.current
+            val stageWidthPx = with(stageDensity) { fittedW.toPx() }.coerceAtLeast(1f)
+            val stageHeightPx = with(stageDensity) { fittedH.toPx() }.coerceAtLeast(1f)
             val frameShape = if (compactLandscape) RoundedCornerShape(2.dp) else RoundedCornerShape(8.dp)
             var stageWindowRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
-                    .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
+                    .size(width = fittedW, height = fittedH)
                     .onGloballyPositioned { coords ->
                         val pos = coords.positionInWindow()
                         val w = coords.size.width
@@ -296,8 +312,6 @@ fun EditorPreviewStage(
                         }
                     }
             ) {
-                val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                 var liveOverride by remember { mutableStateOf<CanvasLiveOverride?>(null) }
                 var activeSnap by remember { mutableStateOf<SnapGuideResult?>(null) }
                 var livePanZoomOverride by remember { mutableStateOf<Pair<String, PanZoomConfig>?>(null) }
@@ -406,8 +420,8 @@ fun EditorPreviewStage(
                     loaded = loaded,
                     engine = engine,
                     playheadFlow = playheadFlow,
-                    stageMaxWidth = this@BoxWithConstraints.maxWidth,
-                    stageMaxHeight = this@BoxWithConstraints.maxHeight,
+                    stageMaxWidth = fittedW,
+                    stageMaxHeight = fittedH,
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
                     liveOverride = externalLiveOverride ?: liveOverride,
@@ -2509,4 +2523,35 @@ private fun PreviewEyedropperOverlay(
             )
         }
     }
+}
+
+private val videoFileAspectCache = android.util.LruCache<String, Float>(32)
+
+private fun resolveVideoFileAspect(filePath: String?): Float? {
+    if (filePath.isNullOrBlank() || filePath.startsWith("content://", ignoreCase = true)) return null
+    val cached = synchronized(videoFileAspectCache) {
+        videoFileAspectCache.get(filePath)
+    }
+    if (cached != null) return cached
+    val ratio = runCatching {
+        val mmr = android.media.MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(filePath)
+            val w = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = ((mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0) % 360 + 360) % 360
+            if (w <= 0 || h <= 0) return@runCatching null
+            val dispW = if (rot == 90 || rot == 270) h.toFloat() else w.toFloat()
+            val dispH = if (rot == 90 || rot == 270) w.toFloat() else h.toFloat()
+            (dispW / dispH).coerceIn(0.25f, 3.2f)
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }.getOrNull()
+    if (ratio != null) {
+        synchronized(videoFileAspectCache) {
+            videoFileAspectCache.put(filePath, ratio)
+        }
+    }
+    return ratio
 }

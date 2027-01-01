@@ -105,7 +105,9 @@ object TimelineSanitizer {
     }
 
     fun effectiveDurationMs(clip: Clip): Long {
-        if (clip.isStillImage) return clip.durationMs.coerceAtLeast(0L)
+        if (clip.isStillImage || clip.isFxLayer || clip.isMorphShape || clip.isBrushStroke || (!clip.isVideo && !clip.textContent.isNullOrEmpty())) {
+            return clip.durationMs.coerceAtLeast(0L)
+        }
         if (clip.loopEnabled && clip.durationMs >= MIN_CLIP_DURATION_MS) return clip.durationMs
         val sourceSpanMs = effectiveSourceSpanMs(clip)
         return SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, clip.playbackSpeed, clip.speedRamp)

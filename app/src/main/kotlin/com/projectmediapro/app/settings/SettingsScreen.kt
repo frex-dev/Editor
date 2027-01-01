@@ -23,7 +23,16 @@ import android.content.Intent
 import android.net.Uri
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.font.FontFamily
+import com.projectmediapro.app.diagnostics.FloraAppLogger
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
@@ -429,6 +438,7 @@ fun SettingsScreen(
 
     val uiPrefsContext = LocalContext.current
     var showUiCustomizationDialog by rememberSaveable { mutableStateOf(false) }
+    var showLogsDialog by rememberSaveable { mutableStateOf(false) }
     val uiConfig = StudioUiPreferences.config
 
     Scaffold(
@@ -942,7 +952,25 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Debug QA Lab (debug builds only)
+            // 6. Diagnostic Logs (always available)
+            SettingsSectionCard(title = "Diagnostics & Logs") {
+                Text(
+                    text = "Automatically captures crashes, UI freezes, and playback errors locally on your device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showLogsDialog = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Description, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Logs")
+                }
+            }
+
+            // 7. Debug QA Lab (debug builds only)
             if (onOpenQaLab != null) {
                 SettingsSectionCard(title = "Developer Tools") {
                     Button(
@@ -970,6 +998,13 @@ fun SettingsScreen(
             uiConfig = uiConfig,
             onSelectThemePreference = { onEvent(SettingsEvent.SelectThemePreference(it)) },
             onDismiss = { showUiCustomizationDialog = false },
+        )
+    }
+
+    if (showLogsDialog) {
+        DiagnosticLogsDialog(
+            context = uiPrefsContext,
+            onDismiss = { showLogsDialog = false },
         )
     }
 }
@@ -1303,5 +1338,119 @@ private fun UiSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun DiagnosticLogsDialog(
+    context: Context,
+    onDismiss: () -> Unit,
+) {
+    var logText by remember { mutableStateOf(FloraAppLogger.readLogs(context)) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.84f),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Diagnostic Logs",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("Close")
+                    }
+                }
+
+                statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = logText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Flora Diagnostic Logs", logText))
+                            statusMessage = "Copied logs to clipboard."
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            val res = FloraAppLogger.exportLogsToDownloads(context)
+                            statusMessage = res.fold(
+                                onSuccess = { path -> "Saved to $path" },
+                                onFailure = { err -> "Export failed: ${err.message}" },
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Save .txt", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            FloraAppLogger.clearLogs(context)
+                            logText = FloraAppLogger.readLogs(context)
+                            statusMessage = "Logs cleared."
+                        },
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
     }
 }

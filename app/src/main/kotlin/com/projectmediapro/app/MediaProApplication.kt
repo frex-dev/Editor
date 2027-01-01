@@ -3,6 +3,7 @@ package com.projectmediapro.app
 import android.app.Application
 import com.projectmediapro.app.data.OrphanedTempFileCleaner
 import com.projectmediapro.app.di.AppContainer
+import com.projectmediapro.app.diagnostics.FloraAppLogger
 import com.projectmediapro.app.export.ExportForegroundService
 import com.projectmediapro.app.qa.QaCrashBlackBox
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ class MediaProApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        FloraAppLogger.install(this)
         if (BuildConfig.DEBUG) {
             QaCrashBlackBox.install(applicationContext, BuildConfig.VERSION_NAME)
         }

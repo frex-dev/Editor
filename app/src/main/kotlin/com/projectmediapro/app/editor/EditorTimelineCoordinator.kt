@@ -595,7 +595,11 @@ class EditorTimelineCoordinator(
                 TrackType.AUDIO -> AudioTrackEngine.updateTiming(project, clipId, startTimeMs, durationMs)
                 TrackType.VIDEO -> project
             }
-            updated.takeIf { it != project }
+            if (updated == project) {
+                null
+            } else {
+                updated.copy(durationMs = TimelineSanitizer.latestClipEndMs(updated.tracks))
+            }
         }
     }
 
