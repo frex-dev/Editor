@@ -69,15 +69,15 @@ internal fun resolveClipSelection(
         }
         val oldLocation = previousProject.findClipLocation(previousSelectedId)
         if (oldLocation != null) {
-            val sameTrackNewClips = when (oldLocation.trackType) {
-                TrackType.VIDEO -> newVideos
-                TrackType.AUDIO -> newAudios
-                TrackType.OVERLAY -> newOverlays
-                TrackType.TEXT -> newTexts
+            // Deleting an overlay/FX, text, or audio layer clears selection instead of
+            // auto-selecting the main media layer.
+            if (oldLocation.trackType != TrackType.VIDEO) {
+                return null
             }
-            if (sameTrackNewClips.isNotEmpty()) {
-                return sameTrackNewClips[oldLocation.indexInTrack.coerceAtMost(sameTrackNewClips.lastIndex)].id
+            if (newVideos.isNotEmpty()) {
+                return newVideos[oldLocation.indexInTrack.coerceAtMost(newVideos.lastIndex)].id
             }
+            return null
         }
     }
     return newVideos.firstOrNull()?.id

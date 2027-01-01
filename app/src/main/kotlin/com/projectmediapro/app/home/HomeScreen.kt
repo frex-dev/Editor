@@ -138,7 +138,7 @@ sealed interface HomeEffect {
 sealed interface HomeEvent {
     data class CreateProject(
         val title: String,
-        val canvasAspect: CanvasAspect = CanvasAspect.RATIO_16_9,
+        val canvasAspect: CanvasAspect = CanvasAspect.ORIGINAL,
         val customAspectWidth: Int = 16,
         val customAspectHeight: Int = 9,
         val exportQuality: ExportQuality = ExportQuality.FULL_HD_1080P,

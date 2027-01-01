@@ -27,6 +27,7 @@ import kotlin.math.sin
 class LiveColorGradeGlEffect(
     private val beatFxProvider: ((presentationTimeUs: Long) -> BeatFxSnapshot)? = null,
     private val paramsProvider: ((presentationTimeUs: Long) -> ColorGradeParams)? = null,
+    private val onFrameSizeConfigured: ((width: Int, height: Int) -> Unit)? = null,
 ) : GlEffect {
 
 
@@ -76,6 +77,9 @@ class LiveColorGradeGlEffect(
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             texelW = 1f / inputWidth.coerceAtLeast(1).toFloat()
             texelH = 1f / inputHeight.coerceAtLeast(1).toFloat()
+            if (inputWidth > 0 && inputHeight > 0) {
+                onFrameSizeConfigured?.invoke(inputWidth, inputHeight)
+            }
             return Size(inputWidth, inputHeight)
         }
 

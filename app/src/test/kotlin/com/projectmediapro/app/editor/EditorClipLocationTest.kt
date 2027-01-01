@@ -128,4 +128,12 @@ class EditorClipLocationTest {
         assertTrue(emptied.audioClips().isEmpty())
         assertNull(resolveClipSelection(project, "v1", emptied))
     }
+
+
+    @Test
+    fun `deleting a non-video layer clears selection instead of auto-selecting main media`() {
+        val project = mixedProject()
+        val removedAudio = AudioTrackEngine.removeClip(project, "a1")
+        assertNull(resolveClipSelection(project, "a1", removedAudio))
+    }
 }

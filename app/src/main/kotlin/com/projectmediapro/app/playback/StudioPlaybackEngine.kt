@@ -80,7 +80,16 @@ class StudioPlaybackEngine(
     private val morphCutEffect = MorphCutGlEffect(
         maxWorkingDimension = memoryBudget.maxWorkingDimension,
     )
-    private val gradeEffect = LiveColorGradeGlEffect()
+    private val gradeEffect = LiveColorGradeGlEffect(
+        onFrameSizeConfigured = { w, h ->
+            if (w > 0 && h > 0) {
+                val r = (w.toFloat() / h.toFloat()).coerceIn(0.25f, 3.2f)
+                handler.post {
+                    if (!released) reportObservedVideoRatio(r)
+                }
+            }
+        },
+    )
     private val cubeLutEffect = CubeLutGlEffect(appContext)
     private val depthBlurEffect = DepthBlurGlEffect(runSynchronously = false)
     private val faceBlurEffect = FaceBlurGlEffect()
@@ -148,10 +157,7 @@ class StudioPlaybackEngine(
                 val dispH = if (rot == 90 || rot == 270) videoSize.width.toFloat() * par else videoSize.height.toFloat()
                 val ratio = if (dispH > 0f) dispW / dispH else 0f
                 if (ratio.isFinite() && ratio > 0f) {
-                    _videoAspectRatio.value = ratio.coerceIn(0.25f, 3.2f)
-                    if (timeline.fxLayers.isNotEmpty()) {
-                        applyVideoAt(_playheadMs.value)
-                    }
+                    reportObservedVideoRatio(ratio)
                 }
             }
         }
@@ -300,6 +306,19 @@ class StudioPlaybackEngine(
     private var liveFxRegionOverrideClipId: String? = null
     private var liveFxRegionOverride: com.projectmediapro.core.model.FloraFxRegion? = null
 
+    /** Updates the observed decoded video aspect ratio (from ExoPlayer, TextureView, or GL frame configure). */
+    fun reportObservedVideoRatio(ratio: Float) {
+        if (!ratio.isFinite() || ratio <= 0f) return
+        val clamped = ratio.coerceIn(0.25f, 3.2f)
+        val prev = _videoAspectRatio.value
+        if (prev != null && kotlin.math.abs(prev - clamped) < 0.003f) return
+        _videoAspectRatio.value = clamped
+        if (timeline.fxLayers.isNotEmpty()) {
+            applyVideoAt(_playheadMs.value)
+            if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = true)
+        }
+    }
+
     /** Keeps the playback engine informed of the preview stage aspect ratio so FX regions map 1:1 into video UVs. */
     fun setStageAspectRatio(ratio: Float) {
         if (!ratio.isFinite() || ratio <= 0f) return
@@ -308,7 +327,7 @@ class StudioPlaybackEngine(
         stageAspectRatio = clamped
         if (timeline.fxLayers.isNotEmpty()) {
             applyVideoAt(_playheadMs.value)
-            if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = false)
+            if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = true)
         }
     }
 
@@ -352,7 +371,7 @@ class StudioPlaybackEngine(
         liveFxRegionOverrideClipId = clipId
         liveFxRegionOverride = region
         applyVideoAt(_playheadMs.value)
-        if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = false)
+        if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = true)
     }
 
     private fun resolveEffectiveVisualsAt(
@@ -402,17 +421,18 @@ class StudioPlaybackEngine(
         if (released || _isPlaying.value || videoPlayer.mediaItemCount <= 0) return
         val now = nowMs()
         val elapsed = now - lastPausedGradeRefreshMs
-        if (!forceImmediate && (elapsed < 33L || videoPlayer.isLoading)) {
+        val minIntervalMs = if (forceImmediate) 14L else 33L
+        if (elapsed < minIntervalMs || videoPlayer.isLoading) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, (34L - elapsed).coerceIn(16L, 36L))
+                handler.postDelayed(deferredPausedRedrawRunnable, (minIntervalMs - elapsed).coerceIn(12L, 34L))
             }
             return
         }
-        if (videoPlayer.isLoading || videoPlayer.playbackState != Player.STATE_READY) {
+        if (videoPlayer.playbackState != Player.STATE_READY) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, 32L)
+                handler.postDelayed(deferredPausedRedrawRunnable, 28L)
             }
             return
         }
@@ -420,10 +440,11 @@ class StudioPlaybackEngine(
         if (curIdx !in 0 until videoPlayer.mediaItemCount) return
         val curPos = videoPlayer.currentPosition.coerceAtLeast(0L)
         val dur = videoPlayer.duration.takeIf { it > 2L } ?: Long.MAX_VALUE
-        val nudgedPos = if (pausedRedrawToggle) {
-            (curPos + 1L).coerceAtMost(dur - 1L)
-        } else {
-            (curPos - 1L).coerceAtLeast(0L)
+        val nudgedPos = when {
+            curPos <= 1L -> if (curPos == 0L) 1L.coerceAtMost((dur - 1L).coerceAtLeast(1L)) else 0L
+            curPos >= dur - 1L -> (curPos - 1L).coerceAtLeast(0L)
+            pausedRedrawToggle -> (curPos + 1L).coerceAtMost(dur - 1L)
+            else -> (curPos - 1L).coerceAtLeast(0L)
         }
         if (nudgedPos == curPos) return
         pausedRedrawToggle = !pausedRedrawToggle
@@ -545,6 +566,21 @@ class StudioPlaybackEngine(
         checkReleased()
         val preserveMs = _playheadMs.value
         timeline = next
+        val ovClipId = liveFxRegionOverrideClipId
+        val ovRegion = liveFxRegionOverride
+        if (ovClipId != null) {
+            val persisted = next.fxLayers.firstOrNull { it.clipId == ovClipId }
+            val caughtUp = persisted == null || ovRegion == null || (
+                kotlin.math.abs(persisted.grade.fxRegionLeft - ovRegion.left) < 0.005f &&
+                    kotlin.math.abs(persisted.grade.fxRegionTop - ovRegion.top) < 0.005f &&
+                    kotlin.math.abs(persisted.grade.fxRegionRight - ovRegion.right) < 0.005f &&
+                    kotlin.math.abs(persisted.grade.fxRegionBottom - ovRegion.bottom) < 0.005f
+                )
+            if (caughtUp) {
+                liveFxRegionOverrideClipId = null
+                liveFxRegionOverride = null
+            }
+        }
         clock = PlaybackClock(next.videoSegments)
         morphCutSpans = clock.entries.map { e ->
             MorphCutClipSpan(

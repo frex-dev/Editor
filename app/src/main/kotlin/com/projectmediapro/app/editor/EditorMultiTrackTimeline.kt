@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -1040,9 +1041,9 @@ private fun TimelineTrackRow(
                         val showRightTrimHandle = isSelected && (canTrimVideo || canTrimTimed || (clip.isStillImage && onResizeStillClip != null))
                         val handleW = EditorStudioTokens.TrimHandleWidth
                         val minClipWidthDp = when {
-                            showLeftTrimHandle && showRightTrimHandle -> 56.dp
-                            showRightTrimHandle -> 38.dp
-                            else -> 22.dp
+                            showLeftTrimHandle && showRightTrimHandle -> 36.dp
+                            showRightTrimHandle -> 28.dp
+                            else -> 20.dp
                         }
                         val widthDp = ((durMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
                         val label = clip.textContent.takeIf { it.isNotBlank() }
@@ -1056,6 +1057,34 @@ private fun TimelineTrackRow(
                         var resizeDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
                         var activeTrimEdge by remember(clip.id) { mutableStateOf<TimelineTrimEdge?>(null) }
                         var trimDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                        var pendingCommitNonce by remember(clip.id) { mutableIntStateOf(0) }
+
+                        // Hold visual delta seamlessly until persisted clip state updates (eliminates snap-back on release)
+                        LaunchedEffect(baseStartMs, durMs, trimStartMs, trimEndMs) {
+                            if (pendingCommitNonce > 0) {
+                                isDragging = false
+                                dragDeltaPx = 0f
+                                dragDeltaYPx = 0f
+                                isResizingStill = false
+                                resizeDeltaPx = 0f
+                                activeTrimEdge = null
+                                trimDeltaPx = 0f
+                                pendingCommitNonce = 0
+                            }
+                        }
+                        LaunchedEffect(pendingCommitNonce) {
+                            if (pendingCommitNonce > 0) {
+                                kotlinx.coroutines.delay(450L)
+                                isDragging = false
+                                dragDeltaPx = 0f
+                                dragDeltaYPx = 0f
+                                isResizingStill = false
+                                resizeDeltaPx = 0f
+                                activeTrimEdge = null
+                                trimDeltaPx = 0f
+                                pendingCommitNonce = 0
+                            }
+                        }
 
                         val latestClip by rememberUpdatedState(clip)
                         val latestBaseStartMs by rememberUpdatedState(baseStartMs)
@@ -1200,14 +1229,13 @@ private fun TimelineTrackRow(
                                             if (!isDragging) return@detectDragGesturesAfterLongPress
                                             val totalPx = dragDeltaPx
                                             val totalYPx = dragDeltaYPx
-                                            isDragging = false
-                                            dragDeltaPx = 0f
                                             dragDeltaYPx = 0f
                                             val zThresholdPx = with(density) { 24.dp.toPx() }
                                             if (latestReorderLayerZ != null && abs(totalYPx) >= zThresholdPx) {
                                                 val zDelta = if (totalYPx < 0f) 1 else -1
                                                 latestReorderLayerZ?.invoke(clip.id, zDelta)
                                             }
+                                            var committedMove = false
                                             if (isFreeTimedLane) {
                                                 val deltaMs = (totalPx / latestPxPerMs).toLong()
                                                 val maxEnd = latestMaxTimedEndMs
@@ -1218,6 +1246,8 @@ private fun TimelineTrackRow(
                                                 }
                                                 val newStartMs = (latestBaseStartMs + deltaMs).coerceIn(0L, maxStart)
                                                 if (newStartMs != latestBaseStartMs) {
+                                                    committedMove = true
+                                                    pendingCommitNonce += 1
                                                     latestMoveTimed?.invoke(clip.id, newStartMs, latestDurMs)
                                                 }
                                             } else {
@@ -1228,6 +1258,10 @@ private fun TimelineTrackRow(
                                                 } else if (totalPx >= thresholdPx) {
                                                     latestReorderVideo?.invoke(clip.id, 1)
                                                 }
+                                            }
+                                            if (!committedMove) {
+                                                isDragging = false
+                                                dragDeltaPx = 0f
                                             }
                                         },
                                         onDragCancel = {
@@ -1388,7 +1422,7 @@ private fun TimelineTrackRow(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)
-                                        .width(handleW + 6.dp)
+                                        .width(handleW + 10.dp)
                                         .fillMaxHeight()
                                         .onGloballyPositioned { leftHandleCoords = it }
                                         .pointerInput(clip.id, TimelineTrimEdge.LEFT) {
@@ -1397,6 +1431,7 @@ private fun TimelineTrackRow(
                                                 down.consume()
                                                 val startWinX = leftHandleCoords?.localToWindow(down.position)?.x ?: down.position.x
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                pendingCommitNonce = 0
                                                 activeTrimEdge = TimelineTrimEdge.LEFT
                                                 trimDeltaPx = 0f
                                                 var lastDelta = 0f
@@ -1410,9 +1445,8 @@ private fun TimelineTrackRow(
                                                     trimDeltaPx = lastDelta
                                                 }
                                                 val deltaMs = (lastDelta / latestPxPerMs).toLong()
-                                                activeTrimEdge = null
-                                                trimDeltaPx = 0f
-                                                if (deltaMs != 0L) {
+                                                if (deltaMs != 0L && (canTrimVideo || canTrimTimed)) {
+                                                    pendingCommitNonce += 1
                                                     if (canTrimVideo) {
                                                         val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
                                                             clip = latestClip,
@@ -1430,6 +1464,9 @@ private fun TimelineTrackRow(
                                                         )
                                                         latestMoveTimed?.invoke(latestClip.id, ns, nd)
                                                     }
+                                                } else {
+                                                    activeTrimEdge = null
+                                                    trimDeltaPx = 0f
                                                 }
                                             }
                                         },
@@ -1447,8 +1484,8 @@ private fun TimelineTrackRow(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .width(2.5.dp)
-                                                .height(14.dp)
+                                                .width(1.8.dp)
+                                                .height(12.dp)
                                                 .clip(RoundedCornerShape(2.dp))
                                                 .background(EditorStudioTokens.SelectionGoldDark),
                                         )
@@ -1462,7 +1499,7 @@ private fun TimelineTrackRow(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(handleW + 6.dp)
+                                        .width(handleW + 10.dp)
                                         .fillMaxHeight()
                                         .onGloballyPositioned { rightHandleCoords = it }
                                         .pointerInput(clip.id, TimelineTrimEdge.RIGHT) {
@@ -1471,6 +1508,7 @@ private fun TimelineTrackRow(
                                                 down.consume()
                                                 val startWinX = rightHandleCoords?.localToWindow(down.position)?.x ?: down.position.x
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                pendingCommitNonce = 0
                                                 activeTrimEdge = TimelineTrimEdge.RIGHT
                                                 trimDeltaPx = 0f
                                                 var lastDelta = 0f
@@ -1484,9 +1522,8 @@ private fun TimelineTrackRow(
                                                     trimDeltaPx = lastDelta
                                                 }
                                                 val deltaMs = (lastDelta / latestPxPerMs).toLong()
-                                                activeTrimEdge = null
-                                                trimDeltaPx = 0f
-                                                if (deltaMs != 0L) {
+                                                if (deltaMs != 0L && (canTrimVideo || canTrimTimed)) {
+                                                    pendingCommitNonce += 1
                                                     if (canTrimVideo) {
                                                         val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
                                                             clip = latestClip,
@@ -1504,6 +1541,9 @@ private fun TimelineTrackRow(
                                                         )
                                                         latestMoveTimed?.invoke(latestClip.id, ns, nd)
                                                     }
+                                                } else {
+                                                    activeTrimEdge = null
+                                                    trimDeltaPx = 0f
                                                 }
                                             }
                                         },
@@ -1521,8 +1561,8 @@ private fun TimelineTrackRow(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .width(2.5.dp)
-                                                .height(14.dp)
+                                                .width(1.8.dp)
+                                                .height(12.dp)
                                                 .clip(RoundedCornerShape(2.dp))
                                                 .background(EditorStudioTokens.SelectionGoldDark),
                                         )
@@ -1536,12 +1576,8 @@ private fun TimelineTrackRow(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(handleW + 6.dp)
+                                        .width(handleW + 10.dp)
                                         .fillMaxHeight()
-                                        .background(
-                                            EditorStudioTokens.SelectionGold,
-                                            RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
-                                        )
                                         .onGloballyPositioned { stillHandleCoords = it }
                                         .pointerInput(clip.id) {
                                             awaitEachGesture {
@@ -1549,6 +1585,7 @@ private fun TimelineTrackRow(
                                                 down.consume()
                                                 val startWinX = stillHandleCoords?.localToWindow(down.position)?.x ?: down.position.x
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                pendingCommitNonce = 0
                                                 isResizingStill = true
                                                 resizeDeltaPx = 0f
                                                 var lastDelta = 0f
@@ -1567,22 +1604,35 @@ private fun TimelineTrackRow(
                                                     TimelineSanitizer.MIN_CLIP_DURATION_MS,
                                                     maxStill,
                                                 )
-                                                isResizingStill = false
-                                                resizeDeltaPx = 0f
                                                 if (targetMs != latestDurMs) {
+                                                    pendingCommitNonce += 1
                                                     latestResizeStill?.invoke(clip.id, targetMs)
+                                                } else {
+                                                    isResizingStill = false
+                                                    resizeDeltaPx = 0f
                                                 }
                                             }
                                         },
-                                    contentAlignment = Alignment.Center,
+                                    contentAlignment = Alignment.CenterEnd,
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(2.5.dp)
-                                            .height(14.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(EditorStudioTokens.SelectionGoldDark),
-                                    )
+                                            .width(handleW)
+                                            .fillMaxHeight()
+                                            .background(
+                                                EditorStudioTokens.SelectionGold,
+                                                RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(1.8.dp)
+                                                .height(12.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(EditorStudioTokens.SelectionGoldDark),
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -65,9 +65,9 @@ enum class StudioControlDensity(
     val trimHandleDp: Dp,
     val topBarDp: Dp,
 ) {
-    COMPACT("Compact Pro", 20.dp, 34.dp),
-    STANDARD("Standard", 24.dp, 38.dp),
-    COMFORTABLE("Comfortable", 28.dp, 42.dp),
+    COMPACT("Compact Pro", 10.dp, 34.dp),
+    STANDARD("Standard", 12.dp, 38.dp),
+    COMFORTABLE("Comfortable", 14.dp, 42.dp),
 }
 
 enum class StudioRadialStyle(val label: String) {

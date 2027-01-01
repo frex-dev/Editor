@@ -200,6 +200,7 @@ fun EditorPreviewStage(
     // effects set changes (Media3 1.4.1 cannot change effects on an already-prepared player).
     // Collecting the flow recomposes the stage so the preview TextureView rebinds to the fresh
     // player and the first frame renders again instead of a dead black surface.
+    val stageContext = androidx.compose.ui.platform.LocalContext.current
     val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
     val videoSize = activeVideoPlayer.videoSize
     val firstMainClipAspect = remember(project.tracks, loaded.clipFilePaths) {
@@ -209,7 +210,7 @@ fun EditorPreviewStage(
         if (firstMain.isStillImage) {
             resolveOverlayImageAspect(path).coerceIn(0.25f, 3.2f)
         } else {
-            resolveVideoFileAspect(path)
+            resolveVideoFileAspect(stageContext, path)
         }
     }
     val originalRatio = observedVideoRatio ?: if (videoSize.width > 0 && videoSize.height > 0) {
@@ -263,8 +264,12 @@ fun EditorPreviewStage(
             .fillMaxSize()
             .background(if (compactLandscape) EditorStudioTokens.PreviewVoid else MaterialTheme.colorScheme.background),
     ) {
-        LaunchedEffect(canvasRatio) {
+        LaunchedEffect(canvasRatio, observedVideoRatio, firstMainClipAspect, project.canvasAspect) {
             engine.setStageAspectRatio(canvasRatio)
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
+                "Canvas",
+                "aspect=${project.canvasAspect} observedVideo=$observedVideoRatio firstClip=$firstMainClipAspect canvasRatio=$canvasRatio",
+            )
         }
         // Video Canvas Area
         BoxWithConstraints(
@@ -319,6 +324,7 @@ fun EditorPreviewStage(
                     liveOverride = null
                     activeSnap = null
                     livePanZoomOverride = null
+                    engine.updateLiveFxRegion(null, null)
                 }
                 LaunchedEffect(panZoomEditClipId) {
                     if (panZoomEditClipId == null || livePanZoomOverride?.first != panZoomEditClipId) {
@@ -340,34 +346,53 @@ fun EditorPreviewStage(
                     }
                 }
                 LaunchedEffect(project, loaded.captionDocument) {
-                    if (liveOverride != null) {
+                    val ov = liveOverride ?: return@LaunchedEffect
+                    val matched = when (val t = ov.target) {
+                        is CanvasTransformTarget.OverlayClip -> {
+                            val persisted = project.overlayClips().firstOrNull { it.id == t.clipId }
+                            persisted == null || (
+                                kotlin.math.abs(persisted.overlayCenterX - ov.centerX) < 0.004f &&
+                                    kotlin.math.abs(persisted.overlayCenterY - ov.centerY) < 0.004f &&
+                                    kotlin.math.abs(persisted.overlayWidthFraction - ov.sizeValue) < 0.004f &&
+                                    (ov.heightFraction <= 0.001f || kotlin.math.abs(persisted.overlayHeightFraction - ov.heightFraction) < 0.004f)
+                                )
+                        }
+                        is CanvasTransformTarget.TextClip -> {
+                            val persisted = project.textClips().firstOrNull { it.id == t.clipId }
+                            persisted == null || (
+                                kotlin.math.abs(persisted.overlayCenterX - ov.centerX) < 0.004f &&
+                                    kotlin.math.abs(persisted.overlayCenterY - ov.centerY) < 0.004f &&
+                                    kotlin.math.abs(persisted.overlayWidthFraction - ov.sizeValue) < 0.004f
+                                )
+                        }
+                        else -> true
+                    }
+                    if (matched) {
                         liveOverride = null
                     }
                 }
-                val activeCanvasOverride = externalLiveOverride ?: liveOverride
-                LaunchedEffect(activeCanvasOverride, project) {
-                    val ov = activeCanvasOverride
-                    val target = ov?.target as? CanvasTransformTarget.OverlayClip
-                    val fxClip = target?.let { t -> project.overlayClips().firstOrNull { it.id == t.clipId && it.isFxLayer } }
-                    if (ov != null && fxClip != null) {
-                        val w = ov.sizeValue.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
-                        val h = if (ov.heightFraction > 0.001f) {
-                            ov.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
-                        } else if (fxClip.overlayHeightFraction > 0.001f) {
-                            fxClip.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
-                        } else {
-                            w
-                        }
-                        val region = com.projectmediapro.core.model.FloraFxRegion(
-                            left = (ov.centerX - w * 0.5f).coerceIn(0f, 1f),
-                            top = (ov.centerY - h * 0.5f).coerceIn(0f, 1f),
-                            right = (ov.centerX + w * 0.5f).coerceIn(0f, 1f),
-                            bottom = (ov.centerY + h * 0.5f).coerceIn(0f, 1f),
-                        )
-                        engine.updateLiveFxRegion(fxClip.id, region)
+                // Mirror Transform-panel slider drafts (externalLiveOverride) directly to the live FX shader.
+                // Direct-manipulation drags already stream via CanvasDirectManipulationOverlay, and
+                // StudioPlaybackEngine.submitTimeline clears the override atomically once persisted.
+                LaunchedEffect(externalLiveOverride, project) {
+                    val ov = externalLiveOverride ?: return@LaunchedEffect
+                    val target = ov.target as? CanvasTransformTarget.OverlayClip ?: return@LaunchedEffect
+                    val fxClip = project.overlayClips().firstOrNull { it.id == target.clipId && it.isFxLayer } ?: return@LaunchedEffect
+                    val w = ov.sizeValue.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                    val h = if (ov.heightFraction > 0.001f) {
+                        ov.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                    } else if (fxClip.overlayHeightFraction > 0.001f) {
+                        fxClip.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
                     } else {
-                        engine.updateLiveFxRegion(null, null)
+                        w
                     }
+                    val region = com.projectmediapro.core.model.FloraFxRegion(
+                        left = (ov.centerX - w * 0.5f).coerceIn(0f, 1f),
+                        top = (ov.centerY - h * 0.5f).coerceIn(0f, 1f),
+                        right = (ov.centerX + w * 0.5f).coerceIn(0f, 1f),
+                        bottom = (ov.centerY + h * 0.5f).coerceIn(0f, 1f),
+                    )
+                    engine.updateLiveFxRegion(fxClip.id, region)
                 }
 
                 // Clipped media & overlay canvas container; manipulation borders sit outside so they extend smoothly beyond canvas edges
@@ -395,6 +420,8 @@ fun EditorPreviewStage(
                 ) {
                     MainVideoTextureSurface(
                         player = activeVideoPlayer,
+                        fillContainer = project.canvasAspect == CanvasAspect.ORIGINAL,
+                        onObservedVideoRatio = { r -> engine.reportObservedVideoRatio(r) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1394,6 +1421,8 @@ private fun MainVideoTransformLayer(
 @Composable
 private fun MainVideoTextureSurface(
     player: ExoPlayer,
+    fillContainer: Boolean = false,
+    onObservedVideoRatio: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     // Key on `player` so every swapVideoPlayer() creates a brand-new TextureView + SurfaceTexture.
@@ -1402,54 +1431,66 @@ private fun MainVideoTextureSurface(
     key(player) {
         val textureRef = remember { arrayOfNulls<TextureView>(1) }
         val videoSizeRef = remember { floatArrayOf(0f, 0f) }
+        val fillContainerState = rememberUpdatedState(fillContainer)
+        val onRatioState = rememberUpdatedState(onObservedVideoRatio)
 
         val applyFitTransform = remember {
             { tv: TextureView ->
-                val vw = videoSizeRef[0]
-                val vh = videoSizeRef[1]
                 val tw = tv.width.toFloat()
                 val th = tv.height.toFloat()
-                if (vw > 0f && vh > 0f && tw > 0f && th > 0f) {
-                    val videoRatio = vw / vh
-                    val viewRatio = tw / th
-                    val scaleX: Float
-                    val scaleY: Float
-                    if (kotlin.math.abs(videoRatio - viewRatio) / viewRatio < 0.015f) {
-                        // Within 1.5% of container aspect: snap to exact edge-to-edge fill to prevent hairline black strips
-                        scaleX = 1f
-                        scaleY = 1f
-                    } else if (videoRatio > viewRatio) {
-                        // Video wider than container -> fit width, letterbox top/bottom
-                        scaleX = 1f
-                        scaleY = viewRatio / videoRatio
-                    } else {
-                        // Video taller than container -> fit height, pillarbox left/right
-                        scaleX = videoRatio / viewRatio
-                        scaleY = 1f
+                if (fillContainerState.value) {
+                    // Auto Canvas already sizes the stage Box to the video's exact aspect ratio:
+                    // keep identity matrix so TextureView fills edge-to-edge with zero black bars.
+                    tv.setTransform(Matrix())
+                } else {
+                    val vw = videoSizeRef[0]
+                    val vh = videoSizeRef[1]
+                    if (vw > 0f && vh > 0f && tw > 0f && th > 0f) {
+                        val videoRatio = vw / vh
+                        val viewRatio = tw / th
+                        val scaleX: Float
+                        val scaleY: Float
+                        if (kotlin.math.abs(videoRatio - viewRatio) / viewRatio < 0.02f) {
+                            scaleX = 1f
+                            scaleY = 1f
+                        } else if (videoRatio > viewRatio) {
+                            scaleX = 1f
+                            scaleY = viewRatio / videoRatio
+                        } else {
+                            scaleX = videoRatio / viewRatio
+                            scaleY = 1f
+                        }
+                        val matrix = Matrix().apply {
+                            setScale(scaleX, scaleY, tw * 0.5f, th * 0.5f)
+                        }
+                        tv.setTransform(matrix)
                     }
-                    val matrix = Matrix().apply {
-                        setScale(scaleX, scaleY, tw * 0.5f, th * 0.5f)
-                    }
-                    tv.setTransform(matrix)
                 }
             }
         }
 
         DisposableEffect(player) {
-            val initialSize = player.videoSize
-            if (initialSize.width > 0 && initialSize.height > 0) {
-                val par = if (initialSize.pixelWidthHeightRatio > 0f) initialSize.pixelWidthHeightRatio else 1f
-                videoSizeRef[0] = initialSize.width * par
-                videoSizeRef[1] = initialSize.height.toFloat()
+            fun recordSize(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val rot = ((videoSize.unappliedRotationDegrees % 360) + 360) % 360
+                    val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                    val dispW = if (rot == 90 || rot == 270) videoSize.height.toFloat() else videoSize.width.toFloat() * par
+                    val dispH = if (rot == 90 || rot == 270) videoSize.width.toFloat() * par else videoSize.height.toFloat()
+                    videoSizeRef[0] = dispW
+                    videoSizeRef[1] = dispH
+                    if (dispH > 0f) {
+                        val ratio = dispW / dispH
+                        if (ratio.isFinite() && ratio > 0f) {
+                            onRatioState.value?.invoke(ratio)
+                        }
+                    }
+                    textureRef[0]?.let(applyFitTransform)
+                }
             }
+            recordSize(player.videoSize)
             val listener = object : androidx.media3.common.Player.Listener {
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                    if (videoSize.width > 0 && videoSize.height > 0) {
-                        val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
-                        videoSizeRef[0] = videoSize.width * par
-                        videoSizeRef[1] = videoSize.height.toFloat()
-                        textureRef[0]?.let(applyFitTransform)
-                    }
+                    recordSize(videoSize)
                 }
             }
             player.addListener(listener)
@@ -2527,8 +2568,8 @@ private fun PreviewEyedropperOverlay(
 
 private val videoFileAspectCache = android.util.LruCache<String, Float>(32)
 
-private fun resolveVideoFileAspect(filePath: String?): Float? {
-    if (filePath.isNullOrBlank() || filePath.startsWith("content://", ignoreCase = true)) return null
+private fun resolveVideoFileAspect(context: android.content.Context, filePath: String?): Float? {
+    if (filePath.isNullOrBlank()) return null
     val cached = synchronized(videoFileAspectCache) {
         videoFileAspectCache.get(filePath)
     }
@@ -2536,7 +2577,11 @@ private fun resolveVideoFileAspect(filePath: String?): Float? {
     val ratio = runCatching {
         val mmr = android.media.MediaMetadataRetriever()
         try {
-            mmr.setDataSource(filePath)
+            if (filePath.startsWith("content://", ignoreCase = true)) {
+                mmr.setDataSource(context, android.net.Uri.parse(filePath))
+            } else {
+                mmr.setDataSource(filePath)
+            }
             val w = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             val h = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
             val rot = ((mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0) % 360 + 360) % 360
