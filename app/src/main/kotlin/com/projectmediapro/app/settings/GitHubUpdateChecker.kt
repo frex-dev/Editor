@@ -325,7 +325,7 @@ class GitHubUpdateChecker(
 
         val tagName = json.optString("tag_name").removePrefix("v").trim()
         val versionName = tagName.ifBlank { "1.0.0" }
-        val titleBuildNum = Regex("Build\s*#(\d+)", RegexOption.IGNORE_CASE)
+        val titleBuildNum = Regex("""Build\s*#(\d+)""", RegexOption.IGNORE_CASE)
             .find(json.optString("name"))
             ?.groupValues
             ?.getOrNull(1)
