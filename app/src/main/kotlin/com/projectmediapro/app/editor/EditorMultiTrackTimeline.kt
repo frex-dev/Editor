@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -146,7 +145,7 @@ fun EditorMultiTrackTimeline(
     val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
-    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp
+    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp + 240.dp
     val latestOnEvent by rememberUpdatedState(onEvent)
 
     val isProgrammaticScroll = remember { booleanArrayOf(false) }
@@ -1381,32 +1380,37 @@ private fun TimelineTrackRow(
                                 }
                             }
 
-                            // 5. Left Trim Handle (KineMaster golden bar)
+                            // 5. Left Trim Handle (window-coordinate tracking prevents self-cancelling layout feedback & scroll steal)
                             if (showLeftTrimHandle) {
+                                var leftHandleCoords by remember(clip.id) { mutableStateOf<LayoutCoordinates?>(null) }
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)
-                                        .width(handleW)
+                                        .width(handleW + 6.dp)
                                         .fillMaxHeight()
-                                        .background(
-                                            EditorStudioTokens.SelectionGold,
-                                            RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
-                                        )
+                                        .onGloballyPositioned { leftHandleCoords = it }
                                         .pointerInput(clip.id, TimelineTrimEdge.LEFT) {
-                                            detectHorizontalDragGestures(
-                                                onDragStart = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    activeTrimEdge = TimelineTrimEdge.LEFT
-                                                    trimDeltaPx = 0f
-                                                },
-                                                onHorizontalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    trimDeltaPx += dragAmount
-                                                },
-                                                onDragEnd = {
-                                                    val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
-                                                    activeTrimEdge = null
-                                                    trimDeltaPx = 0f
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                val startWinX = leftHandleCoords?.localToWindow(down.position)?.x ?: down.position.x
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activeTrimEdge = TimelineTrimEdge.LEFT
+                                                trimDeltaPx = 0f
+                                                var lastDelta = 0f
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val pt = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                                    if (pt == null || !pt.pressed) break
+                                                    pt.consume()
+                                                    val curWinX = leftHandleCoords?.localToWindow(pt.position)?.x ?: pt.position.x
+                                                    lastDelta = curWinX - startWinX
+                                                    trimDeltaPx = lastDelta
+                                                }
+                                                val deltaMs = (lastDelta / latestPxPerMs).toLong()
+                                                activeTrimEdge = null
+                                                trimDeltaPx = 0f
+                                                if (deltaMs != 0L) {
                                                     if (canTrimVideo) {
                                                         val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
                                                             clip = latestClip,
@@ -1424,51 +1428,63 @@ private fun TimelineTrackRow(
                                                         )
                                                         latestMoveTimed?.invoke(latestClip.id, ns, nd)
                                                     }
-                                                },
-                                                onDragCancel = {
-                                                    activeTrimEdge = null
-                                                    trimDeltaPx = 0f
-                                                },
-                                            )
+                                                }
+                                            }
                                         },
-                                    contentAlignment = Alignment.Center,
+                                    contentAlignment = Alignment.CenterStart,
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(2.5.dp)
-                                            .height(14.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(EditorStudioTokens.SelectionGoldDark),
-                                    )
+                                            .width(handleW)
+                                            .fillMaxHeight()
+                                            .background(
+                                                EditorStudioTokens.SelectionGold,
+                                                RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.5.dp)
+                                                .height(14.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(EditorStudioTokens.SelectionGoldDark),
+                                        )
+                                    }
                                 }
                             }
 
-                            // 6. Right Trim Handle
+                            // 6. Right Trim Handle (window-coordinate tracking enables smooth 1:1 pulling & loop extension)
                             if (showRightTrimHandle && !(clip.isStillImage && onResizeStillClip != null)) {
+                                var rightHandleCoords by remember(clip.id) { mutableStateOf<LayoutCoordinates?>(null) }
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(handleW)
+                                        .width(handleW + 6.dp)
                                         .fillMaxHeight()
-                                        .background(
-                                            EditorStudioTokens.SelectionGold,
-                                            RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
-                                        )
+                                        .onGloballyPositioned { rightHandleCoords = it }
                                         .pointerInput(clip.id, TimelineTrimEdge.RIGHT) {
-                                            detectHorizontalDragGestures(
-                                                onDragStart = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    activeTrimEdge = TimelineTrimEdge.RIGHT
-                                                    trimDeltaPx = 0f
-                                                },
-                                                onHorizontalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    trimDeltaPx += dragAmount
-                                                },
-                                                onDragEnd = {
-                                                    val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
-                                                    activeTrimEdge = null
-                                                    trimDeltaPx = 0f
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                val startWinX = rightHandleCoords?.localToWindow(down.position)?.x ?: down.position.x
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activeTrimEdge = TimelineTrimEdge.RIGHT
+                                                trimDeltaPx = 0f
+                                                var lastDelta = 0f
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val pt = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                                    if (pt == null || !pt.pressed) break
+                                                    pt.consume()
+                                                    val curWinX = rightHandleCoords?.localToWindow(pt.position)?.x ?: pt.position.x
+                                                    lastDelta = curWinX - startWinX
+                                                    trimDeltaPx = lastDelta
+                                                }
+                                                val deltaMs = (lastDelta / latestPxPerMs).toLong()
+                                                activeTrimEdge = null
+                                                trimDeltaPx = 0f
+                                                if (deltaMs != 0L) {
                                                     if (canTrimVideo) {
                                                         val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
                                                             clip = latestClip,
@@ -1486,64 +1502,75 @@ private fun TimelineTrackRow(
                                                         )
                                                         latestMoveTimed?.invoke(latestClip.id, ns, nd)
                                                     }
-                                                },
-                                                onDragCancel = {
-                                                    activeTrimEdge = null
-                                                    trimDeltaPx = 0f
-                                                },
-                                            )
+                                                }
+                                            }
                                         },
-                                    contentAlignment = Alignment.Center,
+                                    contentAlignment = Alignment.CenterEnd,
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(2.5.dp)
-                                            .height(14.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(EditorStudioTokens.SelectionGoldDark),
-                                    )
+                                            .width(handleW)
+                                            .fillMaxHeight()
+                                            .background(
+                                                EditorStudioTokens.SelectionGold,
+                                                RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.5.dp)
+                                                .height(14.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(EditorStudioTokens.SelectionGoldDark),
+                                        )
+                                    }
                                 }
                             }
 
-                            // 7. Still Image Duration Resize Handle
+                            // 7. Still Image Duration Resize Handle (window-coordinate tracking + loop-aware max duration)
                             if (isSelected && clip.isStillImage && onResizeStillClip != null) {
+                                var stillHandleCoords by remember(clip.id) { mutableStateOf<LayoutCoordinates?>(null) }
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .width(handleW + 4.dp)
+                                        .width(handleW + 6.dp)
                                         .fillMaxHeight()
                                         .background(
                                             EditorStudioTokens.SelectionGold,
                                             RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                                         )
+                                        .onGloballyPositioned { stillHandleCoords = it }
                                         .pointerInput(clip.id) {
-                                            detectHorizontalDragGestures(
-                                                onDragStart = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    isResizingStill = true
-                                                    resizeDeltaPx = 0f
-                                                },
-                                                onHorizontalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    resizeDeltaPx += dragAmount
-                                                },
-                                                onDragEnd = {
-                                                    val deltaMs = (resizeDeltaPx / latestPxPerMs).toLong()
-                                                    val targetMs = (latestDurMs + deltaMs).coerceIn(
-                                                        TimelineSanitizer.MIN_CLIP_DURATION_MS,
-                                                        TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS,
-                                                    )
-                                                    isResizingStill = false
-                                                    resizeDeltaPx = 0f
-                                                    if (targetMs != latestDurMs) {
-                                                        latestResizeStill?.invoke(clip.id, targetMs)
-                                                    }
-                                                },
-                                                onDragCancel = {
-                                                    isResizingStill = false
-                                                    resizeDeltaPx = 0f
-                                                },
-                                            )
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                val startWinX = stillHandleCoords?.localToWindow(down.position)?.x ?: down.position.x
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                isResizingStill = true
+                                                resizeDeltaPx = 0f
+                                                var lastDelta = 0f
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val pt = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                                    if (pt == null || !pt.pressed) break
+                                                    pt.consume()
+                                                    val curWinX = stillHandleCoords?.localToWindow(pt.position)?.x ?: pt.position.x
+                                                    lastDelta = curWinX - startWinX
+                                                    resizeDeltaPx = lastDelta
+                                                }
+                                                val deltaMs = (lastDelta / latestPxPerMs).toLong()
+                                                val maxStill = if (latestClip.loopEnabled) 3_600_000L else TimelineSanitizer.MAX_STILL_IMAGE_DURATION_MS
+                                                val targetMs = (latestDurMs + deltaMs).coerceIn(
+                                                    TimelineSanitizer.MIN_CLIP_DURATION_MS,
+                                                    maxStill,
+                                                )
+                                                isResizingStill = false
+                                                resizeDeltaPx = 0f
+                                                if (targetMs != latestDurMs) {
+                                                    latestResizeStill?.invoke(clip.id, targetMs)
+                                                }
+                                            }
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {

@@ -202,11 +202,20 @@ fun EditorPreviewStage(
     // player and the first frame renders again instead of a dead black surface.
     val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
     val videoSize = activeVideoPlayer.videoSize
+    val firstMainStillAspect = remember(project.tracks, loaded.clipFilePaths) {
+        val firstMain = project.videoClips().firstOrNull()
+        if (firstMain != null && firstMain.isStillImage) {
+            val path = loaded.clipFilePaths[firstMain.id]
+            if (!path.isNullOrBlank()) resolveOverlayImageAspect(path).coerceIn(0.25f, 3.2f) else null
+        } else {
+            null
+        }
+    }
     val originalRatio = observedVideoRatio ?: if (videoSize.width > 0 && videoSize.height > 0) {
         val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
-        if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(0.4f, 2.5f) else 16f / 9f
+        if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(0.25f, 3.2f) else (firstMainStillAspect ?: (16f / 9f))
     } else {
-        16f / 9f
+        firstMainStillAspect ?: (16f / 9f)
     }
     val canvasRatio = when (project.canvasAspect) {
         CanvasAspect.ORIGINAL -> originalRatio
@@ -314,6 +323,11 @@ fun EditorPreviewStage(
                                 livePanZoomOverride = null
                             }
                         }
+                    }
+                }
+                LaunchedEffect(project, loaded.captionDocument) {
+                    if (liveOverride != null) {
+                        liveOverride = null
                     }
                 }
                 val activeCanvasOverride = externalLiveOverride ?: liveOverride
@@ -698,13 +712,14 @@ private fun PreviewDynamicLayers(
                 }
                 val effCenterX = activeOverlayOverride?.centerX ?: resolved.centerX
                 val effCenterY = activeOverlayOverride?.centerY ?: resolved.centerY
+                val maxDim = if (overlay.isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
                 val effWidthFrac = (activeOverlayOverride?.sizeValue ?: overlay.overlayWidthFraction)
-                    .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                    .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
                 val effHeightFrac = when {
                     activeOverlayOverride != null && activeOverlayOverride.heightFraction > 0.001f ->
-                        activeOverlayOverride.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                        activeOverlayOverride.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
                     overlay.overlayHeightFraction > 0.001f ->
-                        overlay.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                        overlay.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
                     else -> 0f
                 }
                 val effRotation = activeOverlayOverride?.rotationDegrees ?: resolved.rotationDegrees
@@ -1385,7 +1400,11 @@ private fun MainVideoTextureSurface(
                     val viewRatio = tw / th
                     val scaleX: Float
                     val scaleY: Float
-                    if (videoRatio > viewRatio) {
+                    if (kotlin.math.abs(videoRatio - viewRatio) / viewRatio < 0.015f) {
+                        // Within 1.5% of container aspect: snap to exact edge-to-edge fill to prevent hairline black strips
+                        scaleX = 1f
+                        scaleY = 1f
+                    } else if (videoRatio > viewRatio) {
                         // Video wider than container -> fit width, letterbox top/bottom
                         scaleX = 1f
                         scaleY = viewRatio / videoRatio

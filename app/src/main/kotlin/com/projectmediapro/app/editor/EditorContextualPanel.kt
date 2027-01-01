@@ -104,7 +104,7 @@ object EditorContextualPanelPolicy {
         ToolbarSelectionKind.NONE -> emptyList()
         ToolbarSelectionKind.VIDEO -> listOf(
             "trim", "copy", "volume", "speed", "reverse",
-            "adjustments", "filters", "fx", "animate",
+            "adjustments", "filters", "animate",
             "pan_zoom", "crop", "transform", "mask", "loop",
             "extract_audio", "freeze", "silence", "replace",
             "snapshot", "beats", "delete",
@@ -318,7 +318,6 @@ fun EditorContextualPanel(
                     if (selected.trackType == TrackType.OVERLAY && clip.isFxLayer) {
                         add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRANSFORM })
                         add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
-                        add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
                         add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
                         add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
                         add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
@@ -404,9 +403,7 @@ fun EditorContextualPanel(
                         if (selected.trackType != TrackType.AUDIO) {
                             add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
                             add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
-                            if (selected.trackType == TrackType.VIDEO && !clip.isStillImage) {
-                                add(ContextualToolItem("fx", "FX Effects", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.FX })
-                            }
+
                             if (selected.trackType == TrackType.VIDEO) {
                                 add(ContextualToolItem("pan_zoom", "Pan & Zoom", Icons.Rounded.CropFree, EditorStudioTokens.SelectionGold, clip.hasActivePanZoom) { activeSubpage = ContextualSubpage.PAN_ZOOM })
                             }

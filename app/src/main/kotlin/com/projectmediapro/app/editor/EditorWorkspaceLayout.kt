@@ -1181,9 +1181,11 @@ private fun LeftToolbarLiveStereoMeter(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            val gap = 4.dp.toPx()
-            val barW = ((size.width - gap) / 2f).coerceAtLeast(4f)
-            val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            val gap = 3.dp.toPx()
+            val barW = ((size.width - gap) / 2f).coerceIn(3.dp.toPx(), 5.5.dp.toPx())
+            val pairW = barW * 2f + gap
+            val leftX = ((size.width - pairW) / 2f).coerceAtLeast(0f)
+            val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
             val trackBg = Color(0xFF151922)
             val fullGradient = Brush.verticalGradient(
                 colors = gradientColors,
@@ -1194,7 +1196,7 @@ private fun LeftToolbarLiveStereoMeter(
             // Left channel track + dancing gradient fill
             drawRoundRect(
                 color = trackBg,
-                topLeft = Offset(0f, 0f),
+                topLeft = Offset(leftX, 0f),
                 size = Size(barW, size.height),
                 cornerRadius = radius,
             )
@@ -1202,14 +1204,14 @@ private fun LeftToolbarLiveStereoMeter(
                 val leftH = (size.height * leftLevel).coerceIn(2f, size.height)
                 drawRoundRect(
                     brush = fullGradient,
-                    topLeft = Offset(0f, size.height - leftH),
+                    topLeft = Offset(leftX, size.height - leftH),
                     size = Size(barW, leftH),
                     cornerRadius = radius,
                 )
             }
 
             // Right channel track + real PCM level fill
-            val rightX = barW + gap
+            val rightX = leftX + barW + gap
             drawRoundRect(
                 color = trackBg,
                 topLeft = Offset(rightX, 0f),

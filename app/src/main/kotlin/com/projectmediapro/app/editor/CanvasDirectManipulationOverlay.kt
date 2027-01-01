@@ -31,6 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.model.Clip
+import com.projectmediapro.core.model.ClipAnimationEvaluator
+import com.projectmediapro.core.model.FaceTrackEvaluator
+import com.projectmediapro.core.model.FloraFxRegion
+import com.projectmediapro.core.model.KeyframeInterpolator
 import com.projectmediapro.core.model.NewsTemplateId
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
@@ -259,6 +263,27 @@ internal fun CanvasDirectManipulationOverlay(
                             }
                         }
 
+                        fun emitLiveOverride(ov: CanvasLiveOverride) {
+                            latestOnLiveOverride(ov)
+                            if (isActiveFxLayer && activeTarget is CanvasTransformTarget.OverlayClip) {
+                                val w = ov.sizeValue.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                                val h = when {
+                                    ov.heightFraction > 0.001f -> ov.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                                    initialExplicitHeight > 0.001f -> initialExplicitHeight.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                                    else -> w
+                                }
+                                engine.updateLiveFxRegion(
+                                    activeTarget.clipId,
+                                    FloraFxRegion(
+                                        left = (ov.centerX - w * 0.5f).coerceIn(0f, 1f),
+                                        top = (ov.centerY - h * 0.5f).coerceIn(0f, 1f),
+                                        right = (ov.centerX + w * 0.5f).coerceIn(0f, 1f),
+                                        bottom = (ov.centerY + h * 0.5f).coerceIn(0f, 1f),
+                                    ),
+                                )
+                            }
+                        }
+
                         fun updateSnapHaptics(snap: SnapGuideResult) {
                             val enteredV = snap.snappedVerticalLine != null && !wasSnappedV
                             val enteredH = snap.snappedHorizontalLine != null && !wasSnappedH
@@ -309,7 +334,7 @@ internal fun CanvasDirectManipulationOverlay(
                                     )
                                     currentOverride = nextOv
                                     hasMutated = true
-                                    latestOnLiveOverride(currentOverride)
+                                    emitLiveOverride(currentOverride)
                                     updateSnapHaptics(snap)
                                     event.changes.forEach { it.consume() }
                                 }
@@ -341,7 +366,7 @@ internal fun CanvasDirectManipulationOverlay(
                                                 isFxLayer = isActiveFxLayer,
                                             )
                                             hasMutated = true
-                                            latestOnLiveOverride(currentOverride)
+                                            emitLiveOverride(currentOverride)
                                         }
                                         CanvasHandleKind.TOP_MID,
                                         CanvasHandleKind.BOTTOM_MID,
@@ -363,7 +388,7 @@ internal fun CanvasDirectManipulationOverlay(
                                                 isFxLayer = isActiveFxLayer,
                                             )
                                             hasMutated = true
-                                            latestOnLiveOverride(currentOverride)
+                                            emitLiveOverride(currentOverride)
                                         }
                                         CanvasHandleKind.ROTATE -> {
                                             val (nextOv, snap) = CanvasDirectManipulation.applyRotateHandle(
@@ -383,7 +408,7 @@ internal fun CanvasDirectManipulationOverlay(
                                             )
                                             currentOverride = nextOv
                                             hasMutated = true
-                                            latestOnLiveOverride(currentOverride)
+                                            emitLiveOverride(currentOverride)
                                             updateSnapHaptics(snap)
                                         }
                                         else -> if (activeBox.allowMoveAndScale) {
@@ -401,7 +426,7 @@ internal fun CanvasDirectManipulationOverlay(
                                             )
                                             currentOverride = nextOv
                                             hasMutated = true
-                                            latestOnLiveOverride(currentOverride)
+                                            emitLiveOverride(currentOverride)
                                             updateSnapHaptics(snap)
                                         }
                                     }
@@ -413,10 +438,11 @@ internal fun CanvasDirectManipulationOverlay(
                         // Gesture ended: clear snap guides & live override, commit ONE undoable mutation
                         latestOnActiveSnap(null)
                         if (hitHandle == CanvasHandleKind.DELETE) {
+                            latestOnLiveOverride(null)
                             dispatchDeleteTarget(activeTarget, latestOnEvent)
                         } else if (hasMutated) {
+                            // Keep liveOverride active until EditorPreviewStage sees the persisted project state catch up (zero snap-back)
                             commitTransformOverride(latestLoaded, currentOverride, latestOnEvent)
-                            latestOnLiveOverride(null)
                         } else {
                             latestOnLiveOverride(null)
                             // Pure tap: select target, or double-tap to open existing editor sheet
@@ -597,26 +623,49 @@ private fun buildVisibleHitBoxes(
     val project = loaded.project
     val stageAspect = (stageWidthPx / stageHeightPx.coerceAtLeast(1f)).coerceIn(0.25f, 4f)
 
-    // 1. Overlays (PiP video, images/stickers, morph shapes, brush strokes)
+    // 1. Overlays (PiP video, images/stickers, morph shapes, brush strokes, FX regions)
     for (overlay in project.overlayClips()) {
         val start = overlay.startTimeMs.coerceAtLeast(0L)
         val dur = TimelineSanitizer.effectiveDurationMs(overlay)
         if (dur <= 0L || playheadMs < start || playheadMs >= start + dur) continue
         val target = CanvasTransformTarget.OverlayClip(overlay.id)
         val ov = liveOverride?.takeIf { it.target == target }
+        val localOffsetMs = (playheadMs - start).coerceIn(0L, dur.coerceAtLeast(1L))
+        val resolved = if (overlay.isFxLayer) {
+            null
+        } else {
+            val baseResolved = KeyframeInterpolator.evaluateAtTime(
+                baseCenterX = overlay.overlayCenterX,
+                baseCenterY = overlay.overlayCenterY,
+                keyframes = overlay.keyframes,
+                elapsedTime = localOffsetMs,
+                totalDuration = dur.coerceAtLeast(1L),
+            )
+            val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
+                base = baseResolved,
+                anim = ClipAnimationEvaluator.evaluate(overlay.animation, localOffsetMs, dur.coerceAtLeast(1L)),
+            )
+            FaceTrackEvaluator.applyParentLink(
+                project = project,
+                overlayClip = overlay,
+                timelineMs = playheadMs,
+                base = animatedResolved,
+            )
+        }
+        val animScale = (resolved?.scale ?: 1f).coerceIn(0.05f, 6f)
         val maxDim = if (overlay.isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
-        val widthFrac = (ov?.sizeValue ?: overlay.overlayWidthFraction)
+        val baseWidthFrac = (ov?.sizeValue ?: overlay.overlayWidthFraction)
             .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
         val explicitH = when {
             ov != null && ov.heightFraction > 0.001f -> ov.heightFraction
             overlay.overlayHeightFraction > 0.001f -> overlay.overlayHeightFraction
             else -> 0f
         }
-        val heightFrac = when {
+        val baseHeightFrac = when {
             explicitH > 0.001f -> explicitH.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
-            overlay.isFxLayer -> widthFrac.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
-            overlay.isMorphShape -> (widthFrac * stageAspect).coerceIn(0.10f, maxDim)
-            overlay.isBrushStroke -> widthFrac.coerceIn(0.10f, maxDim)
+            overlay.isFxLayer -> baseWidthFrac.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+            overlay.isMorphShape -> (baseWidthFrac * stageAspect).coerceIn(0.10f, 2.5f)
+            overlay.isBrushStroke -> baseWidthFrac.coerceIn(0.10f, maxDim)
             overlay.isVideo -> {
                 val vs = engine.pipPlayer(overlay.id)?.videoSize
                 val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
@@ -624,21 +673,21 @@ private fun buildVisibleHitBoxes(
                 } else {
                     16f / 9f
                 }
-                (widthFrac * stageAspect / pipRatio).coerceIn(0.10f, maxDim)
+                (baseWidthFrac * stageAspect / pipRatio).coerceIn(0.08f, 2.5f)
             }
             else -> {
                 val imgAspect = resolveOverlayImageAspect(loaded.overlayFilePaths[overlay.id])
-                (widthFrac * stageAspect / imgAspect).coerceIn(0.08f, maxDim)
+                (baseWidthFrac * stageAspect / imgAspect).coerceIn(0.08f, 2.5f)
             }
         }
         boxes.add(
             CanvasHitBox(
                 target = target,
-                centerX = ov?.centerX ?: overlay.overlayCenterX,
-                centerY = ov?.centerY ?: overlay.overlayCenterY,
-                widthFraction = widthFrac,
-                heightFraction = heightFrac,
-                rotationDegrees = ov?.rotationDegrees ?: overlay.rotationDegrees.toFloat(),
+                centerX = ov?.centerX ?: resolved?.centerX ?: overlay.overlayCenterX,
+                centerY = ov?.centerY ?: resolved?.centerY ?: overlay.overlayCenterY,
+                widthFraction = (baseWidthFrac * animScale).coerceIn(0.04f, 4.0f),
+                heightFraction = (baseHeightFrac * animScale).coerceIn(0.04f, 4.0f),
+                rotationDegrees = ov?.rotationDegrees ?: resolved?.rotationDegrees ?: overlay.rotationDegrees.toFloat(),
             ),
         )
     }
@@ -830,7 +879,7 @@ private fun commitTransformOverride(
 
 private val overlayImageAspectCache = LruCache<String, Float>(64)
 
-private fun resolveOverlayImageAspect(filePath: String?): Float {
+internal fun resolveOverlayImageAspect(filePath: String?): Float {
     if (filePath.isNullOrBlank()) return 4f / 3f
     val cached = synchronized(overlayImageAspectCache) {
         overlayImageAspectCache.get(filePath)

@@ -145,7 +145,7 @@ class StudioPlaybackEngine(
                 val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
                     videoSize.height.toFloat()
                 if (ratio.isFinite() && ratio > 0f) {
-                    _videoAspectRatio.value = ratio.coerceIn(0.4f, 2.5f)
+                    _videoAspectRatio.value = ratio.coerceIn(0.25f, 3.2f)
                 }
             }
         }
@@ -299,6 +299,7 @@ class StudioPlaybackEngine(
         liveFxRegionOverrideClipId = clipId
         liveFxRegionOverride = region
         applyVideoAt(_playheadMs.value)
+        if (!_isPlaying.value) forcePausedFrameRedraw(forceImmediate = false)
     }
 
     private fun resolveEffectiveVisualsAt(
@@ -347,17 +348,17 @@ class StudioPlaybackEngine(
         if (released || _isPlaying.value || videoPlayer.mediaItemCount <= 0) return
         val now = nowMs()
         val elapsed = now - lastPausedGradeRefreshMs
-        if (!forceImmediate && (elapsed < 65L || videoPlayer.isLoading)) {
+        if (!forceImmediate && (elapsed < 16L || videoPlayer.isLoading)) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, (68L - elapsed).coerceIn(24L, 70L))
+                handler.postDelayed(deferredPausedRedrawRunnable, (18L - elapsed).coerceIn(12L, 24L))
             }
             return
         }
         if (videoPlayer.isLoading || videoPlayer.playbackState != Player.STATE_READY) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, 45L)
+                handler.postDelayed(deferredPausedRedrawRunnable, 20L)
             }
             return
         }

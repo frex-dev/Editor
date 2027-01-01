@@ -101,9 +101,10 @@ class EditorLandscapeRedesignTest {
         val videoActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.VIDEO)
         assertTrue(
             videoActions.containsAll(
-                listOf("trim", "copy", "volume", "speed", "adjustments", "filters", "fx", "animate", "crop", "transform", "mask", "loop", "replace", "delete"),
+                listOf("trim", "copy", "volume", "speed", "adjustments", "filters", "animate", "crop", "transform", "mask", "loop", "replace", "delete"),
             ),
         )
+        assertFalse(videoActions.contains("fx"))
 
         val stillActions = EditorContextualPanelPolicy.actionIdsFor(ToolbarSelectionKind.VIDEO_STILL)
         assertTrue(stillActions.containsAll(listOf("trim", "copy", "animate", "speed", "adjustments", "filters", "crop", "transform", "loop", "replace", "delete")))

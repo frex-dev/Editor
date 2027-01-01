@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -395,24 +396,40 @@ private fun RadialMainWheel(
         val compactWheel = wheelDiameter < 168.dp
 
         val radialStyle = StudioUiPreferences.config.radialStyle
-        val wheelBorderWidth = when (radialStyle) {
-            StudioRadialStyle.HIGH_CONTRAST -> 1.75.dp
-            else -> 1.dp
+        val neonRingBrush = remember {
+            Brush.sweepGradient(
+                colors = listOf(
+                    Color(0xFF10B981),
+                    Color(0xFF38BDF8),
+                    Color(0xFF818CF8),
+                    Color(0xFFF59E0B),
+                    Color(0xFF10B981),
+                ),
+            )
         }
-        val wheelBorderColor = when (radialStyle) {
-            StudioRadialStyle.HIGH_CONTRAST -> EditorStudioTokens.AccentExport.copy(alpha = 0.72f)
-            else -> EditorStudioTokens.BorderSubtle
+        val wheelBorderModifier = when (radialStyle) {
+            StudioRadialStyle.MINIMAL_FLAT -> Modifier.border(
+                width = 1.dp,
+                color = EditorStudioTokens.BorderSubtle,
+                shape = CircleShape,
+            )
+            StudioRadialStyle.HIGH_CONTRAST -> Modifier.border(
+                width = 2.5.dp,
+                brush = neonRingBrush,
+                shape = CircleShape,
+            )
+            else -> Modifier.border(
+                width = 2.dp,
+                brush = neonRingBrush,
+                shape = CircleShape,
+            )
         }
         Box(
             modifier = Modifier
                 .size(wheelDiameter)
                 .clip(CircleShape)
                 .background(EditorStudioTokens.WheelSurface)
-                .border(
-                    width = wheelBorderWidth,
-                    color = wheelBorderColor,
-                    shape = CircleShape,
-                ),
+                .then(wheelBorderModifier),
             contentAlignment = Alignment.Center,
         ) {
             // Subtle diagonal divider hairlines matching classic radial NLE wheels
@@ -513,12 +530,17 @@ private fun RadialMainWheel(
                 radialStyle == StudioRadialStyle.MINIMAL_FLAT -> EditorStudioTokens.BorderStrong
                 else -> Color.White.copy(alpha = 0.22f)
             }
+            val hubBorderModifier = if (enabled && radialStyle != StudioRadialStyle.MINIMAL_FLAT) {
+                Modifier.border(1.5.dp, neonRingBrush, CircleShape)
+            } else {
+                Modifier.border(1.5.dp, hubBorder, CircleShape)
+            }
             Box(
                 modifier = Modifier
                     .size(centerDiameter)
                     .clip(CircleShape)
                     .background(hubBg)
-                    .border(1.5.dp, hubBorder, CircleShape)
+                    .then(hubBorderModifier)
                     .clickable(
                         enabled = enabled,
                         role = Role.Button,
@@ -658,7 +680,17 @@ private fun RadialSubmenuSheet(
                         .height(48.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(EditorStudioTokens.ChromeElevated)
-                        .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    item.tint.copy(alpha = 0.55f),
+                                    Color(0xFF38BDF8).copy(alpha = 0.35f),
+                                    Color(0xFF818CF8).copy(alpha = 0.40f),
+                                ),
+                            ),
+                            shape = RoundedCornerShape(6.dp),
+                        )
                         .alpha(if (item.enabled) 1f else 0.38f)
                         .clickable(
                             enabled = item.enabled,
