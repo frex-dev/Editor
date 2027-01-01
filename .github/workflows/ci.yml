@@ -29,6 +29,8 @@ jobs:
     name: Verify and build APK
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      FLORA_DEBUG_SIGNING_DIR: /home/runner/.flora-debug-signing
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -92,11 +94,48 @@ jobs:
           gradle-version: "8.11.1"
           cache-provider: basic
 
-      - name: Cache Android debug signing keystore
-        uses: actions/cache@v4
+      - name: Restore Android debug signing keystore
+        id: restore_debug_ks
+        uses: actions/cache/restore@v4
         with:
-          path: ~/.android/debug.keystore
-          key: flora-debug-keystore-v1
+          path: /home/runner/.flora-debug-signing
+          key: flora-debug-keystore-v2
+
+      - name: Ensure persistent Android debug signing keystore
+        id: ensure_debug_ks
+        shell: bash
+        run: |
+          set -euo pipefail
+          KS_DIR="${FLORA_DEBUG_SIGNING_DIR}"
+          KS_FILE="${KS_DIR}/debug.keystore"
+          mkdir -p "$KS_DIR"
+          if [ -s "$KS_FILE" ]; then
+            echo "Restored cached debug signing keystore from $KS_FILE"
+          elif [ -s "${HOME}/.android/debug.keystore" ]; then
+            cp "${HOME}/.android/debug.keystore" "$KS_FILE"
+            echo "Copied existing runner debug keystore to $KS_FILE"
+          else
+            echo "Generating new persistent debug signing keystore at $KS_FILE"
+            keytool -genkeypair -noprompt \
+              -keystore "$KS_FILE" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          chmod 600 "$KS_FILE"
+          echo "DEBUG_KEYSTORE_FILE=${KS_FILE}" >> "$GITHUB_ENV"
+          keytool -list -v -keystore "$KS_FILE" -storepass android -alias androiddebugkey | grep -E "Alias name:|Owner:|SHA256:" || true
+
+      - name: Save Android debug signing keystore
+        if: ${{ steps.restore_debug_ks.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.flora-debug-signing
+          key: flora-debug-keystore-v2
 
       - name: Cache pinned native dependencies (sherpa-onnx AAR)
         id: cache_native_deps
@@ -125,6 +164,19 @@ jobs:
             :app:assembleDebug \
             --console=plain 2>&1 | tee build-reports/ci-logs/build_debug.log
 
+      - name: Verify debug APK signature
+        id: verify_debug_sig
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+            test -f "$DEBUG_APK"
+            apksigner=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+            test -x "$apksigner"
+            "$apksigner" verify --verbose --print-certs "$DEBUG_APK"
+          } 2>&1 | tee build-reports/ci-logs/verify_debug_sig.log
+
       - name: Prepare release signing keystore
         id: prepare_signing
         shell: bash
@@ -138,7 +190,7 @@ jobs:
           {
             if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASS}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASS}" ]; then
               KEYSTORE_PATH="${RUNNER_TEMP}/projectmediapro-release.jks"
-              (umask 077 && printf '%s' "${KEYSTORE_B64}" \vert{} tr -d '\r\n ' \vert{} base64 -d > "${KEYSTORE_PATH}")
+              (umask 077 && printf '%s' "${KEYSTORE_B64}" | tr -d '\r\n ' | base64 -d > "${KEYSTORE_PATH}")
               chmod 600 "${KEYSTORE_PATH}"
               if [ ! -s "${KEYSTORE_PATH}" ]; then
                 echo "Error: Decoded release keystore is empty"
@@ -229,7 +281,7 @@ jobs:
                   fi
                 done
               done < <(find "$TMP_APK/lib/arm64-v8a" -type f -name "*.so" 2>/dev/null | sort)
-              if [ "$SO_COUNT" -eq 0 ] || [ "$FOUND_SHERPA_JNI" -eq 0 ] \vert{}\vert{} [ "$FOUND_WHISPER_JNI" -eq 0 ]; then
+              if [ "$SO_COUNT" -eq 0 ] || [ "$FOUND_SHERPA_JNI" -eq 0 ] || [ "$FOUND_WHISPER_JNI" -eq 0 ]; then
                 echo "Error: Missing expected arm64-v8a native libraries in $apk"
                 exit 1
               fi

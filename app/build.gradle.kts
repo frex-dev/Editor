@@ -69,6 +69,19 @@ android {
         }
     }
 
+    val debugKeystorePath = System.getenv("DEBUG_KEYSTORE_FILE")?.trim().orEmpty()
+    val debugKeystoreFile = if (debugKeystorePath.isNotEmpty()) file(debugKeystorePath) else null
+    if (debugKeystoreFile != null && debugKeystoreFile.isFile) {
+        signingConfigs {
+            getByName("debug") {
+                storeFile = debugKeystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
