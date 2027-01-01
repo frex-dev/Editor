@@ -9,13 +9,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Formats Flora's base-10 build step into semantic version strings:
- * 0 -> "1.0.0", 1 -> "1.0.1", ..., 10 -> "1.1.0", ..., 100 -> "2.0.0".
+ * Formats Flora's successful build step into semantic version strings:
+ * 0 -> "1.0.0", 1 -> "1.0.1", ..., 10 -> "1.1.0", ..., 250 -> "1.25.0", 259 -> "1.25.9", 260 -> "2.0.0".
  */
 fun formatFloraVersion(step: Int): String {
     val n = step.coerceAtLeast(0)
-    val major = 1 + (n / 100)
-    val minor = (n / 10) % 10
+    val major = 1 + (n / 260)
+    val minor = (n % 260) / 10
     val patch = n % 10
     return "$major.$minor.$patch"
 }
@@ -114,20 +114,10 @@ class GitHubUpdateChecker(
             "https://github.com/$owner/$repo/actions"
         }
 
-        // Prefer public Release APK whenever it matches or is within 1 build of Actions (avoids tag off-by-one fallback)
-        val useRelease = releaseMatch != null && (
-            latestRun == null ||
-                (releaseMatch.runNumber > 0 && releaseMatch.runNumber >= (actionsRunNumber - 1).coerceAtLeast(0)) ||
-                (actionsVersion.isNotBlank() && compareSemVer(releaseMatch.versionName, actionsVersion) >= 0)
-            )
-
-        if (useRelease && releaseMatch != null) {
-            val effectiveRun = if (releaseMatch.runNumber > 0) releaseMatch.runNumber else actionsRunNumber
-            val isNewer = if (currentRun > 0 && effectiveRun > 0) {
-                effectiveRun > currentRun
-            } else {
-                compareSemVer(releaseMatch.versionName, currentVersion) > 0
-            }
+        // Always prefer the public GitHub Release APK when present (only successful builds publish a Release)
+        if (releaseMatch != null) {
+            val effectiveRun = releaseMatch.runNumber.coerceAtLeast(0)
+            val isNewer = compareSemVer(releaseMatch.versionName, currentVersion) > 0 || effectiveRun > currentRun
             return AppUpdateInfo(
                 currentVersionName = currentVersion,
                 latestVersionName = releaseMatch.versionName,
@@ -360,9 +350,9 @@ class GitHubUpdateChecker(
         val parts = version.removePrefix("v").split(".").map { it.toIntOrNull() ?: return 0 }
         if (parts.size < 3) return 0
         val major = (parts[0] - 1).coerceAtLeast(0)
-        val minor = parts[1].coerceIn(0, 9)
+        val minor = parts[1].coerceIn(0, 25)
         val patch = parts[2].coerceIn(0, 9)
-        return major * 100 + minor * 10 + patch
+        return major * 260 + minor * 10 + patch
     }
 
     private fun fetchJson(urlString: String): String {

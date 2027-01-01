@@ -12,10 +12,12 @@ android {
         applicationId = "com.fantomx.flora"
         minSdk = 26
         targetSdk = 36
-        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()
-        val buildStep = (ciRunNumber ?: 0).coerceAtLeast(0)
-        versionCode = (ciRunNumber ?: 1).coerceAtLeast(1)
-        versionName = "${1 + (buildStep / 100)}.${(buildStep / 10) % 10}.${buildStep % 10}"
+        val buildStep = (System.getenv("FLORA_BUILD_NUMBER")?.trim()?.toIntOrNull() ?: 0).coerceAtLeast(0)
+        versionCode = 1000 + buildStep
+        val majorVer = 1 + (buildStep / 260)
+        val minorVer = (buildStep % 260) / 10
+        val patchVer = buildStep % 10
+        versionName = "$majorVer.$minorVer.$patchVer"
         buildConfigField("int", "CI_RUN_NUMBER", "$buildStep")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
