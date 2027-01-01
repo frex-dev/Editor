@@ -200,7 +200,6 @@ fun EditorPreviewStage(
     // effects set changes (Media3 1.4.1 cannot change effects on an already-prepared player).
     // Collecting the flow recomposes the stage so the preview TextureView rebinds to the fresh
     // player and the first frame renders again instead of a dead black surface.
-    val stageContext = androidx.compose.ui.platform.LocalContext.current
     val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
     val videoSize = activeVideoPlayer.videoSize
     val firstMainClipAspect = remember(project.tracks, loaded.clipFilePaths) {
