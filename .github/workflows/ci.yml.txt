@@ -1,0 +1,405 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "*.zip"
+      - "patches/*.zip"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Optional git ref or commit SHA to build"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: project-media-pro-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Verify and build APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Compute next successful build number
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force >/dev/null 2>&1 || true
+          LAST=$(git tag -l 'flora-build/*' | sed 's|^flora-build/||' | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
+          if [ -z "$LAST" ]; then
+            NEXT=0
+          else
+            NEXT=$((LAST + 1))
+          fi
+          echo "FLORA_BUILD_NUMBER=${NEXT}" >> "$GITHUB_ENV"
+          echo "Next successful build number: ${NEXT}"
+
+      - name: Prepare CI log directory
+        shell: bash
+        run: mkdir -p build-reports/ci-logs
+
+      - name: Guard against forbidden secret files
+        id: secrets_guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            FOUND=$(find . -type f \( -name "*.jks" -o -name "*.keystore" -o -name "*.p12" -o -name "*.pfx" -o -name "*.pem" -o -name "google-services.json" -o -name "local.properties" \) -print -quit)
+            if [ -n "$FOUND" ]; then
+              echo "Error: Forbidden secret or keystore file found in repository: $FOUND"
+              exit 1
+            fi
+          } 2>&1 | tee build-reports/ci-logs/secrets_guard.log
+
+      - name: Repo-wide runtime network-client audit
+        id: network_audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check_network_clients.py --self-test 2>&1 | tee build-reports/ci-logs/network_audit.log
+
+      - name: Static pre-push scanner (prepush_check.py)
+        id: prepush_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/prepush_check.py . --min-sdk 26 --allow-permissions 2>&1 | tee build-reports/ci-logs/prepush_check.log
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.11.1"
+          cache-provider: basic
+
+      - name: Cache Android debug signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: flora-debug-keystore-v1
+
+      - name: Cache pinned native dependencies (sherpa-onnx AAR)
+        id: cache_native_deps
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-2.0.2.aar
+          key: native-deps-${{ hashFiles('scripts/fetch_native_deps.sh') }}
+
+      - name: Fetch pinned native dependencies (sherpa-onnx AAR)
+        id: native_deps
+        if: ${{ steps.cache_native_deps.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/fetch_native_deps.sh 2>&1 | tee build-reports/ci-logs/native_deps.log
+
+      - name: Unit tests & Assemble Debug APK (parallel)
+        id: build_debug
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle \
+            :core:model:testDebugUnitTest \
+            :core:designsystem:testDebugUnitTest \
+            :app:testDebugUnitTest \
+            :app:assembleDebug \
+            --console=plain 2>&1 | tee build-reports/ci-logs/build_debug.log
+
+      - name: Prepare release signing keystore
+        id: prepare_signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          {
+            if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASS}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASS}" ]; then
+              KEYSTORE_PATH="${RUNNER_TEMP}/projectmediapro-release.jks"
+              (umask 077 && printf '%s' "${KEYSTORE_B64}" \vert{} tr -d '\r\n ' \vert{} base64 -d > "${KEYSTORE_PATH}")
+              chmod 600 "${KEYSTORE_PATH}"
+              if [ ! -s "${KEYSTORE_PATH}" ]; then
+                echo "Error: Decoded release keystore is empty"
+                rm -f "${KEYSTORE_PATH}"
+                exit 1
+              fi
+              echo "RELEASE_KEYSTORE_FILE=${KEYSTORE_PATH}" >> "$GITHUB_ENV"
+              echo "RELEASE_SIGNED=true" >> "$GITHUB_ENV"
+              echo "Release signing keystore prepared outside repository workspace."
+            else
+              echo "RELEASE_SIGNED=false" >> "$GITHUB_ENV"
+              echo "Release signing secrets not configured; skipping unsigned release build."
+            fi
+          } 2>&1 | tee build-reports/ci-logs/prepare_signing.log
+
+      - name: Assemble Signed Release APK
+        id: assemble_release
+        if: ${{ env.RELEASE_SIGNED == 'true' }}
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --console=plain 2>&1 | tee build-reports/ci-logs/assemble_release.log
+
+      - name: Clean up temporary release keystore
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/projectmediapro-release.jks"
+
+      - name: Verify release APK signature
+        id: verify_release_sig
+        if: ${{ env.RELEASE_SIGNED == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
+            if [ ! -f "$SIGNED_APK" ]; then
+              echo "Error: Expected signed release APK not found at $SIGNED_APK"
+              exit 1
+            fi
+            apksigner=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+            test -x "$apksigner"
+            "$apksigner" verify --verbose --print-certs "$SIGNED_APK"
+          } 2>&1 | tee build-reports/ci-logs/verify_release_sig.log
+
+      - name: Verify 16 KB (0x4000) ELF page alignment in built APKs
+        id: apk_elf_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            APKS=("app/build/outputs/apk/debug/app-debug.apk")
+            if [ "${RELEASE_SIGNED:-false}" = "true" ]; then
+              APKS+=("app/build/outputs/apk/release/app-release.apk")
+            fi
+            TMP_ROOT=$(mktemp -d)
+            trap 'rm -rf "$TMP_ROOT"' EXIT
+            APK_IDX=0
+            for apk in "${APKS[@]}"; do
+              test -f "$apk"
+              APK_IDX=$((APK_IDX + 1))
+              TMP_APK="$TMP_ROOT/apk_$APK_IDX"
+              mkdir -p "$TMP_APK"
+              unzip -q "$apk" "lib/arm64-v8a/*.so" -d "$TMP_APK" || true
+              echo "=== APK 16 KB ELF Gate: $apk ==="
+              SO_COUNT=0
+              FOUND_SHERPA_JNI=0
+              FOUND_WHISPER_JNI=0
+              while IFS= read -r so_file; do
+                SO_COUNT=$((SO_COUNT + 1))
+                so_name=$(basename "$so_file")
+                [ "$so_name" = "libsherpa-onnx-jni.so" ] && FOUND_SHERPA_JNI=1
+                [ "$so_name" = "libmediapro_whisper.so" ] && FOUND_WHISPER_JNI=1
+                aligns=$(readelf -lW "$so_file" | awk '$1 == "LOAD" { print $NF }')
+                if [ -z "$aligns" ]; then
+                  echo "Error: No LOAD segments in $apk::$so_name"
+                  exit 1
+                fi
+                for align in $aligns; do
+                  if [ "$((align))" -lt 16384 ]; then
+                    echo "FAIL: $apk::$so_name has LOAD alignment$align (< 16384)"
+                    exit 1
+                  fi
+                done
+              done < <(find "$TMP_APK/lib/arm64-v8a" -type f -name "*.so" 2>/dev/null | sort)
+              if [ "$SO_COUNT" -eq 0 ] || [ "$FOUND_SHERPA_JNI" -eq 0 ] \vert{}\vert{} [ "$FOUND_WHISPER_JNI" -eq 0 ]; then
+                echo "Error: Missing expected arm64-v8a native libraries in $apk"
+                exit 1
+              fi
+              echo "PASS: $apk ($SO_COUNT arm64-v8a libs verified)"
+            done
+          } 2>&1 | tee build-reports/ci-logs/apk_elf_gate.log
+
+      - name: Verify offline permission policy in APKs
+        id: apk_perm_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            APKS=("app/build/outputs/apk/debug/app-debug.apk")
+            if [ "${RELEASE_SIGNED:-false}" = "true" ]; then
+              APKS+=("app/build/outputs/apk/release/app-release.apk")
+            fi
+            aapt2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
+            test -x "$aapt2"
+            for apk in "${APKS[@]}"; do
+              test -f "$apk"
+              UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.REQUEST_INSTALL_PACKAGES|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|com\.fantomx\.flora\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
+              if [ -n "$UNEXPECTED" ]; then
+                echo "Unexpected permission in $apk:"
+                echo "$UNEXPECTED"
+                exit 1
+              fi
+            done
+          } 2>&1 | tee build-reports/ci-logs/apk_perm_gate.log
+
+      - name: Upload installable debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-media-pro-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload installable signed release APK
+        if: ${{ env.RELEASE_SIGNED == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-media-pro-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release for In-App Updater
+        id: publish_release
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            RUN="${FLORA_BUILD_NUMBER:-0}"
+            VER=$(python3 -c "n=max(0, int('${RUN}')); maj=1+(n//260); minor=(n%260)//10; patch=n%10; print(f'{maj}.{minor}.{patch}')")
+            TAG="v${VER}"
+
+            # Record successful build tag ONLY now that tests + APK build passed
+            git tag -f "flora-build/${RUN}" HEAD
+            git push origin "refs/tags/flora-build/${RUN}" --force
+
+            if [ "${RELEASE_SIGNED:-false}" = "true" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+              cp "app/build/outputs/apk/release/app-release.apk" "flora-release.apk"
+              APK_FILE="flora-release.apk"
+            else
+              cp "app/build/outputs/apk/debug/app-debug.apk" "flora.apk"
+              APK_FILE="flora.apk"
+            fi
+
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$APK_FILE" --clobber
+              gh release edit "$TAG" \
+                --title "Flora Studio ${TAG} (Build #${RUN})" \
+                --notes "Automated build #${RUN} from commit ${GITHUB_SHA::7}" \
+                --latest
+            else
+              gh release create "$TAG" "$APK_FILE" \
+                --title "Flora Studio ${TAG} (Build #${RUN})" \
+                --notes "Automated build #${RUN} from commit ${GITHUB_SHA::7}" \
+                --latest
+            fi
+          } 2>&1 | tee build-reports/ci-logs/publish_release.log
+
+      - name: Write copy-paste CI summary
+        if: ${{ always() }}
+        shell: bash
+        env:
+          OUT_SECRETS: ${{ steps.secrets_guard.outcome }}
+          OUT_NET: ${{ steps.network_audit.outcome }}
+          OUT_PREPUSH: ${{ steps.prepush_check.outcome }}
+          OUT_DEPS: ${{ steps.native_deps.outcome }}
+          OUT_DBG: ${{ steps.build_debug.outcome }}
+          OUT_SIGN_PREP: ${{ steps.prepare_signing.outcome }}
+          OUT_REL: ${{ steps.assemble_release.outcome }}
+          OUT_SIGN_VERIFY: ${{ steps.verify_release_sig.outcome }}
+          OUT_ELF: ${{ steps.apk_elf_gate.outcome }}
+          OUT_PERM: ${{ steps.apk_perm_gate.outcome }}
+          OUT_RELEASE_PUB: ${{ steps.publish_release.outcome }}
+        run: |
+          python3 - << 'PYEOF'
+          import os, re
+          from pathlib import Path
+
+          steps = [
+              ("Secrets guard", "OUT_SECRETS", "secrets_guard.log"),
+              ("Network-client audit", "OUT_NET", "network_audit.log"),
+              ("Static pre-push scanner", "OUT_PREPUSH", "prepush_check.log"),
+              ("Native deps (sherpa)", "OUT_DEPS", "native_deps.log"),
+              ("Tests + Assemble Debug APK", "OUT_DBG", "build_debug.log"),
+              ("Prepare release signing", "OUT_SIGN_PREP", "prepare_signing.log"),
+              ("Assemble Signed Release APK", "OUT_REL", "assemble_release.log"),
+              ("Verify release APK signature", "OUT_SIGN_VERIFY", "verify_release_sig.log"),
+              ("APK 16 KB ELF gate", "OUT_ELF", "apk_elf_gate.log"),
+              ("APK permission gate", "OUT_PERM", "apk_perm_gate.log"),
+              ("Publish GitHub Release", "OUT_RELEASE_PUB", "publish_release.log"),
+          ]
+
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          log_dir = Path("build-reports/ci-logs")
+          lines = ["## CI Gate Summary", "", "| Step | Result |", "| :--- | :--- |"]
+          failed = []
+          for label, env_key, log_name in steps:
+              outcome = os.environ.get(env_key, "skipped") or "skipped"
+              icon = {"success": "PASS", "failure": "FAIL", "cancelled": "CANCELLED"}.get(outcome, "SKIPPED")
+              lines.append(f"| {label} | **{icon}** |")
+              if outcome == "failure":
+                  failed.append((label, log_name))
+
+          if not failed:
+              lines.extend(["", "**All CI gates passed.**"])
+          else:
+              lines.extend([
+                  "",
+                  "### Copy-Paste Failure Summary",
+                  "```text",
+                  f"Branch: {os.environ.get('GITHUB_REF_NAME', 'unknown')}",
+                  f"Commit: {os.environ.get('GITHUB_SHA', 'unknown')[:12]}",
+                  "Failed steps: " + ", ".join(label for label, _ in failed),
+              ])
+              task_pat = re.compile(r"^>\s*Task\s+:")
+              error_pat = re.compile(
+                  r"(^e:\s|:\d+:\d+:\s*error:|\berror:\s|FAIL:|FAILURE:|FAILED|[ERROR]|Exception|AssertionError|What went wrong:|^\*\s+Where:|^\*\s+What went wrong:|Compilation error)",
+                  re.IGNORECASE,
+              )
+              for label, log_name in failed:
+                  lines.append("")
+                  lines.append(f"=== FAILED: {label} ({log_name}) ===")
+                  log_file = log_dir / log_name
+                  if not log_file.is_file():
+                      lines.append("(Log file not found — step may have failed before writing output.)")
+                      continue
+                  raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                  matched = []
+                  for i, ln in enumerate(raw_lines):
+                      if not task_pat.match(ln) and error_pat.search(ln):
+                          start = max(0, i - 1)
+                          end = min(len(raw_lines), i + 3)
+                          for j in range(start, end):
+                              if not matched or matched[-1][0] < j:
+                                  matched.append((j, raw_lines[j]))
+                  excerpt = [ln for _, ln in matched[:120]] if matched else raw_lines[-50:]
+                  for ln in excerpt[:120]:
+                      lines.append(ln[:300])
+              lines.append("```")
+
+          summary_text = "\n".join(lines) + "\n"
+          with summary_path.open("a", encoding="utf-8") as fh:
+              fh.write(summary_text)
+          print(summary_text)
+          PYEOF
