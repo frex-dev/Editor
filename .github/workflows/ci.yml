@@ -233,7 +233,8 @@ jobs:
               test -f "$apk"
               UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.REQUEST_INSTALL_PACKAGES|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|com\.fantomx\.flora\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
               if [ -n "$UNEXPECTED" ]; then
-                echo "Unexpected permission in $apk:$UNEXPECTED"
+                echo "Unexpected permission in $apk:"
+                echo "$UNEXPECTED"
                 exit 1
               fi
             done
@@ -258,7 +259,7 @@ jobs:
 
       - name: Publish GitHub Release for In-App Updater
         id: publish_release
-        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -266,8 +267,7 @@ jobs:
           set -euo pipefail
           {
             RUN="${{ github.run_number }}"
-            STEP=$((RUN > 0 ? RUN - 1 : 0))
-            VER="$((1 + STEP / 100)).$(((STEP / 10) \% 10)).$((STEP % 10))"
+            VER=$(python3 -c "r=max(0, int('${RUN}') - 1); maj, rem = divmod(r, 100); minor, patch = divmod(rem, 10); print(f'{1 + maj}.{minor}.{patch}')")
             TAG="v${VER}"
 
             if [ "${RELEASE_SIGNED:-false}" = "true" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
