@@ -201,8 +201,8 @@ object EditorPlaybackMapper {
             ExportFrameRate.FPS_144 -> 144f
             ExportFrameRate.FPS_120 -> 120f
             ExportFrameRate.FPS_90 -> 90f
-            ExportFrameRate.FPS_60 -> 60f
-            ExportFrameRate.FPS_30, ExportFrameRate.AUTO -> 30f
+            ExportFrameRate.FPS_60, ExportFrameRate.AUTO -> 60f
+            ExportFrameRate.FPS_30 -> 30f
         }
 
         val fxLayers = project.overlayClips()
@@ -212,13 +212,20 @@ object EditorPlaybackMapper {
                 if (durMs <= 0L) return@mapNotNull null
                 val fxPayload = clip.visualEffects ?: FloraFxRuntime.fxIdFromClip(clip)?.let(FloraFxRuntime::fxPresetEffects)
                     ?: return@mapNotNull null
+                val fxRegion = FloraFxRuntime.fxRegionFor(clip)
                 PlaybackFxLayer(
                     clipId = clip.id,
                     startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
                     durationMs = durMs,
-                    grade = toColorGradeParams(fxPayload),
+                    grade = toColorGradeParams(fxPayload).copy(
+                        fxRegionLeft = fxRegion.left,
+                        fxRegionTop = fxRegion.top,
+                        fxRegionRight = fxRegion.right,
+                        fxRegionBottom = fxRegion.bottom,
+                    ),
                     glow = toGlowParams(fxPayload.glow),
                     rain = toRainGlassParams(fxPayload.rainGlass),
+                    region = fxRegion,
                 )
             }
 

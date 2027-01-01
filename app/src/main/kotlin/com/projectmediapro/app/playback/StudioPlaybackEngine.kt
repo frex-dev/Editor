@@ -859,8 +859,7 @@ class StudioPlaybackEngine(
             _playheadMs.value = clamped
             pendingSeekTargetMs = clamped
             pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
-            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= 48L &&
-                videoPlayer.playbackState != Player.STATE_BUFFERING
+            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= 16L
             if (canSeekVideoNow) {
                 lastScrubVideoSeekAtMs = now
                 videoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
@@ -868,6 +867,7 @@ class StudioPlaybackEngine(
                 if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
                     videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)
                 }
+                tick()
             }
             return
         }
@@ -1417,6 +1417,15 @@ class StudioPlaybackEngine(
         if (effectiveGrade != lastAppliedGrade) {
             gradeEffect.update(effectiveGrade)
             lastAppliedGrade = effectiveGrade
+            // Force immediate GL frame redraw while paused so filter/FX/adjustment edits preview live without replaying
+            if (!_isPlaying.value && videoPlayer.playbackState == Player.STATE_READY && videoPlayer.mediaItemCount > 0) {
+                val curIdx = videoPlayer.currentMediaItemIndex
+                val curPos = videoPlayer.currentPosition.coerceAtLeast(0L)
+                if (curIdx in 0 until videoPlayer.mediaItemCount) {
+                    videoPlayer.setSeekParameters(SeekParameters.EXACT)
+                    videoPlayer.seekTo(curIdx, curPos)
+                }
+            }
         }
         val beatFx = beatFxProvider(timelineMs)
         if (beatFx != lastAppliedBeatFx) {

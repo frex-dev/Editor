@@ -1346,6 +1346,34 @@ private fun TimelineTrackRow(
                                 }
                             }
 
+                            // 4b. Keyframe Diamond Markers along the layer bar
+                            if (clip.keyframes.isNotEmpty()) {
+                                androidx.compose.foundation.Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = if (showLeftTrimHandle) handleW else 4.dp),
+                                ) {
+                                    val cy = size.height - 7.dp.toPx()
+                                    val r = 4.2.dp.toPx()
+                                    for (kf in clip.keyframes) {
+                                        val cx = (kf.timeFraction.coerceIn(0f, 1f) * size.width).coerceIn(r, (size.width - r).coerceAtLeast(r))
+                                        val diamond = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(cx, cy - r)
+                                            lineTo(cx + r, cy)
+                                            lineTo(cx, cy + r)
+                                            lineTo(cx - r, cy)
+                                            close()
+                                        }
+                                        drawPath(path = diamond, color = EditorStudioTokens.SelectionGold)
+                                        drawPath(
+                                            path = diamond,
+                                            color = Color.Black.copy(alpha = 0.75f),
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                                        )
+                                    }
+                                }
+                            }
+
                             // 5. Left Trim Handle (KineMaster golden bar)
                             if (showLeftTrimHandle) {
                                 Box(

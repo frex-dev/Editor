@@ -1079,7 +1079,11 @@ internal fun ExportQualitySheet(
     val canBatch = totalMs >= minDurMs
 
     var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
-    var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
+    var frameRate by remember(project.exportFrameRate) {
+        mutableStateOf(
+            if (project.exportFrameRate == ExportFrameRate.AUTO) ExportFrameRate.FPS_60 else project.exportFrameRate,
+        )
+    }
     var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
     var selectedCodec by remember(project.exportCodec) { mutableStateOf(project.exportCodec) }
     var customBitrateMbps by remember(project.customVideoBitrateMbps) {

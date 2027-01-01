@@ -417,12 +417,13 @@ class EditorTimelineCoordinator(
         widthFraction: Float,
         style: OverlayVisualStyle?,
         rotationDegrees: Int? = null,
+        heightFraction: Float? = null,
     ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.OVERLAY) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             var updated = OverlayTrackEngine.updateTransform(
-                project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees,
+                project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees, heightFraction,
             )
             if (style != null) {
                 updated = OverlayTrackEngine.updateStyle(updated, selected.clip.id, style)
@@ -633,6 +634,10 @@ class EditorTimelineCoordinator(
                 trimEndMs = durMs,
                 sourceDurationMs = durMs,
                 volume = 0f,
+                overlayCenterX = 0.5f,
+                overlayCenterY = 0.5f,
+                overlayWidthFraction = 0.65f,
+                overlayHeightFraction = 0.65f,
                 isVideo = false,
                 isStillImage = false,
                 visualEffects = fxVisual,

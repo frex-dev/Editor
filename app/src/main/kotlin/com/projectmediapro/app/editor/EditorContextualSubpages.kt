@@ -602,36 +602,54 @@ internal fun ContextualFiltersSubpage(
                 )
             }
         }
-        // Filter presets within family (sub-sub-option)
+        // Premium visual filter swatch cards with instant live preview
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            modifier = Modifier.fillMaxWidth().height(110.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().height(148.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             items(family.presets, key = { it.name }) { preset ->
                 val sel = activeFilter == preset
-                Box(
+                val (swatchA, swatchB) = filterPresetSwatchColors(preset)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (sel) EditorStudioTokens.TrackOverlay.copy(alpha = 0.25f) else EditorStudioTokens.ChromeElevated)
-                        .border(1.dp, if (sel) EditorStudioTokens.TrackOverlay else EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(EditorStudioTokens.ChromeElevated)
+                        .border(
+                            width = if (sel) 1.5.dp else 0.8.dp,
+                            color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                            shape = RoundedCornerShape(7.dp),
+                        )
                         .clickable {
                             activeFilter = preset
                             onEvent(EditorEvent.ApplyClipEffects(init.copy(filter = preset, lookIntensity = intensity).sanitized(), keepDialogOpen = true))
-                        }
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
+                        },
                 ) {
-                    Text(
-                        text = preset.name.replace('_', ' ').lowercase(Locale.US).replaceFirstChar { it.uppercase() },
-                        fontSize = 8.5.sp,
-                        color = if (sel) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(swatchA, swatchB))),
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = preset.name.replace('_', ' ').lowercase(Locale.US).replaceFirstChar { it.uppercase() },
+                            fontSize = 8.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -910,7 +928,7 @@ internal fun ContextualSpeedSubpage(
 ) {
     var speed by remember(clip.id, clip.playbackSpeed) { mutableFloatStateOf(clip.playbackSpeed) }
     var ramp by remember(clip.id, clip.speedRamp) { mutableStateOf(clip.speedRamp) }
-    val presets = remember { listOf(0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f) }
+    val presets = remember { listOf(0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f) }
 
     fun push(nextSpeed: Float = speed, nextRamp: SpeedRampPreset = ramp) {
         onEvent(
@@ -959,16 +977,26 @@ internal fun ContextualSpeedSubpage(
             }
         }
 
-        CompactMenuSlider(
-            label = "Speed",
-            valueText = String.format(Locale.US, "%.2fx", speed),
-            value = speed.coerceIn(0.25f, 4.0f),
-            range = 0.25f..4.0f,
-        ) { next ->
-            speed = next
-            ramp = SpeedRampPreset.NONE
-            push(nextSpeed = next, nextRamp = SpeedRampPreset.NONE)
+        // Piecewise Speed Slider: 0..0.25 maps 0.125x..1.0x (1x at exact 1/4 mark), 0.25..1.0 maps 1.0x..8.0x
+        val sliderPos = speedToQuarterSliderPos(speed)
+        val speedValueText = if (speed < 0.2f) {
+            String.format(Locale.US, "%.3fx", speed)
+        } else {
+            String.format(Locale.US, "%.2fx", speed)
         }
+        CompactMenuSlider(
+            label = "Speed (1x @ 1/4)",
+            valueText = speedValueText,
+            value = sliderPos,
+            range = 0f..1f,
+            anchorFraction = 0.25f,
+            onValueChange = { pos ->
+                val mapped = quarterSliderPosToSpeed(pos)
+                speed = mapped
+                ramp = SpeedRampPreset.NONE
+                push(nextSpeed = mapped, nextRamp = SpeedRampPreset.NONE)
+            },
+        )
 
         // 3-column constant speed presets
         LazyVerticalGrid(
@@ -1117,15 +1145,44 @@ internal fun ContextualCropSubpage(
 }
 
 @Composable
+private data class TransformLayoutTemplate(
+    val id: String,
+    val label: String,
+    val centerX: Float,
+    val centerY: Float,
+    val widthFrac: Float,
+    val heightFrac: Float,
+)
+
+private val TRANSFORM_LAYOUT_TEMPLATES = listOf(
+    TransformLayoutTemplate("fill", "Full Fill", 0.5f, 0.5f, 1.0f, 1.0f),
+    TransformLayoutTemplate("fit", "Fit Center", 0.5f, 0.5f, 0.78f, 0f),
+    TransformLayoutTemplate("half_left", "Split Left", 0.25f, 0.5f, 0.5f, 1.0f),
+    TransformLayoutTemplate("half_right", "Split Right", 0.75f, 0.5f, 0.5f, 1.0f),
+    TransformLayoutTemplate("half_top", "Top Half", 0.5f, 0.25f, 1.0f, 0.5f),
+    TransformLayoutTemplate("half_bottom", "Bottom Half", 0.5f, 0.75f, 1.0f, 0.5f),
+    TransformLayoutTemplate("pip_tl", "Top-Left PiP", 0.24f, 0.24f, 0.42f, 0.42f),
+    TransformLayoutTemplate("pip_tr", "Top-Right PiP", 0.76f, 0.24f, 0.42f, 0.42f),
+    TransformLayoutTemplate("pip_br", "Bottom-Right PiP", 0.76f, 0.76f, 0.42f, 0.42f),
+)
+
 internal fun ContextualTransformSubpage(
     clip: Clip,
+    isOverlayTrack: Boolean = false,
     onEvent: (EditorEvent) -> Unit,
+    onDraftPreview: (CanvasLiveOverride?) -> Unit = {},
+    onRegisterCommit: ((() -> Unit)?) -> Unit = {},
 ) {
-    var rot by remember(clip.id, clip.rotationDegrees) { mutableFloatStateOf(clip.rotationDegrees.toFloat()) }
+    val initialSignedRot = remember(clip.id, clip.rotationDegrees) {
+        val r = ((clip.rotationDegrees % 360) + 360) % 360
+        if (r > 180) (r - 360).toFloat() else r.toFloat()
+    }
+    var rot by remember(clip.id, clip.rotationDegrees) { mutableFloatStateOf(initialSignedRot) }
     var flipH by remember(clip.id, clip.flipHorizontal) { mutableStateOf(clip.flipHorizontal) }
     var flipV by remember(clip.id, clip.flipVertical) { mutableStateOf(clip.flipVertical) }
+    var pendingTemplateId by remember(clip.id) { mutableStateOf<String?>(null) }
 
-    fun push() {
+    fun pushTransform() {
         onEvent(
             EditorEvent.ApplyTransform(
                 rotationDegrees = rot.roundToInt(),
@@ -1139,19 +1196,90 @@ internal fun ContextualTransformSubpage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 52.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        CompactMenuSlider("Rotate", "${rot.roundToInt()}°", rot, -180f..180f) { rot = it; push() }
+        // Center-zero rotation slider (-180..+180) + quick cardinal angle chips
+        CompactMenuSlider("Angle", "${rot.roundToInt()}°", rot, -180f..180f) {
+            rot = it
+            pushTransform()
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (deg in listOf(-90, 0, 90, 180)) {
+                val degSelected = kotlin.math.abs(rot - deg) < 2f
+                Box(modifier = Modifier.weight(1f)) {
+                    MiniPresetChip(
+                        label = "${deg}°",
+                        selected = degSelected,
+                        accent = EditorStudioTokens.SelectionGold,
+                        onClick = {
+                            rot = deg.toFloat()
+                            pushTransform()
+                        },
+                    )
+                }
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(modifier = Modifier.weight(1f)) {
-                MiniPresetChip("Flip H", flipH, EditorStudioTokens.TrackVideo) { flipH = !flipH; push() }
+                MiniPresetChip("Flip H", flipH, EditorStudioTokens.TrackVideo) { flipH = !flipH; pushTransform() }
             }
             Box(modifier = Modifier.weight(1f)) {
-                MiniPresetChip("Flip V", flipV, EditorStudioTokens.TrackVideo) { flipV = !flipV; push() }
+                MiniPresetChip("Flip V", flipV, EditorStudioTokens.TrackVideo) { flipV = !flipV; pushTransform() }
+            }
+        }
+        if (isOverlayTrack) {
+            Text(
+                text = if (pendingTemplateId != null) "Layout Templates · Tap ✓ to Save" else "Layout Templates (Live Preview)",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (pendingTemplateId != null) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TextSecondary,
+            )
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxWidth().height(104.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(TRANSFORM_LAYOUT_TEMPLATES, key = { it.id }) { tpl ->
+                    val sel = pendingTemplateId == tpl.id
+                    MiniPresetChip(
+                        label = tpl.label,
+                        selected = sel,
+                        accent = EditorStudioTokens.AccentConfirmGreen,
+                    ) {
+                        pendingTemplateId = tpl.id
+                        val target = CanvasTransformTarget.OverlayClip(clip.id)
+                        onDraftPreview(
+                            CanvasLiveOverride(
+                                target = target,
+                                centerX = tpl.centerX,
+                                centerY = tpl.centerY,
+                                sizeValue = tpl.widthFrac,
+                                rotationDegrees = rot,
+                                heightFraction = tpl.heightFrac,
+                            ),
+                        )
+                        onRegisterCommit {
+                            onEvent(
+                                EditorEvent.ApplyOverlayPosition(
+                                    centerX = tpl.centerX,
+                                    centerY = tpl.centerY,
+                                    widthFraction = tpl.widthFrac,
+                                    rotationDegrees = CanvasDirectManipulation.toClipRotationDegrees(rot),
+                                    heightFraction = tpl.heightFrac,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
         SubpageActionRow("Reset Transform", Icons.Rounded.Refresh, EditorStudioTokens.TextSecondary) {
+            pendingTemplateId = null
+            onDraftPreview(null)
+            onRegisterCommit(null)
+            rot = 0f; flipH = false; flipV = false
             onEvent(EditorEvent.ResetSelectedTransform)
         }
     }
@@ -1881,17 +2009,59 @@ private fun VerticalBarControl(
 }
 
 @Composable
+internal fun speedToQuarterSliderPos(speed: Float): Float {
+    val s = speed.coerceIn(0.125f, 8.0f)
+    return if (s <= 1.0f) {
+        ((s - 0.125f) / (1.0f - 0.125f)) * 0.25f
+    } else {
+        0.25f + ((s - 1.0f) / (8.0f - 1.0f)) * 0.75f
+    }.coerceIn(0f, 1f)
+}
+
+internal fun quarterSliderPosToSpeed(pos: Float): Float {
+    val p = pos.coerceIn(0f, 1f)
+    if (kotlin.math.abs(p - 0.25f) < 0.015f) return 1.0f
+    return if (p <= 0.25f) {
+        0.125f + (p / 0.25f) * (1.0f - 0.125f)
+    } else {
+        1.0f + ((p - 0.25f) / 0.75f) * (8.0f - 1.0f)
+    }.coerceIn(0.125f, 8.0f)
+}
+
+private fun filterPresetSwatchColors(preset: VideoFilterPreset): Pair<Color, Color> = when (preset) {
+    VideoFilterPreset.NONE -> Color(0xFF334155) to Color(0xFF475569)
+    VideoFilterPreset.VIVID -> Color(0xFFFF6B6B) to Color(0xFFFFD93D)
+    VideoFilterPreset.WARM, VideoFilterPreset.GOLDEN_SUNSET -> Color(0xFFF59E0B) to Color(0xFFEF4444)
+    VideoFilterPreset.COOL, VideoFilterPreset.CINEMATIC_COOL -> Color(0xFF0EA5E9) to Color(0xFF6366F1)
+    VideoFilterPreset.BW, VideoFilterPreset.FILM_NOIR, VideoFilterPreset.NOIR_PUNCH -> Color(0xFF1E293B) to Color(0xFFCBD5E1)
+    VideoFilterPreset.CYBER_NEON, VideoFilterPreset.TOKYO_NIGHT -> Color(0xFFEC4899) to Color(0xFF06B6D4)
+    VideoFilterPreset.AURORA_GLOW -> Color(0xFF10B981) to Color(0xFF8B5CF6)
+    VideoFilterPreset.RETRO_FILM, VideoFilterPreset.VINTAGE -> Color(0xFFD97706) to Color(0xFF78350F)
+    else -> {
+        val h = (preset.ordinal * 47) % 360
+        Color.hsl(h.toFloat(), 0.62f, 0.45f) to Color.hsl(((h + 38) % 360).toFloat(), 0.68f, 0.32f)
+    }
+}
+
+@Composable
 private fun CompactMenuSlider(
     label: String,
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    anchorFraction: Float? = null,
     onValueChange: (Float) -> Unit,
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var localValue by remember { mutableFloatStateOf(value.coerceIn(range.start, range.endInclusive)) }
     val latestOnChange by rememberUpdatedState(onValueChange)
     val lastEmitMs = remember { longArrayOf(0L) }
+    val isBipolar = range.start < 0f && range.endInclusive > 0f
+    val markerFrac = anchorFraction ?: if (isBipolar) {
+        ((0f - range.start) / (range.endInclusive - range.start).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+    } else {
+        null
+    }
 
     if (!isDragging) {
         localValue = value.coerceIn(range.start, range.endInclusive)
@@ -1905,25 +2075,41 @@ private fun CompactMenuSlider(
             Text(label, fontSize = 9.5.sp, color = EditorStudioTokens.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(valueText, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = EditorStudioTokens.TextPrimary, maxLines = 1)
         }
-        Slider(
-            value = localValue.coerceIn(range.start, range.endInclusive),
-            onValueChange = { next ->
-                isDragging = true
-                val clamped = next.coerceIn(range.start, range.endInclusive)
-                localValue = clamped
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastEmitMs[0] >= 32L) {
-                    lastEmitMs[0] = now
-                    latestOnChange(clamped)
+        Box(modifier = Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.Center) {
+            if (markerFrac != null) {
+                Canvas(modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 10.dp)) {
+                    val x = size.width * markerFrac
+                    drawLine(
+                        color = EditorStudioTokens.SelectionGold.copy(alpha = 0.85f),
+                        start = androidx.compose.ui.geometry.Offset(x, size.height * 0.2f),
+                        end = androidx.compose.ui.geometry.Offset(x, size.height * 0.8f),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
                 }
-            },
-            onValueChangeFinished = {
-                isDragging = false
-                latestOnChange(localValue.coerceIn(range.start, range.endInclusive))
-            },
-            valueRange = range,
-            modifier = Modifier.fillMaxWidth().height(26.dp),
-        )
+            }
+            Slider(
+                value = localValue.coerceIn(range.start, range.endInclusive),
+                onValueChange = { next ->
+                    isDragging = true
+                    val span = (range.endInclusive - range.start).coerceAtLeast(1e-4f)
+                    val snapped = if (isBipolar && kotlin.math.abs(next) <= span * 0.02f) 0f else next
+                    val clamped = snapped.coerceIn(range.start, range.endInclusive)
+                    localValue = clamped
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastEmitMs[0] >= 24L) {
+                        lastEmitMs[0] = now
+                        latestOnChange(clamped)
+                    }
+                },
+                onValueChangeFinished = {
+                    isDragging = false
+                    latestOnChange(localValue.coerceIn(range.start, range.endInclusive))
+                },
+                valueRange = range,
+                modifier = Modifier.fillMaxWidth().height(26.dp),
+            )
+        }
     }
 }
 

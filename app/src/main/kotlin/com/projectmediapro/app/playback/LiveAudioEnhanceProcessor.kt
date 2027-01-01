@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 
 /**
@@ -23,6 +24,66 @@ import kotlin.math.abs
  * rebuilt ONLY on structural changes (rate/channels/EQ/gate/sweep window); gain-like edits
  * (volume, boost, fades, duck) refresh in place with zero pipeline teardown.
  */
+/**
+ * Lock-free real-time stereo PCM meter bus fed directly by [LiveAudioEnhanceProcessor] on
+ * ExoPlayer's audio render thread. UI reads [readLevels] at 30-60 Hz; levels decay smoothly
+ * to 0 when paused or silent (zero fake animation).
+ */
+object LiveAudioMeterBus {
+    @Volatile private var leftRms: Float = 0f
+    @Volatile private var rightRms: Float = 0f
+    @Volatile private var lastSampleAtNs: Long = 0L
+
+    fun publishPcm16(buffer: ByteBuffer, channels: Int) {
+        val start = buffer.position()
+        val end = buffer.limit()
+        val ch = channels.coerceAtLeast(1)
+        val bytesPerFrame = ch * 2
+        val totalFrames = (end - start) / bytesPerFrame
+        if (totalFrames <= 0) return
+        val stride = (totalFrames / 128).coerceAtLeast(1)
+        var sumSqL = 0.0
+        var sumSqR = 0.0
+        var peakL = 0f
+        var peakR = 0f
+        var count = 0
+        var f = 0
+        while (f < totalFrames) {
+            val offset = start + f * bytesPerFrame
+            val sL = buffer.getShort(offset).toFloat() / 32768f
+            val sR = if (ch >= 2) buffer.getShort(offset + 2).toFloat() / 32768f else sL
+            val aL = abs(sL)
+            val aR = abs(sR)
+            if (aL > peakL) peakL = aL
+            if (aR > peakR) peakR = aR
+            sumSqL += (sL * sL).toDouble()
+            sumSqR += (sR * sR).toDouble()
+            count++
+            f += stride
+        }
+        if (count > 0) {
+            val rmsL = sqrt((sumSqL / count).toFloat())
+            val rmsR = sqrt((sumSqR / count).toFloat())
+            // Perceptual loudness curve: blend RMS and peak so quiet speech and loud beats both read clearly
+            leftRms = ((rmsL * 1.45f + peakL * 0.45f)).coerceIn(0f, 1f)
+            rightRms = ((rmsR * 1.45f + peakR * 0.45f)).coerceIn(0f, 1f)
+            lastSampleAtNs = System.nanoTime()
+        }
+    }
+
+    fun clear() {
+        leftRms = 0f
+        rightRms = 0f
+        lastSampleAtNs = 0L
+    }
+
+    fun readLevels(nowNs: Long = System.nanoTime()): Pair<Float, Float> {
+        val ts = lastSampleAtNs
+        if (ts == 0L || (nowNs - ts) > 220_000_000L) return 0f to 0f
+        return leftRms to rightRms
+    }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 class LiveAudioEnhanceProcessor(
     private val clipTimelineStartMs: Long = 0L,
@@ -120,9 +181,10 @@ class LiveAudioEnhanceProcessor(
             chain?.release()
             chain = null
             if (frameCount > 0) framesProcessed += frameCount
-            val out = replaceOutputBuffer(remaining)
+            val out = replaceOutputBuffer(remaining).order(ByteOrder.nativeOrder())
             out.put(inputBuffer)
             out.flip()
+            LiveAudioMeterBus.publishPcm16(out, channels)
             return
         }
         if (frameCount <= 0) {
@@ -141,6 +203,7 @@ class LiveAudioEnhanceProcessor(
         framesProcessed += frameCount
         if (inputBuffer.hasRemaining()) inputBuffer.position(inputBuffer.limit())
         out.flip()
+        LiveAudioMeterBus.publishPcm16(out, channels)
     }
 
 

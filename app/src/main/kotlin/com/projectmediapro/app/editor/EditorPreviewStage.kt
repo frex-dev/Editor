@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -157,6 +158,8 @@ fun EditorPreviewStage(
     onStageBoundsChanged: PreviewBoundsCallback? = null,
     panZoomEditClipId: String? = null,
     panZoomEditingEnd: Boolean = false,
+    cropEditClipId: String? = null,
+    externalLiveOverride: CanvasLiveOverride? = null,
 ) {
     val project = loaded.project
     val stageContext = LocalContext.current
@@ -312,9 +315,10 @@ fun EditorPreviewStage(
                     engine = engine,
                     playheadFlow = playheadFlow,
                     stageMaxWidth = maxWidth,
+                    stageMaxHeight = maxHeight,
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
-                    liveOverride = liveOverride,
+                    liveOverride = externalLiveOverride ?: liveOverride,
                     hideSelectionChrome = isCapturing,
                 )
 
@@ -344,10 +348,22 @@ fun EditorPreviewStage(
                         if (panZoomEditClipId == null) null
                         else project.videoClips().firstOrNull { it.id == panZoomEditClipId }
                     }
+                    val cropClip = remember(project, cropEditClipId) {
+                        if (cropEditClipId == null) null
+                        else project.findClipLocation(cropEditClipId)?.clip
+                    }
                     if (panZoomClip != null) {
                         PanZoomPreviewGestureOverlay(
                             clip = panZoomClip,
                             editingEnd = panZoomEditingEnd,
+                            stageWidthPx = stageWidthPx,
+                            stageHeightPx = stageHeightPx,
+                            onEvent = onEvent,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (cropClip != null) {
+                        CropPreviewGestureOverlay(
+                            clip = cropClip,
                             stageWidthPx = stageWidthPx,
                             stageHeightPx = stageHeightPx,
                             onEvent = onEvent,
@@ -360,7 +376,7 @@ fun EditorPreviewStage(
                             playheadFlow = playheadFlow,
                             stageWidthPx = stageWidthPx,
                             stageHeightPx = stageHeightPx,
-                            liveOverride = liveOverride,
+                            liveOverride = externalLiveOverride ?: liveOverride,
                             activeSnap = activeSnap,
                             onLiveOverrideChange = { liveOverride = it },
                             onActiveSnapChange = { activeSnap = it },
@@ -520,6 +536,7 @@ private fun PreviewDynamicLayers(
     engine: StudioPlaybackEngine,
     playheadFlow: StateFlow<Long>,
     stageMaxWidth: Dp,
+    stageMaxHeight: Dp,
     stageWidthPx: Float,
     stageHeightPx: Float,
     liveOverride: CanvasLiveOverride? = null,
@@ -584,6 +601,13 @@ private fun PreviewDynamicLayers(
                 val effCenterY = activeOverlayOverride?.centerY ?: resolved.centerY
                 val effWidthFrac = (activeOverlayOverride?.sizeValue ?: overlay.overlayWidthFraction)
                     .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                val effHeightFrac = when {
+                    activeOverlayOverride != null && activeOverlayOverride.heightFraction > 0.001f ->
+                        activeOverlayOverride.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                    overlay.overlayHeightFraction > 0.001f ->
+                        overlay.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+                    else -> 0f
+                }
                 val effRotation = activeOverlayOverride?.rotationDegrees ?: resolved.rotationDegrees
                 val style = overlay.overlayStyle?.sanitized()
                 val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
@@ -616,23 +640,13 @@ private fun PreviewDynamicLayers(
                             .align(Alignment.Center)
                             .offset { IntOffset(offsetXPx, offsetYPx) }
                             .width(boxW)
+                            .then(if (effHeightFrac > 0.001f) Modifier.height(stageMaxHeight * effHeightFrac) else Modifier)
                             .graphicsLayer {
                                 scaleX = resolved.scale
                                 scaleY = resolved.scale
                                 rotationZ = effRotation
                                 alpha = combinedOpacity
-                            }
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        width = 1.5.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(4.dp),
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                            },
                     ) {
                         val overlayMaskModifier = if (overlay.hasActiveMask) {
                             val maskStack = overlay.mask
@@ -2029,6 +2043,106 @@ private fun PanZoomPreviewGestureOverlay(
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = EditorStudioTokens.SelectionGold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CropPreviewGestureOverlay(
+    clip: Clip,
+    stageWidthPx: Float,
+    stageHeightPx: Float,
+    onEvent: (EditorEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestClip by rememberUpdatedState(clip)
+    val latestOnEvent by rememberUpdatedState(onEvent)
+    val latestW by rememberUpdatedState(stageWidthPx.coerceAtLeast(1f))
+    val latestH by rememberUpdatedState(stageHeightPx.coerceAtLeast(1f))
+    val activeCrop = (clip.crop ?: ClipCrop()).sanitized()
+    val primary = MaterialTheme.colorScheme.primary
+
+    Box(
+        modifier = modifier.pointerInput(clip.id) {
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val cur = (latestClip.crop ?: ClipCrop()).sanitized()
+                    val lPx = cur.left * latestW
+                    val rPx = cur.right * latestW
+                    val tPx = cur.top * latestH
+                    val bPx = cur.bottom * latestH
+                    val px = down.position.x
+                    val py = down.position.y
+                    val slop = 44f
+                    val nearL = kotlin.math.abs(px - lPx) <= slop
+                    val nearR = kotlin.math.abs(px - rPx) <= slop
+                    val nearT = kotlin.math.abs(py - tPx) <= slop
+                    val nearB = kotlin.math.abs(py - bPx) <= slop
+                    val dragL = nearL || (!nearR && !nearT && !nearB && px < (lPx + rPx) * 0.5f && kotlin.math.abs(px - lPx) < kotlin.math.abs(py - tPx))
+                    val dragR = nearR
+                    val dragT = nearT
+                    val dragB = nearB
+                    val startX = px
+                    val startY = py
+                    down.consume()
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val p = ev.changes.firstOrNull { it.pressed } ?: break
+                        val dxFrac = (p.position.x - startX) / latestW
+                        val dyFrac = (p.position.y - startY) / latestH
+                        val nextL = if (dragL) (cur.left + dxFrac).coerceIn(0f, (cur.right - 0.1f).coerceAtLeast(0f)) else cur.left
+                        val nextR = if (dragR) (cur.right + dxFrac).coerceIn((nextL + 0.1f).coerceAtMost(1f), 1f) else cur.right
+                        val nextT = if (dragT) (cur.top + dyFrac).coerceIn(0f, (cur.bottom - 0.1f).coerceAtLeast(0f)) else cur.top
+                        val nextB = if (dragB) (cur.bottom + dyFrac).coerceIn((nextT + 0.1f).coerceAtMost(1f), 1f) else cur.bottom
+                        val next = ClipCrop(nextL, nextT, nextR, nextB).sanitized()
+                        latestOnEvent(EditorEvent.ApplyCrop(if (next.isIdentity) null else next))
+                        p.consume()
+                    }
+                }
+            }
+        },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val l = activeCrop.left * size.width
+            val r = activeCrop.right * size.width
+            val t = activeCrop.top * size.height
+            val b = activeCrop.bottom * size.height
+            val scrim = Color.Black.copy(alpha = 0.56f)
+            if (t > 0f) drawRect(scrim, topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(size.width, t))
+            if (b < size.height) drawRect(scrim, topLeft = Offset(0f, b), size = androidx.compose.ui.geometry.Size(size.width, size.height - b))
+            if (l > 0f) drawRect(scrim, topLeft = Offset(0f, t), size = androidx.compose.ui.geometry.Size(l, (b - t).coerceAtLeast(0f)))
+            if (r < size.width) drawRect(scrim, topLeft = Offset(r, t), size = androidx.compose.ui.geometry.Size(size.width - r, (b - t).coerceAtLeast(0f)))
+            // Crop frame + rule-of-thirds grid
+            val cw = (r - l).coerceAtLeast(1f)
+            val ch = (b - t).coerceAtLeast(1f)
+            drawRect(color = primary, topLeft = Offset(l, t), size = androidx.compose.ui.geometry.Size(cw, ch), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+            for (i in 1..2) {
+                val gx = l + cw * (i / 3f)
+                val gy = t + ch * (i / 3f)
+                drawLine(Color.White.copy(alpha = 0.35f), Offset(gx, t), Offset(gx, b), strokeWidth = 1.dp.toPx())
+                drawLine(Color.White.copy(alpha = 0.35f), Offset(l, gy), Offset(r, gy), strokeWidth = 1.dp.toPx())
+            }
+            // Corner & edge grab handles
+            val hr = 6.dp.toPx()
+            val handles = listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b), Offset((l + r) * 0.5f, t), Offset((l + r) * 0.5f, b), Offset(l, (t + b) * 0.5f), Offset(r, (t + b) * 0.5f))
+            for (h in handles) {
+                drawCircle(Color.White, radius = hr, center = h)
+                drawCircle(primary, radius = hr, center = h, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+            }
+        }
+        Surface(
+            color = EditorStudioTokens.ChromePanel.copy(alpha = 0.85f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp),
+        ) {
+            Text(
+                text = "CROP · DRAG EDGES OR CORNERS",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = primary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }

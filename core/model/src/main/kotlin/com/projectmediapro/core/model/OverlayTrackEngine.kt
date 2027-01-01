@@ -132,12 +132,21 @@ object OverlayTrackEngine {
         centerY: Float,
         widthFraction: Float,
         rotationDegrees: Int? = null,
+        heightFraction: Float? = null,
     ): Project {
-        val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_OVERLAY_CENTER_X, Clip.DEFAULT_OVERLAY_CENTER_Y, Clip.DEFAULT_OVERLAY_WIDTH_FRACTION)
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
             val clip = clips[clipIndex]
+            val maxDim = if (clip.isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
+            val clampedX = if (centerX.isFinite()) centerX.coerceIn(-1.5f, 2.5f) else Clip.DEFAULT_OVERLAY_CENTER_X
+            val clampedY = if (centerY.isFinite()) centerY.coerceIn(-1.5f, 2.5f) else Clip.DEFAULT_OVERLAY_CENTER_Y
+            val clampedWidth = if (widthFraction.isFinite()) widthFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim) else Clip.DEFAULT_OVERLAY_WIDTH_FRACTION
+            val nextHeight = when {
+                heightFraction == null -> clip.overlayHeightFraction
+                !heightFraction.isFinite() || heightFraction <= 0.001f -> 0f
+                else -> heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+            }
             val nextRotation = rotationDegrees?.let { ((it % 360) + 360) % 360 } ?: clip.rotationDegrees
-            if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth && clip.rotationDegrees == nextRotation) return@modifyClipTrack null
+            if (clip.overlayCenterX == clampedX && clip.overlayCenterY == clampedY && clip.overlayWidthFraction == clampedWidth && clip.overlayHeightFraction == nextHeight && clip.rotationDegrees == nextRotation) return@modifyClipTrack null
             val baseX = if (clip.overlayCenterX.isFinite()) clip.overlayCenterX else Clip.DEFAULT_OVERLAY_CENTER_X
             val baseY = if (clip.overlayCenterY.isFinite()) clip.overlayCenterY else Clip.DEFAULT_OVERLAY_CENTER_Y
             val dx = clampedX - baseX
@@ -156,6 +165,7 @@ object OverlayTrackEngine {
                         overlayCenterX = clampedX,
                         overlayCenterY = clampedY,
                         overlayWidthFraction = clampedWidth,
+                        overlayHeightFraction = nextHeight,
                         rotationDegrees = nextRotation,
                         keyframes = shiftedKeyframes,
                     ),

@@ -597,10 +597,15 @@ class Media3VideoExporter(
                 } else {
                     null
                 }
+                val fxRegion = if (activeFx != null) {
+                    com.projectmediapro.core.model.FloraFxRuntime.activeFxRegionAt(project, timelineMs)
+                } else {
+                    com.projectmediapro.core.model.FloraFxRegion.FULL_FRAME
+                }
                 val match = gradeIntervals.firstOrNull { (start, end, _) -> timelineMs in start until end }
                     ?: gradeIntervals.lastOrNull { (start, _, _) -> timelineMs >= start }
                     ?: gradeIntervals.firstOrNull()
-                if (match == null) {
+                val baseParams = if (match == null) {
                     EditorPlaybackMapper.toColorGradeParams(activeFx)
                 } else {
                     val (startMs, endMs, clip) = match
@@ -612,6 +617,16 @@ class Media3VideoExporter(
                         clip.visualEffects
                     }
                     EditorPlaybackMapper.toColorGradeParamsAt(mergedFx, posInClipMs, durMs, clip.animation)
+                }
+                if (activeFx != null && !fxRegion.isFullFrame) {
+                    baseParams.copy(
+                        fxRegionLeft = fxRegion.left,
+                        fxRegionTop = fxRegion.top,
+                        fxRegionRight = fxRegion.right,
+                        fxRegionBottom = fxRegion.bottom,
+                    )
+                } else {
+                    baseParams
                 }
             }
             compositionVideoEffects.add(

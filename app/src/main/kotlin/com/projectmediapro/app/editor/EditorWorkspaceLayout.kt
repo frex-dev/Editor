@@ -71,9 +71,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.projectmediapro.core.model.TrackType
-import com.projectmediapro.core.model.videoClips
-import com.projectmediapro.core.model.audioClips
-import com.projectmediapro.core.model.TimelineSanitizer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -90,13 +87,12 @@ import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.ProjectMediaStorage
 import com.projectmediapro.app.data.media.VoiceoverRecorder
+import com.projectmediapro.app.playback.LiveAudioMeterBus
 import com.projectmediapro.app.playback.PlaybackDiagnostic
 import com.projectmediapro.app.playback.StudioPlaybackEngine
 import com.projectmediapro.core.designsystem.theme.MediaProMotionEasing
 import com.projectmediapro.core.designsystem.theme.MediaProTransitions
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.math.sin
-import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 /**
@@ -308,11 +304,15 @@ fun EditorLandscapeWorkspace(
     var requestedSubpage by remember { mutableStateOf<ContextualSubpage?>(null) }
     var panZoomEditClipId by remember { mutableStateOf<String?>(null) }
     var panZoomEditingEnd by remember { mutableStateOf(false) }
+    var cropEditClipId by remember { mutableStateOf<String?>(null) }
+    var transformDraftOverride by remember { mutableStateOf<CanvasLiveOverride?>(null) }
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
     val masterMuted by masterMutedFlow.collectAsStateWithLifecycle()
     LaunchedEffect(hasSelection) {
         if (!hasSelection) {
             panZoomEditClipId = null
+            cropEditClipId = null
+            transformDraftOverride = null
         }
     }
 
@@ -400,6 +400,8 @@ fun EditorLandscapeWorkspace(
                     onStageBoundsChanged = onStageBoundsChanged,
                     panZoomEditClipId = panZoomEditClipId,
                     panZoomEditingEnd = panZoomEditingEnd,
+                    cropEditClipId = cropEditClipId,
+                    externalLiveOverride = transformDraftOverride,
                 )
             }
 
@@ -430,6 +432,12 @@ fun EditorLandscapeWorkspace(
                             onPanZoomModeChange = { clipId, editingEnd ->
                                 panZoomEditClipId = clipId
                                 panZoomEditingEnd = editingEnd
+                            },
+                            onCropModeChange = { clipId ->
+                                cropEditClipId = clipId
+                            },
+                            onTransformDraftPreview = { draft ->
+                                transformDraftOverride = draft
                             },
                         )
                     } else {
@@ -998,27 +1006,74 @@ private fun MenuBoxPlayPauseButton(
     modifier: Modifier = Modifier,
 ) {
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
-    Surface(
-        onClick = onToggle,
-        shape = CircleShape,
-        color = EditorStudioTokens.AccentExport,
-        contentColor = Color.White,
-        shadowElevation = 4.dp,
-        modifier = modifier
-            .size(40.dp)
-            .border(
-                width = 1.dp,
-                color = Color.White.copy(alpha = 0.25f),
-                shape = CircleShape,
-            ),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (isPlaying) "Pause preview" else "Play preview",
-                modifier = Modifier.size(22.dp),
+    val outerRingBrush = remember(isPlaying) {
+        if (isPlaying) {
+            Brush.sweepGradient(
+                colors = listOf(
+                    Color(0xFF34D399),
+                    Color(0xFF06B6D4),
+                    Color(0xFF10B981),
+                    Color(0xFF34D399),
+                ),
+            )
+        } else {
+            Brush.sweepGradient(
+                colors = listOf(
+                    Color(0xFF10B981),
+                    Color(0xFF38BDF8),
+                    Color(0xFF6366F1),
+                    Color(0xFF10B981),
+                ),
             )
         }
+    }
+    val coreBrush = remember(isPlaying) {
+        if (isPlaying) {
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF1B2B26),
+                    Color(0xFF0D1418),
+                ),
+            )
+        } else {
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF10B981),
+                    Color(0xFF059669),
+                    Color(0xFF047857),
+                ),
+            )
+        }
+    }
+    Box(
+        modifier = modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF090C12))
+            .border(width = 1.8.dp, brush = outerRingBrush, shape = CircleShape)
+            .padding(3.dp)
+            .clip(CircleShape)
+            .background(coreBrush)
+            .border(
+                width = 0.8.dp,
+                color = Color.White.copy(alpha = if (isPlaying) 0.22f else 0.34f),
+                shape = CircleShape,
+            )
+            .clickable(
+                role = Role.Button,
+                onClick = onToggle,
+            )
+            .semantics {
+                contentDescription = if (isPlaying) "Pause preview" else "Play preview"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            tint = if (isPlaying) Color(0xFF34D399) else Color.White,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -1030,54 +1085,26 @@ private fun LeftToolbarLiveStereoMeter(
     playheadFlow: StateFlow<Long>,
     modifier: Modifier = Modifier,
 ) {
-    val latestProject by rememberUpdatedState(loaded.project)
     val latestMuted by rememberUpdatedState(masterMuted)
-    var leftLevel by remember { mutableFloatStateOf(0.08f) }
-    var rightLevel by remember { mutableFloatStateOf(0.08f) }
+    var leftLevel by remember { mutableFloatStateOf(0f) }
+    var rightLevel by remember { mutableFloatStateOf(0f) }
 
+    // Real-time stereo PCM meter fed directly by LiveAudioMeterBus (zero fake animation)
     LaunchedEffect(Unit) {
-        var smoothL = 0.08f
-        var smoothR = 0.08f
-        var phase = 0f
+        var smoothL = 0f
+        var smoothR = 0f
         while (true) {
-            val ms = playheadFlow.value
-            val proj = latestProject
-            var targetL = 0f
-            var targetR = 0f
-            if (!latestMuted) {
-                val activeClips = proj.videoClips().filter { clip ->
-                    !clip.isStillImage && !clip.muted && clip.volume > 0.001f &&
-                        ms >= clip.startTimeMs && ms < clip.startTimeMs + TimelineSanitizer.effectiveDurationMs(clip)
-                } + proj.audioClips().filter { clip ->
-                    !clip.muted && clip.volume > 0.001f &&
-                        ms >= clip.startTimeMs && ms < clip.startTimeMs + TimelineSanitizer.effectiveDurationMs(clip)
-                }
-                if (activeClips.isNotEmpty()) {
-                    var sumL = 0f
-                    var sumR = 0f
-                    val t = ms / 1_000f
-                    for ((idx, c) in activeClips.withIndex()) {
-                        val vol = c.volume.coerceIn(0f, 2f)
-                        val enh = c.audioEnhance
-                        val chL = (enh?.safeLeftChannelGain ?: 1f).coerceIn(0f, 2f)
-                        val chR = (enh?.safeRightChannelGain ?: 1f).coerceIn(0f, 2f)
-                        val seed = (c.id.hashCode() and 0xFF) * 0.07f + idx * 1.13f
-                        val envL = (0.42f + 0.30f * abs(sin(t * 7.3f + seed + phase)) + 0.22f * abs(sin(t * 17.9f + seed * 1.7f)))
-                        val envR = (0.42f + 0.30f * abs(sin(t * 6.9f + seed + 0.9f + phase)) + 0.22f * abs(sin(t * 19.1f + seed * 1.3f)))
-                        sumL += (vol * chL * envL)
-                        sumR += (vol * chR * envR)
-                    }
-                    targetL = (sumL * 0.62f).coerceIn(0.05f, 1f)
-                    targetR = (sumR * 0.62f).coerceIn(0.05f, 1f)
-                }
+            val (rawL, rawR) = if (latestMuted) {
+                0f to 0f
+            } else {
+                LiveAudioMeterBus.readLevels()
             }
-            // Fast attack, smooth decay for natural VU meter dancing motion
-            smoothL = if (targetL > smoothL) smoothL + (targetL - smoothL) * 0.52f else smoothL + (targetL - smoothL) * 0.24f
-            smoothR = if (targetR > smoothR) smoothR + (targetR - smoothR) * 0.52f else smoothR + (targetR - smoothR) * 0.24f
-            leftLevel = smoothL.coerceIn(0.02f, 1f)
-            rightLevel = smoothR.coerceIn(0.02f, 1f)
-            phase += 0.14f
-            delay(33L)
+            // Fast attack on transients, natural ballistic decay to 0 on silence
+            smoothL = if (rawL > smoothL) smoothL + (rawL - smoothL) * 0.68f else smoothL + (rawL - smoothL) * 0.28f
+            smoothR = if (rawR > smoothR) smoothR + (rawR - smoothR) * 0.68f else smoothR + (rawR - smoothR) * 0.28f
+            leftLevel = if (smoothL < 0.005f) 0f else smoothL.coerceIn(0f, 1f)
+            rightLevel = if (smoothR < 0.005f) 0f else smoothR.coerceIn(0f, 1f)
+            delay(24L)
         }
     }
 
@@ -1120,15 +1147,17 @@ private fun LeftToolbarLiveStereoMeter(
                 size = Size(barW, size.height),
                 cornerRadius = radius,
             )
-            val leftH = (size.height * leftLevel).coerceIn(2f, size.height)
-            drawRoundRect(
-                brush = fullGradient,
-                topLeft = Offset(0f, size.height - leftH),
-                size = Size(barW, leftH),
-                cornerRadius = radius,
-            )
+            if (leftLevel > 0.001f) {
+                val leftH = (size.height * leftLevel).coerceIn(2f, size.height)
+                drawRoundRect(
+                    brush = fullGradient,
+                    topLeft = Offset(0f, size.height - leftH),
+                    size = Size(barW, leftH),
+                    cornerRadius = radius,
+                )
+            }
 
-            // Right channel track + dancing gradient fill
+            // Right channel track + real PCM level fill
             val rightX = barW + gap
             drawRoundRect(
                 color = trackBg,
@@ -1136,13 +1165,15 @@ private fun LeftToolbarLiveStereoMeter(
                 size = Size(barW, size.height),
                 cornerRadius = radius,
             )
-            val rightH = (size.height * rightLevel).coerceIn(2f, size.height)
-            drawRoundRect(
-                brush = fullGradient,
-                topLeft = Offset(rightX, size.height - rightH),
-                size = Size(barW, rightH),
-                cornerRadius = radius,
-            )
+            if (rightLevel > 0.001f) {
+                val rightH = (size.height * rightLevel).coerceIn(2f, size.height)
+                drawRoundRect(
+                    brush = fullGradient,
+                    topLeft = Offset(rightX, size.height - rightH),
+                    size = Size(barW, rightH),
+                    cornerRadius = radius,
+                )
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

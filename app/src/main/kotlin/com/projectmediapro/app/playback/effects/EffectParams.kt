@@ -78,6 +78,11 @@ data class ColorGradeParams(
     val transitionPrismSplit: Float = 0f,
     val transitionGlMode: Int = ClipTransitionTransform.GL_MODE_NONE,
     val transitionGlProgress: Float = 0f,
+    /** Normalized [0..1] canvas bounds where FX grading applies (0,0,1,1 = full frame). */
+    val fxRegionLeft: Float = 0f,
+    val fxRegionTop: Float = 0f,
+    val fxRegionRight: Float = 1f,
+    val fxRegionBottom: Float = 1f,
 ) {
     fun sanitized(): ColorGradeParams {
         val rawGlMode = transitionGlMode.coerceIn(
@@ -139,6 +144,10 @@ data class ColorGradeParams(
         transitionPrismSplit = clamp01(transitionPrismSplit),
         transitionGlMode = cleanGlMode,
         transitionGlProgress = cleanGlProgress,
+        fxRegionLeft = if (fxRegionLeft.isFinite()) fxRegionLeft.coerceIn(0f, 0.98f) else 0f,
+        fxRegionTop = if (fxRegionTop.isFinite()) fxRegionTop.coerceIn(0f, 0.98f) else 0f,
+        fxRegionRight = if (fxRegionRight.isFinite()) fxRegionRight.coerceIn(0.02f, 1f) else 1f,
+        fxRegionBottom = if (fxRegionBottom.isFinite()) fxRegionBottom.coerceIn(0.02f, 1f) else 1f,
     )
     }
 
@@ -219,6 +228,10 @@ data class ColorGradeParams(
             slitScan = maxOf(b.slitScan, f.slitScan),
             motionBlurIntensity = maxOf(b.motionBlurIntensity, f.motionBlurIntensity),
             motionBlurAngleDegrees = if (f.motionBlurIntensity > b.motionBlurIntensity) f.motionBlurAngleDegrees else b.motionBlurAngleDegrees,
+            fxRegionLeft = f.fxRegionLeft,
+            fxRegionTop = f.fxRegionTop,
+            fxRegionRight = f.fxRegionRight,
+            fxRegionBottom = f.fxRegionBottom,
         ).sanitized()
     }
 

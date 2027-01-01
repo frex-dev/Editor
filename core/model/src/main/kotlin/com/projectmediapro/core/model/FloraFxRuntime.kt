@@ -7,6 +7,29 @@ package com.projectmediapro.core.model
  * [FX_MEDIA_URI_PREFIX] and whose `visualEffects` hold the effect payload. They render **no** box
  * or label on the video canvas — they only apply their visual processing over `[startTimeMs, endMs)`.
  */
+/** Normalized [0..1] viewport rectangle covered by an active FX layer. */
+data class FloraFxRegion(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+) {
+    val isFullFrame: Boolean
+        get() = left <= 0.002f && top <= 0.002f && right >= 0.998f && bottom >= 0.998f
+
+    fun sanitized(): FloraFxRegion {
+        val l = if (left.isFinite()) left.coerceIn(0f, 0.98f) else 0f
+        val t = if (top.isFinite()) top.coerceIn(0f, 0.98f) else 0f
+        val r = if (right.isFinite()) right.coerceIn(l + 0.02f, 1f) else 1f
+        val b = if (bottom.isFinite()) bottom.coerceIn(t + 0.02f, 1f) else 1f
+        return FloraFxRegion(l, t, r, b)
+    }
+
+    companion object {
+        val FULL_FRAME = FloraFxRegion(0f, 0f, 1f, 1f)
+    }
+}
+
 object FloraFxRuntime {
     const val FX_MEDIA_URI_PREFIX: String = "flora://fx/"
     const val DEFAULT_FX_DURATION_MS: Long = 3_000L
@@ -135,6 +158,57 @@ object FloraFxRuntime {
             }
         }
         return merged
+    }
+
+    /** Computes the normalized [0..1] canvas region covered by an FX layer clip. */
+    fun fxRegionFor(clip: Clip): FloraFxRegion {
+        val cx = if (clip.overlayCenterX.isFinite()) clip.overlayCenterX else 0.5f
+        val cy = if (clip.overlayCenterY.isFinite()) clip.overlayCenterY else 0.5f
+        val w = if (clip.overlayWidthFraction.isFinite() && clip.overlayWidthFraction > 0.02f) {
+            clip.overlayWidthFraction
+        } else {
+            1f
+        }
+        val h = if (clip.overlayHeightFraction.isFinite() && clip.overlayHeightFraction > 0.02f) {
+            clip.overlayHeightFraction
+        } else {
+            w
+        }
+        val halfW = w * 0.5f
+        val halfH = h * 0.5f
+        return FloraFxRegion(
+            left = (cx - halfW).coerceIn(0f, 1f),
+            top = (cy - halfH).coerceIn(0f, 1f),
+            right = (cx + halfW).coerceIn(0f, 1f),
+            bottom = (cy + halfH).coerceIn(0f, 1f),
+        ).sanitized()
+    }
+
+    /** Returns the union region of all FX layers active at [timelineMs], or FULL_FRAME if none. */
+    fun activeFxRegionAt(project: Project, timelineMs: Long): FloraFxRegion {
+        val t = timelineMs.coerceAtLeast(0L)
+        var any = false
+        var minL = 1f
+        var minT = 1f
+        var maxR = 0f
+        var maxB = 0f
+        for (track in project.tracks) {
+            if (track.type != TrackType.OVERLAY) continue
+            for (clip in track.clips) {
+                if (!isFxLayer(clip)) continue
+                val start = clip.startTimeMs.coerceAtLeast(0L)
+                val dur = TimelineSanitizer.effectiveDurationMs(clip)
+                if (t >= start && t < start + dur) {
+                    val r = fxRegionFor(clip)
+                    any = true
+                    minL = minOf(minL, r.left)
+                    minT = minOf(minT, r.top)
+                    maxR = maxOf(maxR, r.right)
+                    maxB = maxOf(maxB, r.bottom)
+                }
+            }
+        }
+        return if (!any) FloraFxRegion.FULL_FRAME else FloraFxRegion(minL, minT, maxR, maxB).sanitized()
     }
 
     fun hasAnyFxLayer(project: Project): Boolean =

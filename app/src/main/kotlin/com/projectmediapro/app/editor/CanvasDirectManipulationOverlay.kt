@@ -212,6 +212,10 @@ internal fun CanvasDirectManipulationOverlay(
                         val activeBox = hitBox ?: continue
                         val activeTarget = activeBox.target
                         val initialSize = resolveCurrentSizeValue(latestLoaded, activeTarget)
+                        val activeOverlayClip = (activeTarget as? CanvasTransformTarget.OverlayClip)?.let { latestLoaded.clipFor(it.clipId) }
+                        val isActiveFxLayer = activeOverlayClip?.isFxLayer == true
+                        val initialExplicitHeight = activeOverlayClip?.overlayHeightFraction ?: 0f
+                        val initialBoxHeight = activeBox.heightFraction
                         val initialCenterX = activeBox.centerX
                         val initialCenterY = activeBox.centerY
                         val initialRotation = activeBox.rotationDegrees
@@ -231,6 +235,7 @@ internal fun CanvasDirectManipulationOverlay(
                             centerY = initialCenterY,
                             sizeValue = initialSize,
                             rotationDegrees = initialRotation,
+                            heightFraction = initialExplicitHeight,
                         )
                         var hasMutated = false
                         var pausedOnStart = false
@@ -324,6 +329,30 @@ internal fun CanvasDirectManipulationOverlay(
                                                 startPointerDistPx = startPointerDistFromCenter,
                                                 currentPointerDistPx = curDist,
                                                 currentRotationDegrees = initialRotation,
+                                                startHeightFraction = initialExplicitHeight,
+                                                isFxLayer = isActiveFxLayer,
+                                            )
+                                            hasMutated = true
+                                            latestOnLiveOverride(currentOverride)
+                                        }
+                                        CanvasHandleKind.TOP_MID,
+                                        CanvasHandleKind.BOTTOM_MID,
+                                        CanvasHandleKind.LEFT_MID,
+                                        CanvasHandleKind.RIGHT_MID -> {
+                                            currentOverride = CanvasDirectManipulation.applyEdgeStretch(
+                                                target = activeTarget,
+                                                handle = hitHandle,
+                                                centerX = initialCenterX,
+                                                centerY = initialCenterY,
+                                                startWidthFraction = initialSize,
+                                                startHeightFraction = if (initialExplicitHeight > 0.001f) initialExplicitHeight else initialBoxHeight,
+                                                boxCenterScreenX = boxCenterScreen.x,
+                                                boxCenterScreenY = boxCenterScreen.y,
+                                                currentPointerX = curPos.x,
+                                                currentPointerY = curPos.y,
+                                                rotationDegrees = initialRotation,
+                                                viewport = curViewport,
+                                                isFxLayer = isActiveFxLayer,
                                             )
                                             hasMutated = true
                                             latestOnLiveOverride(currentOverride)
@@ -427,12 +456,26 @@ internal fun CanvasDirectManipulationOverlay(
             val halfW = (selBox.widthFraction * viewport.widthPx * 0.5f).coerceAtLeast(24f)
             val halfH = (selBox.heightFraction * viewport.heightPx * 0.5f).coerceAtLeast(24f)
 
+            val isSelectedFx = (selBox.target as? CanvasTransformTarget.OverlayClip)?.let {
+                loaded.clipFor(it.clipId)?.isFxLayer == true
+            } == true
+            val boxStrokeColor = if (isSelectedFx) EditorStudioTokens.SelectionGold else primaryColor
             rotate(degrees = selBox.rotationDegrees, pivot = Offset(center.x, center.y)) {
+                if (isSelectedFx) {
+                    drawRect(
+                        color = EditorStudioTokens.SelectionGold.copy(alpha = 0.08f),
+                        topLeft = Offset(center.x - halfW, center.y - halfH),
+                        size = Size(halfW * 2f, halfH * 2f),
+                    )
+                }
                 drawRect(
-                    color = primaryColor,
+                    color = boxStrokeColor,
                     topLeft = Offset(center.x - halfW, center.y - halfH),
                     size = Size(halfW * 2f, halfH * 2f),
-                    style = Stroke(width = 2.dp.toPx()),
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = if (isSelectedFx) dashEffect else null,
+                    ),
                 )
             }
 
@@ -455,18 +498,45 @@ internal fun CanvasDirectManipulationOverlay(
                 strokeWidth = 1.5.dp.toPx(),
             )
 
-            // 4 corner resize handles (hidden for rotate-only templates like CALLOUT_ANNOTATOR)
+            // 4 corner handles (aspect-locked) + 4 side mid-handles (free stretch)
             if (selBox.allowMoveAndScale) {
                 val corners = listOf(handles.topLeft, handles.topRight, handles.bottomLeft, handles.bottomRight)
                 for (pt in corners) {
                     val c = Offset(pt.x, pt.y)
                     drawCircle(color = Color.White, radius = handleVisualRadiusPx, center = c)
                     drawCircle(
-                        color = primaryColor,
+                        color = boxStrokeColor,
                         radius = handleVisualRadiusPx,
                         center = c,
-                        style = Stroke(width = 2.dp.toPx()),
+                        style = Stroke(width = 2.2.dp.toPx()),
                     )
+                }
+                val sidePillLong = handleVisualRadiusPx * 1.65f
+                val sidePillShort = handleVisualRadiusPx * 0.78f
+                val sideHandles = listOf(
+                    handles.topMid to true,
+                    handles.bottomMid to true,
+                    handles.leftMid to false,
+                    handles.rightMid to false,
+                )
+                for ((pt, horizontal) in sideHandles) {
+                    val pw = if (horizontal) sidePillLong else sidePillShort
+                    val ph = if (horizontal) sidePillShort else sidePillLong
+                    rotate(degrees = selBox.rotationDegrees, pivot = Offset(pt.x, pt.y)) {
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(pt.x - pw * 0.5f, pt.y - ph * 0.5f),
+                            size = Size(pw, ph),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(sidePillShort * 0.5f, sidePillShort * 0.5f),
+                        )
+                        drawRoundRect(
+                            color = boxStrokeColor,
+                            topLeft = Offset(pt.x - pw * 0.5f, pt.y - ph * 0.5f),
+                            size = Size(pw, ph),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(sidePillShort * 0.5f, sidePillShort * 0.5f),
+                            style = Stroke(width = 1.8.dp.toPx()),
+                        )
+                    }
                 }
             }
 
@@ -522,11 +592,19 @@ private fun buildVisibleHitBoxes(
         if (dur <= 0L || playheadMs < start || playheadMs >= start + dur) continue
         val target = CanvasTransformTarget.OverlayClip(overlay.id)
         val ov = liveOverride?.takeIf { it.target == target }
+        val maxDim = if (overlay.isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
         val widthFrac = (ov?.sizeValue ?: overlay.overlayWidthFraction)
-            .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+            .coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+        val explicitH = when {
+            ov != null && ov.heightFraction > 0.001f -> ov.heightFraction
+            overlay.overlayHeightFraction > 0.001f -> overlay.overlayHeightFraction
+            else -> 0f
+        }
         val heightFrac = when {
-            overlay.isMorphShape -> (widthFrac * stageAspect).coerceIn(0.10f, 1.0f)
-            overlay.isBrushStroke -> widthFrac.coerceIn(0.10f, 1.0f)
+            explicitH > 0.001f -> explicitH.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+            overlay.isFxLayer -> widthFrac.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+            overlay.isMorphShape -> (widthFrac * stageAspect).coerceIn(0.10f, maxDim)
+            overlay.isBrushStroke -> widthFrac.coerceIn(0.10f, maxDim)
             overlay.isVideo -> {
                 val vs = engine.pipPlayer(overlay.id)?.videoSize
                 val pipRatio = if (vs != null && vs.width > 0 && vs.height > 0) {
@@ -534,9 +612,9 @@ private fun buildVisibleHitBoxes(
                 } else {
                     16f / 9f
                 }
-                (widthFrac * stageAspect / pipRatio).coerceIn(0.10f, 1.0f)
+                (widthFrac * stageAspect / pipRatio).coerceIn(0.10f, maxDim)
             }
-            else -> (widthFrac * stageAspect * 0.75f).coerceIn(0.10f, 1.0f)
+            else -> (widthFrac * stageAspect * 0.75f).coerceIn(0.10f, maxDim)
         }
         boxes.add(
             CanvasHitBox(
@@ -689,6 +767,7 @@ private fun commitTransformOverride(
                     centerY = override.centerY,
                     widthFraction = override.sizeValue,
                     rotationDegrees = CanvasDirectManipulation.toClipRotationDegrees(override.rotationDegrees),
+                    heightFraction = if (override.heightFraction > 0.001f) override.heightFraction else null,
                 ),
             )
         }

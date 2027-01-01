@@ -119,8 +119,8 @@ object TimelineWaveformMath {
  * - Exposes [clearAll] for host memory-trim registration.
  */
 object TimelineMediaCaches {
-    private const val THUMB_WIDTH_PX = 96
-    private const val THUMB_HEIGHT_PX = 54
+    private const val THUMB_WIDTH_PX = 256
+    private const val THUMB_HEIGHT_PX = 144
     private const val MAX_THUMB_CACHE_ENTRIES = 160
     private const val MAX_WAVEFORM_CACHE_ENTRIES = 64
     private const val WAVEFORM_BUCKETS = 96

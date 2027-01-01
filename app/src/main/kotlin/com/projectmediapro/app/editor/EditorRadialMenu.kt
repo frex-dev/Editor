@@ -502,19 +502,44 @@ private fun RadialMainWheel(
                 modifier = Modifier.offset(y = quadrantOffset),
             )
 
-            // Center: Project Actions Menu (spins smoothly on click)
+            // Center: Premium Studio Hub Menu Button (brushed dark core + luminous sweep ring)
             val centerSpin = remember { Animatable(0f) }
             val spinScope = rememberCoroutineScope()
+            val hubRimBrush = remember(enabled, accentRing) {
+                if (enabled) {
+                    Brush.sweepGradient(
+                        colors = listOf(
+                            Color(0xFF10B981),
+                            Color(0xFF38BDF8),
+                            Color(0xFF818CF8),
+                            Color(0xFFF59E0B),
+                            Color(0xFF10B981),
+                        ),
+                    )
+                } else {
+                    Brush.sweepGradient(
+                        colors = listOf(
+                            EditorStudioTokens.WheelCenterDisabled,
+                            EditorStudioTokens.WheelCenterDisabled,
+                        ),
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .size(centerDiameter)
                     .clip(CircleShape)
+                    .background(Color(0xFF07090E))
+                    .border(2.2.dp, hubRimBrush, CircleShape)
+                    .padding(3.dp)
+                    .clip(CircleShape)
                     .background(
-                        Brush.linearGradient(
+                        Brush.radialGradient(
                             colors = if (enabled) {
                                 listOf(
-                                    EditorStudioTokens.WheelCenter,
-                                    accentRing.copy(alpha = 0.85f),
+                                    Color(0xFF1C2434),
+                                    Color(0xFF101520),
+                                    Color(0xFF080B10),
                                 )
                             } else {
                                 listOf(
@@ -524,7 +549,7 @@ private fun RadialMainWheel(
                             },
                         ),
                     )
-                    .border(2.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.22f else 0.08f), CircleShape)
                     .clickable(
                         enabled = enabled,
                         role = Role.Button,
@@ -547,17 +572,18 @@ private fun RadialMainWheel(
                     Icon(
                         imageVector = Icons.Rounded.Apps,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = if (enabled) Color(0xFF34D399) else Color.White.copy(alpha = 0.45f),
                         modifier = Modifier
-                            .size(if (compactWheel) 20.dp else 24.dp)
+                            .size(if (compactWheel) 20.dp else 23.dp)
                             .rotate(centerSpin.value),
                     )
                     if (!compactWheel) {
                         Text(
-                            text = "Menu",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.92f),
+                            text = "MENU",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = Color.White.copy(alpha = if (enabled) 0.92f else 0.45f),
                             maxLines = 1,
                         )
                     }

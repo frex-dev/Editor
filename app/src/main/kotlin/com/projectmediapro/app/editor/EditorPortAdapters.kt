@@ -29,7 +29,7 @@ internal fun storageMediaIndex(storage: ProjectMediaStorage): EditorMediaIndexPo
         override fun index(project: Project): EditorMediaIndex {
             val overlayPaths = buildMap {
                 for (clip in project.overlayClips()) {
-                    if (clip.isMorphShape || clip.isBrushStroke) continue
+                    if (clip.isMorphShape || clip.isBrushStroke || clip.isFxLayer) continue
 
                     val mediaReference = if (storage.isContentUri(clip.mediaUri)) {
                         clip.mediaUri

@@ -67,7 +67,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -191,6 +190,8 @@ fun EditorContextualPanel(
     requestedSubpage: ContextualSubpage? = null,
     onRequestedSubpageConsumed: () -> Unit = {},
     onPanZoomModeChange: (clipId: String?, editingEnd: Boolean) -> Unit = { _, _ -> },
+    onCropModeChange: (clipId: String?) -> Unit = {},
+    onTransformDraftPreview: (CanvasLiveOverride?) -> Unit = {},
 ) {
     val selected = loaded.selectedLocation()
     val clip = selected?.clip
@@ -199,6 +200,7 @@ fun EditorContextualPanel(
         mutableStateOf(ContextualSubpage.ROOT)
     }
     var panZoomEditingEnd by remember(clip?.id) { mutableStateOf(false) }
+    var pendingTransformCommit by remember(clip?.id, activeSubpage) { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(requestedSubpage, clip?.id) {
         if (requestedSubpage != null && clip != null) {
@@ -213,13 +215,27 @@ fun EditorContextualPanel(
         } else {
             onPanZoomModeChange(null, false)
         }
+        if (activeSubpage == ContextualSubpage.CROP && clip != null) {
+            onCropModeChange(clip.id)
+        } else {
+            onCropModeChange(null)
+        }
+        if (activeSubpage != ContextualSubpage.TRANSFORM) {
+            onTransformDraftPreview(null)
+        }
     }
 
     DisposableEffect(Unit) {
-        onDispose { onPanZoomModeChange(null, false) }
+        onDispose {
+            onPanZoomModeChange(null, false)
+            onCropModeChange(null)
+            onTransformDraftPreview(null)
+        }
     }
 
     BackHandler(enabled = activeSubpage != ContextualSubpage.ROOT) {
+        onTransformDraftPreview(null)
+        pendingTransformCommit = null
         activeSubpage = ContextualSubpage.ROOT
     }
 
@@ -298,21 +314,13 @@ fun EditorContextualPanel(
                     add(ContextualToolItem("delete_news", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RemoveNewsOverlay(newsId)) })
                 }
                 clip != null && selected != null -> {
-                    // Dedicated FX Effect Layer inspector (FX layer IS an effect layer — no nested FX/Crop/Shape tools)
+                    // Dedicated FX Effect Layer inspector (no Loop option; includes Transform for scoped region & templates)
                     if (selected.trackType == TrackType.OVERLAY && clip.isFxLayer) {
+                        add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRANSFORM })
                         add(ContextualToolItem("adjustments", "Adjust", Icons.Rounded.Tune, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.ADJUSTMENTS })
                         add(ContextualToolItem("filters", "Filters", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.FILTERS })
                         add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
                         add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
-                        add(
-                            ContextualToolItem(
-                                id = "loop",
-                                label = if (clip.loopEnabled) "Loop ON" else "Loop",
-                                icon = Icons.Rounded.Loop,
-                                tint = if (clip.loopEnabled) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TrackAudio,
-                                highlighted = clip.loopEnabled,
-                            ) { onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled)) },
-                        )
                         add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
                     } else if (selected.trackType == TrackType.OVERLAY && clip.isMorphShape) {
                         add(ContextualToolItem("shapes", "Shapes", Icons.Rounded.Category, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.SHAPE_PICKER })
@@ -462,15 +470,26 @@ fun EditorContextualPanel(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (activeSubpage != ContextualSubpage.ROOT) {
-                    IconButton(
-                        onClick = { activeSubpage = ContextualSubpage.ROOT },
-                        enabled = !isBusy,
-                        modifier = Modifier.size(28.dp),
+                    // Consistent Tickbox placement matching root Features menu (left slot = Green Tick)
+                    Box(
+                        modifier = Modifier
+                            .width(44.dp)
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.22f))
+                            .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isBusy, role = Role.Button) {
+                                pendingTransformCommit?.invoke()
+                                pendingTransformCommit = null
+                                onTransformDraftPreview(null)
+                                activeSubpage = ContextualSubpage.ROOT
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to tools",
-                            tint = EditorStudioTokens.TextPrimary,
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Apply changes",
+                            tint = EditorStudioTokens.AccentConfirmGreen,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -481,24 +500,28 @@ fun EditorContextualPanel(
                         color = EditorStudioTokens.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(
-                        onClick = {
-                            activeSubpage = ContextualSubpage.ROOT
-                            onEvent(EditorEvent.ClearSelection)
-                        },
-                        enabled = !isBusy,
+                    Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .width(34.dp)
+                            .height(28.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.18f)),
+                            .background(EditorStudioTokens.ChromeElevated)
+                            .border(1.dp, EditorStudioTokens.BorderSubtle, RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isBusy, role = Role.Button) {
+                                onTransformDraftPreview(null)
+                                pendingTransformCommit = null
+                                activeSubpage = ContextualSubpage.ROOT
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Apply and close inspector",
-                            tint = EditorStudioTokens.AccentConfirmGreen,
-                            modifier = Modifier.size(18.dp),
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to tools",
+                            tint = EditorStudioTokens.TextPrimary,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 } else {
@@ -679,7 +702,13 @@ fun EditorContextualPanel(
                             onEvent = onEvent,
                         )
                         ContextualSubpage.TRANSITION -> ContextualTransitionSubpage(clip, onEvent)
-                        ContextualSubpage.TRANSFORM -> ContextualTransformSubpage(clip, onEvent)
+                        ContextualSubpage.TRANSFORM -> ContextualTransformSubpage(
+                            clip = clip,
+                            isOverlayTrack = selected.trackType == TrackType.OVERLAY,
+                            onEvent = onEvent,
+                            onDraftPreview = onTransformDraftPreview,
+                            onRegisterCommit = { commitFn -> pendingTransformCommit = commitFn },
+                        )
                         ContextualSubpage.SHAPE_PICKER -> ContextualShapePickerSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_COLOR -> ContextualShapeColorSubpage(clip, onEvent)
                         ContextualSubpage.SHAPE_OPACITY -> ContextualOpacitySubpage(clip, onEvent)

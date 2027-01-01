@@ -16,6 +16,7 @@ import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.TrackMatteParams
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.FloraFxRegion
 import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
@@ -45,7 +46,7 @@ object PlaybackSanitize {
 
 
     fun frameRate(value: Float): Float =
-        if (value.isFinite()) value.coerceIn(1f, 120f) else 30f
+        if (value.isFinite()) value.coerceIn(1f, 120f) else 60f
 
 
 
@@ -205,6 +206,7 @@ data class PlaybackFxLayer(
     val grade: ColorGradeParams,
     val glow: GlowParams = GlowParams.DISABLED,
     val rain: RainGlassParams = RainGlassParams(enabled = false),
+    val region: FloraFxRegion = FloraFxRegion.FULL_FRAME,
 ) {
     val endMs: Long
         get() = PlaybackSanitize.saturatingAdd(startTimeMs.coerceAtLeast(0L), durationMs.coerceAtLeast(0L))
@@ -225,7 +227,7 @@ data class PlaybackTimeline(
     val audioLanes: List<PlaybackLane> = emptyList(),
     val pips: List<PlaybackPipClip> = emptyList(),
     val totalDurationMs: Long = 0L,
-    val frameRate: Float = 30f,
+    val frameRate: Float = 60f,
     val speechWindows: List<SpeechWindowMs> = emptyList(),
     val fxLayers: List<PlaybackFxLayer> = emptyList(),
 ) {

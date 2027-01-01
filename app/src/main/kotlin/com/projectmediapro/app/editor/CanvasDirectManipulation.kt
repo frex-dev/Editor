@@ -41,6 +41,10 @@ enum class CanvasHandleKind {
     TOP_RIGHT,
     BOTTOM_LEFT,
     BOTTOM_RIGHT,
+    TOP_MID,
+    BOTTOM_MID,
+    LEFT_MID,
+    RIGHT_MID,
     ROTATE,
     DELETE,
 }
@@ -77,6 +81,7 @@ data class CanvasLiveOverride(
     val centerY: Float,
     val sizeValue: Float, // widthFraction for Overlay/Text; fontSizeScale for Caption; scale for News
     val rotationDegrees: Float,
+    val heightFraction: Float = 0f, // 0f = preserve natural aspect ratio; >0f = explicit stretched height
 )
 
 data class SnapGuideResult(
@@ -98,6 +103,10 @@ data class HandlePositions(
     val bottomRight: CanvasPoint,
     val rotate: CanvasPoint,
     val delete: CanvasPoint,
+    val topMid: CanvasPoint = CanvasPoint((topLeft.x + topRight.x) * 0.5f, (topLeft.y + topRight.y) * 0.5f),
+    val bottomMid: CanvasPoint = CanvasPoint((bottomLeft.x + bottomRight.x) * 0.5f, (bottomLeft.y + bottomRight.y) * 0.5f),
+    val leftMid: CanvasPoint = CanvasPoint((topLeft.x + bottomLeft.x) * 0.5f, (topLeft.y + bottomLeft.y) * 0.5f),
+    val rightMid: CanvasPoint = CanvasPoint((topRight.x + bottomRight.x) * 0.5f, (topRight.y + bottomRight.y) * 0.5f),
 )
 
 object CanvasDirectManipulation {
@@ -323,6 +332,10 @@ object CanvasDirectManipulation {
         val rawDelete = rotated(halfW + rotateStemPx * 0.55f, -(halfH + rotateStemPx * 0.55f))
         val deletePt = clampSafe(rawDelete)
 
+        val tm = clampSafe(rotated(0f, -halfH))
+        val bm = clampSafe(rotated(0f, halfH))
+        val lm = clampSafe(rotated(-halfW, 0f))
+        val rm = clampSafe(rotated(halfW, 0f))
         return HandlePositions(
             topLeft = tl,
             topRight = tr,
@@ -330,6 +343,10 @@ object CanvasDirectManipulation {
             bottomRight = br,
             rotate = rotatePt,
             delete = deletePt,
+            topMid = tm,
+            bottomMid = bm,
+            leftMid = lm,
+            rightMid = rm,
         )
     }
 
@@ -352,6 +369,10 @@ object CanvasDirectManipulation {
                 CanvasHandleKind.TOP_RIGHT to handles.topRight,
                 CanvasHandleKind.BOTTOM_LEFT to handles.bottomLeft,
                 CanvasHandleKind.BOTTOM_RIGHT to handles.bottomRight,
+                CanvasHandleKind.TOP_MID to handles.topMid,
+                CanvasHandleKind.BOTTOM_MID to handles.bottomMid,
+                CanvasHandleKind.LEFT_MID to handles.leftMid,
+                CanvasHandleKind.RIGHT_MID to handles.rightMid,
             )
         } else {
             listOf(
@@ -441,11 +462,11 @@ object CanvasDirectManipulation {
         }
 
     /** Clamps size/scale to the exact bounds used by sliders and [ExportOverlayCompositor]. */
-    fun clampSizeValue(target: CanvasTransformTarget, rawSize: Float): Float =
+    fun clampSizeValue(target: CanvasTransformTarget, rawSize: Float, isFxLayer: Boolean = false): Float =
         when (target) {
             is CanvasTransformTarget.OverlayClip -> rawSize.coerceIn(
                 Clip.MIN_OVERLAY_WIDTH_FRACTION,
-                Clip.MAX_OVERLAY_WIDTH_FRACTION,
+                if (isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION,
             )
             is CanvasTransformTarget.TextClip -> rawSize.coerceIn(
                 MIN_TEXT_WIDTH_FRAC,
@@ -543,14 +564,71 @@ object CanvasDirectManipulation {
         startPointerDistPx: Float,
         currentPointerDistPx: Float,
         currentRotationDegrees: Float,
+        startHeightFraction: Float = 0f,
+        isFxLayer: Boolean = false,
     ): CanvasLiveOverride {
-        val ratio = (currentPointerDistPx / startPointerDistPx.coerceAtLeast(18f)).coerceIn(0.15f, 8.0f)
+        val maxRatio = if (isFxLayer) 24.0f else 8.0f
+        val ratio = (currentPointerDistPx / startPointerDistPx.coerceAtLeast(18f)).coerceIn(0.12f, maxRatio)
+        val maxDim = if (isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
+        val nextH = if (startHeightFraction > 0.001f) {
+            (startHeightFraction * ratio).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+        } else {
+            0f
+        }
         return CanvasLiveOverride(
             target = target,
             centerX = centerX,
             centerY = centerY,
-            sizeValue = clampSizeValue(target, startSizeValue * ratio),
+            sizeValue = clampSizeValue(target, startSizeValue * ratio, isFxLayer),
             rotationDegrees = currentRotationDegrees,
+            heightFraction = nextH,
+        )
+    }
+
+    /**
+     * Free non-uniform stretch when dragging a side mid-handle (LEFT/RIGHT stretches width only;
+     * TOP/BOTTOM stretches height only without locking aspect ratio).
+     */
+    fun applyEdgeStretch(
+        target: CanvasTransformTarget,
+        handle: CanvasHandleKind,
+        centerX: Float,
+        centerY: Float,
+        startWidthFraction: Float,
+        startHeightFraction: Float,
+        boxCenterScreenX: Float,
+        boxCenterScreenY: Float,
+        currentPointerX: Float,
+        currentPointerY: Float,
+        rotationDegrees: Float,
+        viewport: CanvasViewportMetrics,
+        isFxLayer: Boolean = false,
+    ): CanvasLiveOverride {
+        val dx = currentPointerX - boxCenterScreenX
+        val dy = currentPointerY - boxCenterScreenY
+        val rad = (-rotationDegrees * PI / 180.0)
+        val cosR = cos(rad).toFloat()
+        val sinR = sin(rad).toFloat()
+        val localX = abs(dx * cosR - dy * sinR)
+        val localY = abs(dx * sinR + dy * cosR)
+        val maxDim = if (isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
+        val nextW = if (handle == CanvasHandleKind.LEFT_MID || handle == CanvasHandleKind.RIGHT_MID) {
+            ((localX * 2f) / viewport.widthPx.coerceAtLeast(1f)).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+        } else {
+            startWidthFraction
+        }
+        val nextH = if (handle == CanvasHandleKind.TOP_MID || handle == CanvasHandleKind.BOTTOM_MID) {
+            ((localY * 2f) / viewport.heightPx.coerceAtLeast(1f)).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+        } else {
+            startHeightFraction
+        }
+        return CanvasLiveOverride(
+            target = target,
+            centerX = centerX,
+            centerY = centerY,
+            sizeValue = clampSizeValue(target, nextW, isFxLayer),
+            rotationDegrees = rotationDegrees,
+            heightFraction = nextH.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim),
         )
     }
 

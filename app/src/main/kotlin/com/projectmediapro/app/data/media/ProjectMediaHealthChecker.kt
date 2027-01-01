@@ -28,6 +28,8 @@ object ProjectMediaHealthChecker {
             if (track.type == TrackType.TEXT) continue
 
             for (clip in track.clips) {
+                // Virtual procedural layers (FX effects, morph shapes, brush drawings) have no external file.
+                if (clip.isFxLayer || clip.isMorphShape || clip.isBrushStroke) continue
                 val mediaUri = clip.mediaUri
                 if (mediaUri.isBlank()) continue
 

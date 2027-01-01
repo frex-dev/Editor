@@ -141,6 +141,11 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uFlash", fx.flashAlpha)
                 glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
                 glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
+                // Map normalized canvas [left, top, right, bottom] to GL texture coords (y=0 bottom, y=1 top)
+                glProgram.setFloatsUniform(
+                    "uFxRegion",
+                    floatArrayOf(p.fxRegionLeft, 1f - p.fxRegionBottom, p.fxRegionRight, 1f - p.fxRegionTop),
+                )
                 val glitchPeriodSec = (2.0 * Math.PI) / 40.0
                 val wrappedTimeSec = (((presentationTimeUs.toDouble() / 1_000_000.0) % glitchPeriodSec) + glitchPeriodSec) % glitchPeriodSec
                 glProgram.setFloatUniform("uTimeSec", wrappedTimeSec.toFloat())
@@ -237,6 +242,7 @@ class LiveColorGradeGlEffect(
                 "uniform float uGlow;\n" +
                 "uniform float uTimeSec;\n" +
                 "uniform float uGrainSeed;\n" +
+                "uniform vec4 uFxRegion;\n" +
                 "float hashGrain(vec2 p, float seed) {\n" +
                 "  vec2 k = fract(p * vec2(0.1031, 0.1030) + vec2(seed * 0.713, seed * 0.389));\n" +
                 "  k = fract(k + dot(k, k.yx + vec2(7.13)));\n" +
@@ -624,6 +630,15 @@ class LiveColorGradeGlEffect(
                 "  c *= inBounds * glTransMask;\n" +
                 "  vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);\n" +
                 "  c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));\n" +
+                "  bool scopedFx = (uFxRegion.x > 0.002 || uFxRegion.y > 0.002 || uFxRegion.z < 0.998 || uFxRegion.w < 0.998);\n" +
+                "  if (scopedFx) {\n" +
+                "    vec2 feather = max(uTexelSize * 2.0, vec2(0.002));\n" +
+                "    float mx = smoothstep(uFxRegion.x - feather.x, uFxRegion.x + feather.x, vTexCoord.x) * (1.0 - smoothstep(uFxRegion.z - feather.x, uFxRegion.z + feather.x, vTexCoord.x));\n" +
+                "    float my = smoothstep(uFxRegion.y - feather.y, uFxRegion.y + feather.y, vTexCoord.y) * (1.0 - smoothstep(uFxRegion.w - feather.y, uFxRegion.w + feather.y, vTexCoord.y));\n" +
+                "    float fxMask = clamp(mx * my, 0.0, 1.0);\n" +
+                "    vec3 origCol = texture2D(uTexSampler, vTexCoord).rgb;\n" +
+                "    c = mix(origCol, c, fxMask);\n" +
+                "  }\n" +
                 "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n" +
                 "}\n"
 
@@ -637,7 +652,7 @@ class LiveColorGradeGlEffect(
             "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
             "uSwirl", "uRipple", "uPixelate", "uPrismSplit",
             "uGlTransMode", "uGlTransProgress",
-            "uFlash", "uGlitch", "uGlow", "uTimeSec", "uGrainSeed",
+            "uFlash", "uGlitch", "uGlow", "uTimeSec", "uGrainSeed", "uFxRegion",
         )
     }
 }

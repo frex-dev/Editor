@@ -213,6 +213,7 @@ sealed interface EditorEvent {
         val widthFraction: Float,
         val style: OverlayVisualStyle? = null,
         val rotationDegrees: Int? = null,
+        val heightFraction: Float? = null,
     ) : EditorEvent
     data class ApplyOverlayTiming(val startTimeMs: Long, val durationMs: Long) : EditorEvent
     data class ApplyText(val text: String, val style: TextOverlayStyle, val clipId: String? = null) : EditorEvent

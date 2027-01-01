@@ -452,18 +452,40 @@ class EditorViewModel(
             is EditorEvent.AddKeyframeAtPlayhead -> launchSerial {
                 val loaded = store.loadedOrNull ?: return@launchSerial
                 val clip = loaded.selectedLocation()?.clip ?: return@launchSerial
-                val durationMs = clip.durationMs.coerceAtLeast(1L)
-                val fraction = ((event.timeMs - clip.startTimeMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val durationMs = com.projectmediapro.core.model.TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
+                val localMs = (event.timeMs - clip.startTimeMs).coerceIn(0L, durationMs)
+                val fraction = (localMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val evaluated = com.projectmediapro.core.model.KeyframeInterpolator.evaluateAtTime(
+                    baseCenterX = clip.overlayCenterX,
+                    baseCenterY = clip.overlayCenterY,
+                    keyframes = clip.keyframes,
+                    elapsedTime = localMs,
+                    totalDuration = durationMs,
+                )
+                val baseRot = if (clip.keyframes.isEmpty()) clip.rotationDegrees.toFloat() else evaluated.rotationDegrees
                 val existing = clip.keyframes.toMutableList()
-                // Auto-seed start (0f) and end (1f) keyframe anchor points when adding the first keyframe.
                 if (existing.isEmpty()) {
-                    existing.add(OverlayKeyframe(timeFraction = 0f, timeOffsetMs = 0L))
-                    existing.add(OverlayKeyframe(timeFraction = 1f, timeOffsetMs = durationMs))
+                    existing.add(
+                        OverlayKeyframe(
+                            timeFraction = 0f,
+                            timeOffsetMs = 0L,
+                            centerX = clip.overlayCenterX,
+                            centerY = clip.overlayCenterY,
+                            scale = 1f,
+                            rotationDegrees = clip.rotationDegrees.toFloat(),
+                            opacity = clip.overlayStyle?.opacity ?: 1f,
+                        ),
+                    )
                 }
                 val nearIndex = existing.indexOfFirst { kotlin.math.abs(it.timeFraction - fraction) < 0.02f }
                 val newKf = OverlayKeyframe(
                     timeFraction = fraction,
-                    timeOffsetMs = (event.timeMs - clip.startTimeMs).coerceIn(0L, durationMs),
+                    timeOffsetMs = localMs,
+                    centerX = evaluated.centerX,
+                    centerY = evaluated.centerY,
+                    scale = evaluated.scale,
+                    rotationDegrees = baseRot,
+                    opacity = evaluated.opacity,
                 )
                 if (nearIndex >= 0) existing[nearIndex] = newKf else existing.add(newKf)
                 timelineCoordinator.applyKeyframes(existing.sortedBy { it.timeFraction })
@@ -558,6 +580,7 @@ class EditorViewModel(
                     widthFraction = event.widthFraction,
                     style = event.style,
                     rotationDegrees = event.rotationDegrees,
+                    heightFraction = event.heightFraction,
                 )
             }
             is EditorEvent.ApplyOverlayTiming -> launchSerial {

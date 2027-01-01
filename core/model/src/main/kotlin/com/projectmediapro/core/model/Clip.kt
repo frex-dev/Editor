@@ -16,6 +16,8 @@ data class Clip(
     val overlayCenterX: Float = DEFAULT_OVERLAY_CENTER_X,
     val overlayCenterY: Float = DEFAULT_OVERLAY_CENTER_Y,
     val overlayWidthFraction: Float = DEFAULT_OVERLAY_WIDTH_FRACTION,
+    /** Explicit normalized height fraction (0f = preserve natural aspect ratio; > 0f = free side-stretched height). */
+    val overlayHeightFraction: Float = 0f,
     val textContent: String = "",
     val textStyle: TextOverlayStyle? = null,
     val visualEffects: ClipVisualEffects? = null,
@@ -79,6 +81,8 @@ data class Clip(
         const val DEFAULT_OVERLAY_WIDTH_FRACTION: Float = 0.3f
         const val MIN_OVERLAY_WIDTH_FRACTION: Float = 0.1f
         const val MAX_OVERLAY_WIDTH_FRACTION: Float = 4.0f
+        /** FX layers can expand freely without tight bounds. */
+        const val MAX_FX_OVERLAY_WIDTH_FRACTION: Float = 24.0f
         const val DEFAULT_TEXT_CENTER_X: Float = 0.5f
         const val DEFAULT_TEXT_CENTER_Y: Float = 0.8f
         const val DEFAULT_TEXT_WIDTH_FRACTION: Float = 0.85f
