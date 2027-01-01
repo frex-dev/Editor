@@ -97,6 +97,8 @@ import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -372,7 +374,10 @@ object MediaFolderStore {
 }
 
 private object BrowserThumbCache {
-    private val cache = LruCache<String, ImageBitmap>(120)
+    private val cache = LruCache<String, ImageBitmap>(200)
+    val decodeSemaphore = Semaphore(permits = 3)
+
+    fun key(mediaRef: String, isVideo: Boolean): String = "$mediaRef|$isVideo"
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
 
@@ -917,10 +922,16 @@ private fun BrowserFolderTile(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val previewBitmap by produceState<ImageBitmap?>(initialValue = null, folder.previewUri, folder.previewIsVideo) {
+    val cachedPreview = remember(folder.previewUri, folder.previewIsVideo) {
+        folder.previewUri?.let { BrowserThumbCache.get(BrowserThumbCache.key(it, folder.previewIsVideo)) }
+    }
+    val previewBitmap by produceState<ImageBitmap?>(initialValue = cachedPreview, folder.previewUri, folder.previewIsVideo) {
+        if (value != null) return@produceState
         val uri = folder.previewUri ?: return@produceState
-        value = withContext(Dispatchers.IO) {
-            loadBrowserThumbnail(context, uri, folder.previewIsVideo)
+        value = BrowserThumbCache.decodeSemaphore.withPermit {
+            withContext(Dispatchers.IO) {
+                loadBrowserThumbnail(context, uri, folder.previewIsVideo)
+            }
         }
     }
 
@@ -1227,13 +1238,19 @@ private fun BrowserMediaItemTile(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val thumb by produceState<ImageBitmap?>(initialValue = null, item.previewUri, item.isVideo, item.isAudio) {
+    val cachedThumb = remember(item.previewUri, item.isVideo, item.isAudio) {
+        if (item.isAudio) null else BrowserThumbCache.get(BrowserThumbCache.key(item.previewUri, item.isVideo))
+    }
+    val thumb by produceState<ImageBitmap?>(initialValue = cachedThumb, item.previewUri, item.isVideo, item.isAudio) {
         if (item.isAudio) {
             value = null
             return@produceState
         }
-        value = withContext(Dispatchers.IO) {
-            loadBrowserThumbnail(context, item.previewUri, item.isVideo)
+        if (value != null) return@produceState
+        value = BrowserThumbCache.decodeSemaphore.withPermit {
+            withContext(Dispatchers.IO) {
+                loadBrowserThumbnail(context, item.previewUri, item.isVideo)
+            }
         }
     }
 
@@ -1657,7 +1674,7 @@ private fun loadBrowserThumbnail(
         if (mediaRef.startsWith("content://", ignoreCase = true)) {
             val uri = Uri.parse(mediaRef)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                runCatching { context.contentResolver.loadThumbnail(uri, Size(240, 160), null) }.getOrNull()
+                runCatching { context.contentResolver.loadThumbnail(uri, Size(180, 120), null) }.getOrNull()
             } else {
                 null
             } ?: if (isVideo) {

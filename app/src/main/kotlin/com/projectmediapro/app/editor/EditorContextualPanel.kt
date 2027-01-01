@@ -470,14 +470,14 @@ fun EditorContextualPanel(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (activeSubpage != ContextualSubpage.ROOT) {
-                    // Consistent Tickbox placement matching root Features menu (left slot = Green Tick)
+                    // Consistent Tickbox size & placement across root Features and all subpages
                     Box(
                         modifier = Modifier
-                            .width(44.dp)
+                            .width(56.dp)
                             .height(28.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.22f))
-                            .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.20f))
+                            .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.60f), RoundedCornerShape(6.dp))
                             .clickable(enabled = !isBusy, role = Role.Button) {
                                 pendingTransformCommit?.invoke()
                                 pendingTransformCommit = null
@@ -525,14 +525,14 @@ fun EditorContextualPanel(
                         )
                     }
                 } else {
-                    // 1. Tick button
+                    // 1. Tick button (exact same 56.dp x 28.dp size as subpages)
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .width(56.dp)
                             .height(28.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.18f))
-                            .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                            .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.20f))
+                            .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.60f), RoundedCornerShape(6.dp))
                             .clickable(enabled = !isBusy, role = Role.Button) {
                                 activeSubpage = ContextualSubpage.ROOT
                                 onEvent(EditorEvent.ClearSelection)

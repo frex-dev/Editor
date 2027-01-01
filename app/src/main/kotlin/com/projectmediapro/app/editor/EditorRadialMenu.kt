@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.Canvas
@@ -391,26 +390,10 @@ private fun RadialMainWheel(
             modifier = Modifier
                 .size(wheelDiameter)
                 .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accentRing.copy(alpha = 0.14f),
-                            EditorStudioTokens.WheelSurface,
-                            EditorStudioTokens.ChromeBar,
-                        ),
-                    ),
-                )
+                .background(EditorStudioTokens.WheelSurface)
                 .border(
-                    width = 1.5.dp,
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            accentRing.copy(alpha = 0.65f),
-                            EditorStudioTokens.TrackOverlay.copy(alpha = 0.45f),
-                            EditorStudioTokens.TrackAudio.copy(alpha = 0.45f),
-                            EditorStudioTokens.TrackVoice.copy(alpha = 0.45f),
-                            accentRing.copy(alpha = 0.65f),
-                        ),
-                    ),
+                    width = 1.dp,
+                    color = EditorStudioTokens.BorderSubtle,
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -502,54 +485,17 @@ private fun RadialMainWheel(
                 modifier = Modifier.offset(y = quadrantOffset),
             )
 
-            // Center: Premium Studio Hub Menu Button (brushed dark core + luminous sweep ring)
+            // Center: Clean Matte-Dark Studio Menu Button (no rainbow gradients)
             val centerSpin = remember { Animatable(0f) }
             val spinScope = rememberCoroutineScope()
-            val hubRimBrush = remember(enabled, accentRing) {
-                if (enabled) {
-                    Brush.sweepGradient(
-                        colors = listOf(
-                            Color(0xFF10B981),
-                            Color(0xFF38BDF8),
-                            Color(0xFF818CF8),
-                            Color(0xFFF59E0B),
-                            Color(0xFF10B981),
-                        ),
-                    )
-                } else {
-                    Brush.sweepGradient(
-                        colors = listOf(
-                            EditorStudioTokens.WheelCenterDisabled,
-                            EditorStudioTokens.WheelCenterDisabled,
-                        ),
-                    )
-                }
-            }
+            val hubBg = if (enabled) Color(0xFF151922) else EditorStudioTokens.WheelCenterDisabled
+            val hubBorder = if (enabled) Color(0xFF30384A) else EditorStudioTokens.BorderSubtle
             Box(
                 modifier = Modifier
                     .size(centerDiameter)
                     .clip(CircleShape)
-                    .background(Color(0xFF07090E))
-                    .border(2.2.dp, hubRimBrush, CircleShape)
-                    .padding(3.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (enabled) {
-                                listOf(
-                                    Color(0xFF1C2434),
-                                    Color(0xFF101520),
-                                    Color(0xFF080B10),
-                                )
-                            } else {
-                                listOf(
-                                    EditorStudioTokens.WheelCenterDisabled,
-                                    EditorStudioTokens.WheelCenterDisabled,
-                                )
-                            },
-                        ),
-                    )
-                    .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.22f else 0.08f), CircleShape)
+                    .background(hubBg)
+                    .border(1.25.dp, hubBorder, CircleShape)
                     .clickable(
                         enabled = enabled,
                         role = Role.Button,

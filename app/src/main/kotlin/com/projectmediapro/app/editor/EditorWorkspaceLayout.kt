@@ -1006,59 +1006,14 @@ private fun MenuBoxPlayPauseButton(
     modifier: Modifier = Modifier,
 ) {
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
-    val outerRingBrush = remember(isPlaying) {
-        if (isPlaying) {
-            Brush.sweepGradient(
-                colors = listOf(
-                    Color(0xFF34D399),
-                    Color(0xFF06B6D4),
-                    Color(0xFF10B981),
-                    Color(0xFF34D399),
-                ),
-            )
-        } else {
-            Brush.sweepGradient(
-                colors = listOf(
-                    Color(0xFF10B981),
-                    Color(0xFF38BDF8),
-                    Color(0xFF6366F1),
-                    Color(0xFF10B981),
-                ),
-            )
-        }
-    }
-    val coreBrush = remember(isPlaying) {
-        if (isPlaying) {
-            Brush.radialGradient(
-                colors = listOf(
-                    Color(0xFF1B2B26),
-                    Color(0xFF0D1418),
-                ),
-            )
-        } else {
-            Brush.radialGradient(
-                colors = listOf(
-                    Color(0xFF10B981),
-                    Color(0xFF059669),
-                    Color(0xFF047857),
-                ),
-            )
-        }
-    }
+    val containerColor = if (isPlaying) Color(0xFF171B24) else Color(0xFF12161F)
+    val borderColor = if (isPlaying) Color(0xFF10B981) else Color(0xFF2B3242)
     Box(
         modifier = modifier
-            .size(46.dp)
+            .size(44.dp)
             .clip(CircleShape)
-            .background(Color(0xFF090C12))
-            .border(width = 1.8.dp, brush = outerRingBrush, shape = CircleShape)
-            .padding(3.dp)
-            .clip(CircleShape)
-            .background(coreBrush)
-            .border(
-                width = 0.8.dp,
-                color = Color.White.copy(alpha = if (isPlaying) 0.22f else 0.34f),
-                shape = CircleShape,
-            )
+            .background(containerColor)
+            .border(width = 1.25.dp, color = borderColor, shape = CircleShape)
             .clickable(
                 role = Role.Button,
                 onClick = onToggle,
@@ -1071,8 +1026,8 @@ private fun MenuBoxPlayPauseButton(
         Icon(
             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             contentDescription = null,
-            tint = if (isPlaying) Color(0xFF34D399) else Color.White,
-            modifier = Modifier.size(24.dp),
+            tint = if (isPlaying) Color(0xFF10B981) else Color.White,
+            modifier = Modifier.size(23.dp),
         )
     }
 }

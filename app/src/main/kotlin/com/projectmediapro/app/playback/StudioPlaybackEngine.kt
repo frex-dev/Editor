@@ -281,6 +281,17 @@ class StudioPlaybackEngine(
     private var lastVideoDspConfig: AudioDspConfig? = null
     private var lastAppliedMorphCut: MorphCutLiveState? = null
     private var lastAppliedGrade: ColorGradeParams? = null
+    private var lastPausedGradeRefreshMs: Long = 0L
+    private var liveFxRegionOverrideClipId: String? = null
+    private var liveFxRegionOverride: com.projectmediapro.core.model.FloraFxRegion? = null
+
+    /** Updates an active FX layer's normalized region in-place on the GL shader without rebuilding ExoPlayer. */
+    fun updateLiveFxRegion(clipId: String?, region: com.projectmediapro.core.model.FloraFxRegion?) {
+        if (liveFxRegionOverrideClipId == clipId && liveFxRegionOverride == region) return
+        liveFxRegionOverrideClipId = clipId
+        liveFxRegionOverride = region
+        applyVideoAt(_playheadMs.value)
+    }
     private var lastAppliedLut: CubeLutParams? = null
     private var lastAppliedRain: RainGlassParams? = null
     private var lastAppliedGlow: GlowParams? = null
@@ -952,11 +963,10 @@ class StudioPlaybackEngine(
         resetRetries: Boolean = true,
     ): Boolean {
         val anyMorphCut = MorphCutMath.buildExportWindows(morphCutSpans).isNotEmpty()
-        // Transitions and clip animations preview in Compose (MainVideoTransformLayer /
-        // MainStillImageLayer) rather than mounting LiveColorGradeGlEffect just for a transform or scrim.
-        val anyGrade = hasActiveBeatFx ||
-            timeline.videoSegments.any { !it.grade.isIdentity } ||
-            timeline.fxLayers.any { !it.grade.isIdentity }
+        // Keep LiveColorGradeGlEffect permanently mounted (no-op when identity) so switching filters,
+        // dragging brightness/adjustments, or resizing FX areas NEVER swaps/rebuilds ExoPlayer mid-session
+        // (eliminating Media3 NoSuchElementException frame-queue crashes and giving instant live preview).
+        val anyGrade = true
         val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyDepthBlur = timeline.videoSegments.any { it.depthBlur.isActive }
         val anyFaceBlur = timeline.videoSegments.any { it.faceBlur.isActive }
@@ -1406,9 +1416,21 @@ class StudioPlaybackEngine(
         var effectiveRain = segment.rain
         var effectiveGlow = segment.glow
         if (timeline.fxLayers.isNotEmpty()) {
+            val ovId = liveFxRegionOverrideClipId
+            val ovRegion = liveFxRegionOverride
             for (fx in timeline.fxLayers) {
                 if (fx.isActiveAt(timelineMs)) {
-                    effectiveGrade = effectiveGrade.mergeFx(fx.grade)
+                    val fxGrade = if (ovId != null && ovRegion != null && fx.clipId == ovId) {
+                        fx.grade.copy(
+                            fxRegionLeft = ovRegion.left,
+                            fxRegionTop = ovRegion.top,
+                            fxRegionRight = ovRegion.right,
+                            fxRegionBottom = ovRegion.bottom,
+                        )
+                    } else {
+                        fx.grade
+                    }
+                    effectiveGrade = effectiveGrade.mergeFx(fxGrade)
                     if (fx.rain.enabled) effectiveRain = fx.rain
                     if (fx.glow.isActive) effectiveGlow = fx.glow
                 }
@@ -1417,13 +1439,23 @@ class StudioPlaybackEngine(
         if (effectiveGrade != lastAppliedGrade) {
             gradeEffect.update(effectiveGrade)
             lastAppliedGrade = effectiveGrade
-            // Force immediate GL frame redraw while paused so filter/FX/adjustment edits preview live without replaying
-            if (!_isPlaying.value && videoPlayer.playbackState == Player.STATE_READY && videoPlayer.mediaItemCount > 0) {
+            // Force safe throttled GL frame redraw while paused so filter/FX/brightness edits preview live
+            // without overflowing Media3's VideoFrameProcessor queue (prevents NoSuchElementException).
+            val nowRefresh = nowMs()
+            if (!_isPlaying.value &&
+                !videoPlayer.isLoading &&
+                videoPlayer.playbackState == Player.STATE_READY &&
+                videoPlayer.mediaItemCount > 0 &&
+                (nowRefresh - lastPausedGradeRefreshMs) >= 55L
+            ) {
                 val curIdx = videoPlayer.currentMediaItemIndex
                 val curPos = videoPlayer.currentPosition.coerceAtLeast(0L)
                 if (curIdx in 0 until videoPlayer.mediaItemCount) {
-                    videoPlayer.setSeekParameters(SeekParameters.EXACT)
-                    videoPlayer.seekTo(curIdx, curPos)
+                    lastPausedGradeRefreshMs = nowRefresh
+                    runCatching {
+                        videoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                        videoPlayer.seekTo(curIdx, curPos)
+                    }
                 }
             }
         }

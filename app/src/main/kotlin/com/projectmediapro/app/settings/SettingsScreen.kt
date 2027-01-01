@@ -17,8 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.OnnxModelState
@@ -85,6 +89,8 @@ sealed interface SettingsEvent {
     data object ClearExportCache : SettingsEvent
     data object RefreshStorage : SettingsEvent
     data object CheckForUpdates : SettingsEvent
+    data class DownloadAndInstallUpdate(val info: AppUpdateInfo, val context: Context) : SettingsEvent
+    data object CancelUpdateDownload : SettingsEvent
 }
 
 data class SettingsUiState(
@@ -99,6 +105,7 @@ data class SettingsUiState(
     val appVersionName: String = "",
     val lastStatusMessage: String? = null,
     val updateCheckState: AppUpdateCheckState = AppUpdateCheckState.Idle,
+    val updateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
 )
 
 class SettingsViewModel(
@@ -114,6 +121,8 @@ class SettingsViewModel(
     private val _uiState = MutableStateFlow(SettingsUiState(appVersionName = appVersionName))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     private var onnxDownloadJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private val updateDownloadCancelled = AtomicBoolean(false)
 
     init {
         onnxModelManager?.refreshStateAsync()
@@ -230,7 +239,13 @@ class SettingsViewModel(
             }
             SettingsEvent.CheckForUpdates -> {
                 if (_uiState.value.updateCheckState is AppUpdateCheckState.Checking) return
-                _uiState.update { it.copy(updateCheckState = AppUpdateCheckState.Checking) }
+                FloraUpdateInstaller.resetStatus()
+                _uiState.update {
+                    it.copy(
+                        updateCheckState = AppUpdateCheckState.Checking,
+                        updateDownloadState = AppUpdateDownloadState.Idle,
+                    )
+                }
                 viewModelScope.launch {
                     try {
                         val info = withContext(ioDispatcher) { updateChecker.checkLatestUpdate() }
@@ -243,6 +258,91 @@ class SettingsViewModel(
                         _uiState.update { it.copy(updateCheckState = AppUpdateCheckState.Error(msg)) }
                     }
                 }
+            }
+            is SettingsEvent.DownloadAndInstallUpdate -> {
+                val apkUrl = event.info.directApkUrl
+                if (apkUrl.isNullOrBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadState = AppUpdateDownloadState.Error(
+                                "Direct APK download isn't published for this build yet. Use the GitHub link below.",
+                            ),
+                        )
+                    }
+                    return
+                }
+                if (updateDownloadJob?.isActive == true) return
+                val appContext = event.context.applicationContext
+                if (!FloraUpdateInstaller.canRequestPackageInstalls(appContext)) {
+                    runCatching { FloraUpdateInstaller.openInstallPermissionSettings(appContext) }
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadState = AppUpdateDownloadState.Error(
+                                "Enable 'Allow from this source' for Flora, then tap Download & Install Update again.",
+                            ),
+                        )
+                    }
+                    return
+                }
+                FloraUpdateInstaller.resetStatus()
+                updateDownloadCancelled.set(false)
+                _uiState.update {
+                    it.copy(
+                        updateDownloadState = AppUpdateDownloadState.Downloading(
+                            downloadedBytes = 0L,
+                            totalBytes = event.info.sizeBytes ?: -1L,
+                        ),
+                    )
+                }
+                updateDownloadJob = viewModelScope.launch {
+                    try {
+                        val targetFile = File(File(appContext.cacheDir, "flora_updates"), "flora.apk")
+                        val downloadedApk = withContext(ioDispatcher) {
+                            updateChecker.downloadApk(
+                                urlString = apkUrl,
+                                targetFile = targetFile,
+                                isCancelled = { updateDownloadCancelled.get() },
+                                onProgress = { done, total ->
+                                    _uiState.update {
+                                        it.copy(
+                                            updateDownloadState = AppUpdateDownloadState.Downloading(
+                                                downloadedBytes = done,
+                                                totalBytes = total,
+                                            ),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        _uiState.update {
+                            it.copy(updateDownloadState = AppUpdateDownloadState.Installing)
+                        }
+                        withContext(ioDispatcher) {
+                            FloraUpdateInstaller.installApk(appContext, downloadedApk)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        _uiState.update { it.copy(updateDownloadState = AppUpdateDownloadState.Idle) }
+                        throw cancelled
+                    } catch (err: Exception) {
+                        val msg = err.message?.takeIf { it.isNotBlank() }
+                            ?: "Could not download or install the update."
+                        _uiState.update {
+                            it.copy(
+                                updateDownloadState = if (updateDownloadCancelled.get()) {
+                                    AppUpdateDownloadState.Idle
+                                } else {
+                                    AppUpdateDownloadState.Error(msg)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            SettingsEvent.CancelUpdateDownload -> {
+                updateDownloadCancelled.set(true)
+                updateDownloadJob?.cancel()
+                updateDownloadJob = null
+                _uiState.update { it.copy(updateDownloadState = AppUpdateDownloadState.Idle) }
             }
         }
     }
@@ -678,21 +778,142 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val installStatus by FloraUpdateInstaller.status.collectAsStateWithLifecycle()
+                        val dlState = uiState.updateDownloadState
+
                         if (info.isUpdateAvailable) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching {
-                                        settingsContext.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadPageUrl)),
-                                        )
+                            when (dlState) {
+                                is AppUpdateDownloadState.Downloading -> {
+                                    val fraction = if (dlState.totalBytes > 0L) {
+                                        (dlState.downloadedBytes.toFloat() / dlState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        null
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Open GitHub Download (${info.artifactName})")
+                                    val progressLabel = if (dlState.totalBytes > 0L) {
+                                        val pct = ((fraction ?: 0f) * 100f).toInt()
+                                        "Downloading ${info.artifactName} · ${formatBytes(dlState.downloadedBytes)} / ${formatBytes(dlState.totalBytes)} ($pct%)"
+                                    } else {
+                                        "Downloading ${info.artifactName} · ${formatBytes(dlState.downloadedBytes)}"
+                                    }
+                                    Text(
+                                        text = progressLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    if (fraction != null) {
+                                        LinearProgressIndicator(
+                                            progress = { fraction },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { onEvent(SettingsEvent.CancelUpdateDownload) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Cancel Download")
+                                    }
+                                }
+                                AppUpdateDownloadState.Installing -> {
+                                    val installMsg = when (val st = installStatus) {
+                                        is FloraInstallStatus.Error -> st.message
+                                        FloraInstallStatus.Succeeded -> "Update installed! Restarting Flora…"
+                                        else -> "Installing update… Flora will restart automatically once finished."
+                                    }
+                                    Text(
+                                        text = installMsg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (installStatus is FloraInstallStatus.Error) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                    )
+                                    if (installStatus !is FloraInstallStatus.Error) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Button(
+                                            onClick = {
+                                                onEvent(SettingsEvent.DownloadAndInstallUpdate(info, settingsContext))
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Retry Update")
+                                        }
+                                    }
+                                }
+                                is AppUpdateDownloadState.Error -> {
+                                    Text(
+                                        text = dlState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    if (!info.directApkUrl.isNullOrBlank()) {
+                                        Button(
+                                            onClick = {
+                                                onEvent(SettingsEvent.DownloadAndInstallUpdate(info, settingsContext))
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Download & Install Update")
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    settingsContext.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadPageUrl)),
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Open GitHub Download (${info.artifactName})")
+                                        }
+                                    }
+                                }
+                                AppUpdateDownloadState.Idle -> {
+                                    if (!info.directApkUrl.isNullOrBlank()) {
+                                        Button(
+                                            onClick = {
+                                                onEvent(SettingsEvent.DownloadAndInstallUpdate(info, settingsContext))
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Download & Install Update (${info.artifactName})")
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    settingsContext.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadPageUrl)),
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Open GitHub Download (${info.artifactName})")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

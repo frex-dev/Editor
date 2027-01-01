@@ -11,6 +11,7 @@
       No analytics, telemetry, or background networking exists anywhere in the app.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -58,6 +59,18 @@
             android:name="com.projectmediapro.app.export.ExportForegroundService"
             android:exported="false"
             android:foregroundServiceType="mediaProcessing|dataSync" />
+
+        <receiver
+            android:name="com.projectmediapro.app.settings.FloraUpdateInstallReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.projectmediapro.app.settings.FloraPackageReplacedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 

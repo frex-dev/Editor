@@ -246,6 +246,18 @@ object TimelineMediaCaches {
 
     private fun thumbKey(filePath: String, timeMs: Long): String = "$filePath@$timeMs"
 
+    private fun scalePreservingAspect(src: Bitmap, maxDim: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= maxDim && h <= maxDim) return src
+        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+        val dstW = (w * scale).toInt().coerceAtLeast(1)
+        val dstH = (h * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(src, dstW, dstH, true)
+        if (scaled !== src) src.recycle()
+        return scaled
+    }
+
     private fun decodeScaledStillImage(filePath: String, context: Context?): Bitmap? {
         return runCatching {
             val isContentUri = filePath.startsWith("content://", ignoreCase = true)
@@ -267,7 +279,7 @@ object TimelineMediaCaches {
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = inSample
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val decoded = if (isContentUri && context != null && uri != null) {
                 context.contentResolver.openInputStream(uri)?.use {
@@ -276,13 +288,7 @@ object TimelineMediaCaches {
             } else {
                 BitmapFactory.decodeFile(filePath, opts)
             } ?: return null
-            if (decoded.width > THUMB_WIDTH_PX * 2 || decoded.height > THUMB_HEIGHT_PX * 2) {
-                val scaled = Bitmap.createScaledBitmap(decoded, THUMB_WIDTH_PX, THUMB_HEIGHT_PX, true)
-                if (scaled !== decoded) decoded.recycle()
-                scaled
-            } else {
-                decoded
-            }
+            scalePreservingAspect(decoded, maxDim = 320)
         }.getOrNull()
     }
 
@@ -312,25 +318,8 @@ object TimelineMediaCaches {
                     }.getOrNull()
                 }
                 if (raw != null) {
-                    val compact = if (raw.width > THUMB_WIDTH_PX * 2 || raw.height > THUMB_HEIGHT_PX * 2) {
-                        val s = Bitmap.createScaledBitmap(raw, THUMB_WIDTH_PX, THUMB_HEIGHT_PX, true)
-                        if (s !== raw) raw.recycle()
-                        s
-                    } else {
-                        raw
-                    }
-                    val rgb565 = if (compact.config != Bitmap.Config.RGB_565) {
-                        val converted = compact.copy(Bitmap.Config.RGB_565, false)
-                        if (converted != null) {
-                            compact.recycle()
-                            converted
-                        } else {
-                            compact
-                        }
-                    } else {
-                        compact
-                    }
-                    out[timeMs] = rgb565.asImageBitmap()
+                    val compact = scalePreservingAspect(raw, maxDim = 320)
+                    out[timeMs] = compact.asImageBitmap()
                 }
             }
         } catch (cancelled: CancellationException) {

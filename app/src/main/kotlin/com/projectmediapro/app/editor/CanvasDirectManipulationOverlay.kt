@@ -1,6 +1,9 @@
 package com.projectmediapro.app.editor
 
+import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -614,7 +617,10 @@ private fun buildVisibleHitBoxes(
                 }
                 (widthFrac * stageAspect / pipRatio).coerceIn(0.10f, maxDim)
             }
-            else -> (widthFrac * stageAspect * 0.75f).coerceIn(0.10f, maxDim)
+            else -> {
+                val imgAspect = resolveOverlayImageAspect(loaded.overlayFilePaths[overlay.id])
+                (widthFrac * stageAspect / imgAspect).coerceIn(0.08f, maxDim)
+            }
         }
         boxes.add(
             CanvasHitBox(
@@ -810,4 +816,43 @@ private fun commitTransformOverride(
             )
         }
     }
+}
+
+
+private val overlayImageAspectCache = LruCache<String, Float>(64)
+
+private fun resolveOverlayImageAspect(filePath: String?): Float {
+    if (filePath.isNullOrBlank()) return 4f / 3f
+    val cached = synchronized(overlayImageAspectCache) {
+        overlayImageAspectCache.get(filePath)
+    }
+    if (cached != null) return cached
+    val ratio = runCatching {
+        if (filePath.startsWith("content://", ignoreCase = true)) return@runCatching 4f / 3f
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(filePath, opts)
+        var w = opts.outWidth
+        var h = opts.outHeight
+        if (w <= 0 || h <= 0) return@runCatching 4f / 3f
+        val orientation = runCatching {
+            ExifInterface(filePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        if (orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        ) {
+            val tmp = w
+            w = h
+            h = tmp
+        }
+        (w.toFloat() / h.toFloat()).coerceIn(0.25f, 4f)
+    }.getOrDefault(4f / 3f)
+    synchronized(overlayImageAspectCache) {
+        overlayImageAspectCache.put(filePath, ratio)
+    }
+    return ratio
 }

@@ -14,8 +14,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -279,9 +281,39 @@ fun EditorPreviewStage(
                 val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                 var liveOverride by remember { mutableStateOf<CanvasLiveOverride?>(null) }
                 var activeSnap by remember { mutableStateOf<SnapGuideResult?>(null) }
+                var livePanZoomOverride by remember { mutableStateOf<Pair<String, PanZoomConfig>?>(null) }
                 LaunchedEffect(project.id) {
                     liveOverride = null
                     activeSnap = null
+                    livePanZoomOverride = null
+                }
+                LaunchedEffect(panZoomEditClipId) {
+                    if (panZoomEditClipId == null) livePanZoomOverride = null
+                }
+                val activeCanvasOverride = externalLiveOverride ?: liveOverride
+                LaunchedEffect(activeCanvasOverride, project) {
+                    val ov = activeCanvasOverride
+                    val target = ov?.target as? CanvasTransformTarget.OverlayClip
+                    val fxClip = target?.let { t -> project.overlayClips().firstOrNull { it.id == t.clipId && it.isFxLayer } }
+                    if (ov != null && fxClip != null) {
+                        val w = ov.sizeValue.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                        val h = if (ov.heightFraction > 0.001f) {
+                            ov.heightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                        } else if (fxClip.overlayHeightFraction > 0.001f) {
+                            fxClip.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_FX_OVERLAY_WIDTH_FRACTION)
+                        } else {
+                            w
+                        }
+                        val region = com.projectmediapro.core.model.FloraFxRegion(
+                            left = (ov.centerX - w * 0.5f).coerceIn(0f, 1f),
+                            top = (ov.centerY - h * 0.5f).coerceIn(0f, 1f),
+                            right = (ov.centerX + w * 0.5f).coerceIn(0f, 1f),
+                            bottom = (ov.centerY + h * 0.5f).coerceIn(0f, 1f),
+                        )
+                        engine.updateLiveFxRegion(fxClip.id, region)
+                    } else {
+                        engine.updateLiveFxRegion(null, null)
+                    }
                 }
 
                 // 1. Main Video Surface with leaf-isolated crop/rotate/flip transform (slot avoids 60 Hz TextureView recompose)
@@ -289,6 +321,7 @@ fun EditorPreviewStage(
                     project = project,
                     playheadFlow = playheadFlow,
                     bypassedPreviewEffects = bypassedPreviewEffects,
+                    livePanZoomOverride = livePanZoomOverride,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     MainVideoTextureSurface(
@@ -306,6 +339,7 @@ fun EditorPreviewStage(
                     canvasColor = canvasColor,
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
+                    livePanZoomOverride = livePanZoomOverride,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -358,6 +392,9 @@ fun EditorPreviewStage(
                             editingEnd = panZoomEditingEnd,
                             stageWidthPx = stageWidthPx,
                             stageHeightPx = stageHeightPx,
+                            onLivePreview = { cfg ->
+                                livePanZoomOverride = if (cfg != null) panZoomClip.id to cfg else null
+                            },
                             onEvent = onEvent,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1152,6 +1189,7 @@ private fun MainVideoTransformLayer(
     project: Project,
     playheadFlow: StateFlow<Long>,
     bypassedPreviewEffects: List<String> = emptyList(),
+    livePanZoomOverride: Pair<String, PanZoomConfig>? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -1168,7 +1206,12 @@ private fun MainVideoTransformLayer(
         val durMs = activeWindow.durationMs.coerceAtLeast(1L)
         ((playheadMs - activeWindow.startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    val panZoomEval = activeClip?.panZoom?.evaluateAt(clipProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
+    val effectivePanZoom = if (livePanZoomOverride != null && livePanZoomOverride.first == activeClip?.id) {
+        livePanZoomOverride.second
+    } else {
+        activeClip?.panZoom
+    }
+    val panZoomEval = effectivePanZoom?.evaluateAt(clipProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
     val stageTrans = if (activeWindow != null && activeClip?.isStillImage != true) {
         val durMs = activeWindow.durationMs.coerceAtLeast(1L)
         val posInClipMs = (playheadMs - activeWindow.startMs).coerceIn(0L, durMs)
@@ -1406,6 +1449,7 @@ private fun MainStillImageLayer(
     canvasColor: Color,
     stageWidthPx: Float,
     stageHeightPx: Float,
+    livePanZoomOverride: Pair<String, PanZoomConfig>? = null,
     modifier: Modifier = Modifier,
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
@@ -1423,7 +1467,12 @@ private fun MainStillImageLayer(
     val clipDurMs = activeWindow.durationMs.coerceAtLeast(1L)
     val posInClipMs = (playheadMs - clipStartMs).coerceIn(0L, clipDurMs)
     val stillProgress = (posInClipMs.toFloat() / clipDurMs.toFloat()).coerceIn(0f, 1f)
-    val stillPanZoom = activeClip.panZoom?.evaluateAt(stillProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
+    val effectiveStillPz = if (livePanZoomOverride != null && livePanZoomOverride.first == activeClip.id) {
+        livePanZoomOverride.second
+    } else {
+        activeClip.panZoom
+    }
+    val stillPanZoom = effectiveStillPz?.evaluateAt(stillProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
     val stageTrans = evaluateSafeStageTransition(activeClip, posInClipMs, clipDurMs)
     val activeFxLayer = remember(project, playheadMs) {
         FloraFxRuntime.activeFxAt(project, playheadMs)
@@ -1977,11 +2026,13 @@ private fun PanZoomPreviewGestureOverlay(
     editingEnd: Boolean,
     stageWidthPx: Float,
     stageHeightPx: Float,
+    onLivePreview: (PanZoomConfig?) -> Unit,
     onEvent: (EditorEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val latestClip by rememberUpdatedState(clip)
     val latestEditingEnd by rememberUpdatedState(editingEnd)
+    val latestOnLivePreview by rememberUpdatedState(onLivePreview)
     val latestOnEvent by rememberUpdatedState(onEvent)
     val latestW by rememberUpdatedState(stageWidthPx.coerceAtLeast(1f))
     val latestH by rememberUpdatedState(stageHeightPx.coerceAtLeast(1f))
@@ -1996,38 +2047,55 @@ private fun PanZoomPreviewGestureOverlay(
         modifier = modifier
             .border(1.5.dp, EditorStudioTokens.SelectionGold.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
             .pointerInput(clip.id) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val current = (latestClip.panZoom ?: PanZoomConfig()).sanitized()
-                    val isEnd = latestEditingEnd && !current.linked
-                    val curScale = if (isEnd) current.endScale else current.startScale
-                    val curX = if (isEnd) current.endOffsetX else current.startOffsetX
-                    val curY = if (isEnd) current.endOffsetY else current.startOffsetY
-                    val nextScale = (curScale * zoom).coerceIn(PanZoomConfig.MIN_SCALE, PanZoomConfig.MAX_SCALE)
-                    val dxFrac = pan.x / (latestW * 0.5f)
-                    val dyFrac = pan.y / (latestH * 0.5f)
-                    val nextX = (curX + dxFrac).coerceIn(PanZoomConfig.MIN_OFFSET, PanZoomConfig.MAX_OFFSET)
-                    val nextY = (curY + dyFrac).coerceIn(PanZoomConfig.MIN_OFFSET, PanZoomConfig.MAX_OFFSET)
-                    val updated = when {
-                        current.linked -> current.copy(
-                            startScale = nextScale,
-                            startOffsetX = nextX,
-                            startOffsetY = nextY,
-                            endScale = nextScale,
-                            endOffsetX = nextX,
-                            endOffsetY = nextY,
-                        )
-                        isEnd -> current.copy(
-                            endScale = nextScale,
-                            endOffsetX = nextX,
-                            endOffsetY = nextY,
-                        )
-                        else -> current.copy(
-                            startScale = nextScale,
-                            startOffsetX = nextX,
-                            startOffsetY = nextY,
-                        )
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var working = (latestClip.panZoom ?: PanZoomConfig()).sanitized()
+                    var mutated = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val anyPressed = event.changes.any { it.pressed }
+                        val zoom = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        if (zoom != 1f || pan != Offset.Zero) {
+                            val isEnd = latestEditingEnd && !working.linked
+                            val curScale = if (isEnd) working.endScale else working.startScale
+                            val curX = if (isEnd) working.endOffsetX else working.startOffsetX
+                            val curY = if (isEnd) working.endOffsetY else working.startOffsetY
+                            val nextScale = (curScale * zoom).coerceIn(PanZoomConfig.MIN_SCALE, PanZoomConfig.MAX_SCALE)
+                            val dxFrac = pan.x / latestW
+                            val dyFrac = pan.y / latestH
+                            val nextX = (curX + dxFrac).coerceIn(PanZoomConfig.MIN_OFFSET, PanZoomConfig.MAX_OFFSET)
+                            val nextY = (curY + dyFrac).coerceIn(PanZoomConfig.MIN_OFFSET, PanZoomConfig.MAX_OFFSET)
+                            working = when {
+                                working.linked -> working.copy(
+                                    startScale = nextScale,
+                                    startOffsetX = nextX,
+                                    startOffsetY = nextY,
+                                    endScale = nextScale,
+                                    endOffsetX = nextX,
+                                    endOffsetY = nextY,
+                                )
+                                isEnd -> working.copy(
+                                    endScale = nextScale,
+                                    endOffsetX = nextX,
+                                    endOffsetY = nextY,
+                                )
+                                else -> working.copy(
+                                    startScale = nextScale,
+                                    startOffsetX = nextX,
+                                    startOffsetY = nextY,
+                                )
+                            }.sanitized()
+                            mutated = true
+                            latestOnLivePreview(working)
+                            event.changes.forEach { it.consume() }
+                        }
+                        if (!anyPressed) break
                     }
-                    latestOnEvent(EditorEvent.ApplyPanZoom(updated.sanitized(), latestClip.id))
+                    if (mutated) {
+                        latestOnEvent(EditorEvent.ApplyPanZoom(working, latestClip.id))
+                        latestOnLivePreview(null)
+                    }
                 }
             },
     ) {
