@@ -18,7 +18,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: project-media-pro-ci-${{ github.ref }}
@@ -92,6 +92,12 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/fetch_native_deps.sh 2>&1 | tee build-reports/ci-logs/native_deps.log
+
+      - name: Cache debug signing keystore for in-place updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: flora-debug-keystore-v1
 
       - name: Unit tests & Assemble Debug APK (parallel)
         id: build_debug
@@ -231,7 +237,7 @@ jobs:
             test -x "$aapt2"
             for apk in "${APKS[@]}"; do
               test -f "$apk"
-              UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.projectmediapro\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
+              UNEXPECTED=$("$aapt2" dump permissions "$apk" | grep "uses-permission:" | grep -Ev "name='(android\.permission\.INTERNET|android\.permission\.REQUEST_INSTALL_PACKAGES|android\.permission\.RECORD_AUDIO|android\.permission\.READ_MEDIA_VIDEO|android\.permission\.READ_MEDIA_IMAGES|android\.permission\.READ_MEDIA_AUDIO|android\.permission\.READ_EXTERNAL_STORAGE|android\.permission\.FOREGROUND_SERVICE|android\.permission\.FOREGROUND_SERVICE_MEDIA_PROCESSING|android\.permission\.FOREGROUND_SERVICE_DATA_SYNC|com\.fantomx\.flora\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" || true)
               if [ -n "$UNEXPECTED" ]; then
                 echo "Unexpected permission in $apk:$UNEXPECTED"
                 exit 1
@@ -264,6 +270,24 @@ jobs:
           path: app/build/outputs/apk/release/flora-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish public Flora Release for in-app updates
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          N="${GITHUB_RUN_NUMBER:-0}"
+          VER="$((1 + N / 100)).$(((N / 10) \% 10)).$((N % 10))"
+          TAG="v${VER}"
+          APK="app/build/outputs/apk/debug/flora.apk"
+          if [ "${RELEASE_SIGNED:-false}" = "true" ] && [ -f "app/build/outputs/apk/release/flora-release.apk" ]; then
+            APK="app/build/outputs/apk/release/flora-release.apk"
+          fi
+          gh release create "$TAG" "$APK" \
+            --title "Flora $TAG (Build #$N)" \
+            --notes "Automated Flora Studio build #$N from commit${GITHUB_SHA:0:7}" \
+            --latest || gh release upload "$TAG" "$APK" --clobber
 
       - name: Write copy-paste CI summary
         if: ${{ always() }}
