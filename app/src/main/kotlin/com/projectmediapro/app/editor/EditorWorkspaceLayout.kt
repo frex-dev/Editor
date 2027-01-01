@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -306,6 +307,7 @@ fun EditorLandscapeWorkspace(
     var panZoomEditingEnd by remember { mutableStateOf(false) }
     var cropEditClipId by remember { mutableStateOf<String?>(null) }
     var transformDraftOverride by remember { mutableStateOf<CanvasLiveOverride?>(null) }
+    var activeEyedropperRequest by remember { mutableStateOf<PreviewEyedropperRequest?>(null) }
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
     val masterMuted by masterMutedFlow.collectAsStateWithLifecycle()
     LaunchedEffect(hasSelection) {
@@ -316,6 +318,21 @@ fun EditorLandscapeWorkspace(
         }
     }
 
+    CompositionLocalProvider(
+        LocalPreviewColorSampler provides { initialArgb, onPicked, onCancel ->
+            activeEyedropperRequest = PreviewEyedropperRequest(
+                initialArgb = initialArgb,
+                onPicked = { picked ->
+                    activeEyedropperRequest = null
+                    onPicked(picked)
+                },
+                onCancel = {
+                    activeEyedropperRequest = null
+                    onCancel()
+                },
+            )
+        },
+    ) {
     Row(modifier = Modifier.fillMaxSize().background(EditorStudioTokens.ChromeBar)) {
         EditorLeftVerticalToolbar(
             isPlaying = isPlaying,
@@ -402,6 +419,7 @@ fun EditorLandscapeWorkspace(
                     panZoomEditingEnd = panZoomEditingEnd,
                     cropEditClipId = cropEditClipId,
                     externalLiveOverride = transformDraftOverride,
+                    eyedropperRequest = activeEyedropperRequest,
                 )
             }
 
@@ -492,6 +510,7 @@ fun EditorLandscapeWorkspace(
             )
         }
         }
+    }
     }
 }
 

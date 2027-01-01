@@ -27,6 +27,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,6 +58,20 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+
+internal data class PreviewEyedropperRequest(
+    val initialArgb: Long,
+    val onPicked: (Long) -> Unit,
+    val onCancel: () -> Unit,
+)
+
+/**
+ * Global editor-scoped eyedropper launcher provided by [EditorLandscapeWorkspace].
+ * Any [StudioColorWheelDialog] or compact color subpage (e.g. Chroma Key) can invoke this
+ * to let the user drag/tap directly over the live layer preview to sample an exact pixel color.
+ */
+internal val LocalPreviewColorSampler = staticCompositionLocalOf<((Long, (Long) -> Unit, () -> Unit) -> Unit)?> { null }
 
 /**
  * Reusable circular rainbow trigger button used alongside preset color swatches across
@@ -135,7 +154,10 @@ internal fun StudioColorWheelDialog(
         )
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    val previewSampler = LocalPreviewColorSampler.current
+    var waitingForPreviewPick by remember { mutableStateOf(false) }
+
+    if (!waitingForPreviewPick) Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = EditorStudioTokens.ChromePanel,
@@ -160,7 +182,56 @@ internal fun StudioColorWheelDialog(
                         fontWeight = FontWeight.SemiBold,
                         color = EditorStudioTokens.TextPrimary,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (previewSampler != null) {
+                            Surface(
+                                onClick = {
+                                    waitingForPreviewPick = true
+                                    previewSampler(
+                                        selectedLong,
+                                        { pickedArgb ->
+                                            val hsv = FloatArray(3)
+                                            AndroidColor.colorToHSV(pickedArgb.toInt(), hsv)
+                                            hue = hsv[0].coerceIn(0f, 360f)
+                                            saturation = hsv[1].coerceIn(0f, 1f)
+                                            value = hsv[2].coerceIn(0f, 1f)
+                                            waitingForPreviewPick = false
+                                            onColorSelected(pickedArgb)
+                                        },
+                                        { waitingForPreviewPick = false },
+                                    )
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = EditorStudioTokens.ChromeElevated,
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    EditorStudioTokens.SelectionGold.copy(alpha = 0.75f),
+                                    RoundedCornerShape(8.dp),
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Colorize,
+                                        contentDescription = "Pick from preview",
+                                        tint = EditorStudioTokens.SelectionGold,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Pick",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = EditorStudioTokens.TextPrimary,
+                                    )
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .size(22.dp)
@@ -168,7 +239,6 @@ internal fun StudioColorWheelDialog(
                                 .background(Color(selectedInt))
                                 .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = hexLabel,
                             fontSize = 11.5.sp,

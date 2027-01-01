@@ -2,6 +2,9 @@ package com.projectmediapro.app.editor
 
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import com.projectmediapro.core.model.ChromaKeyConfig
+import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -118,6 +121,7 @@ enum class ContextualSubpage(val title: String) {
     ADJUSTMENTS("Adjustments"),
     FILTERS("Filters"),
     FX("FX Effects"),
+    CHROMA_KEY("Chroma Key"),
     ANIMATION("Animation"),
     SPEED("Speed"),
     CROP("Crop"),
@@ -2946,7 +2950,7 @@ internal fun ContextualFxAdjustmentsSubpage(
     fun emitFx(next: ClipVisualEffects) {
         val clean = next.sanitized()
         fx = clean
-        onEvent(EditorEvent.ApplyVisualEffects(clean))
+        onEvent(EditorEvent.ApplyClipEffects(clean, keepDialogOpen = true))
     }
 
     val titleLabel = when (fxId) {
@@ -3207,5 +3211,213 @@ internal fun ContextualFxAdjustmentsSubpage(
         SubpageActionRow("Reset FX", Icons.Rounded.Refresh, EditorStudioTokens.TextSecondary) {
             emitFx(presetDefault)
         }
+    }
+}
+
+
+private val CHROMA_KEY_COMPACT_PRESETS: List<Triple<String, String, Long>> = listOf(
+    Triple("Green", "#00FF00", 0xFF00FF00L),
+    Triple("Studio", "#00B140", 0xFF00B140L),
+    Triple("Blue", "#0047BB", 0xFF0047BBL),
+    Triple("Cyan", "#00D4FF", 0xFF00D4FFL),
+    Triple("Red", "#E11D48", 0xFFE11D48L),
+    Triple("White", "#FFFFFF", 0xFFFFFFFFL),
+    Triple("Black", "#000000", 0xFF000000L),
+)
+
+private fun parseChromaHexToArgbLong(hex: String): Long {
+    val clean = hex.trim().removePrefix("#")
+    val rgb = clean.toLongOrNull(16) ?: 0x00FF00L
+    return (0xFF000000L or (rgb and 0xFFFFFFL))
+}
+
+private fun argbLongToChromaHex(argb: Long): String =
+    String.format("#%06X", (argb.toInt() and 0xFFFFFF))
+
+/**
+ * Compact studio Chroma Key subpage matching all other contextual tools, featuring
+ * live preview, preset swatches, custom HSV color wheel, and direct Preview Eyedropper sampling.
+ */
+@Composable
+internal fun ContextualChromaKeySubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val initial = remember(clip.id) { clip.chromaKey.sanitized() }
+    var enabled by remember(clip.id) { mutableStateOf(initial.enabled) }
+    var keyColorHex by remember(clip.id) { mutableStateOf(initial.keyColorHex) }
+    var similarity by remember(clip.id) { mutableFloatStateOf(initial.similarity) }
+    var smoothness by remember(clip.id) { mutableFloatStateOf(initial.smoothness) }
+    var spill by remember(clip.id) { mutableFloatStateOf(initial.spillSuppression) }
+    var edgeChoke by remember(clip.id) { mutableFloatStateOf(initial.edgeChoke) }
+    var edgeFeather by remember(clip.id) { mutableFloatStateOf(initial.edgeFeather) }
+    var showCustomWheel by remember(clip.id) { mutableStateOf(false) }
+
+    val previewSampler = LocalPreviewColorSampler.current
+    val currentArgb = remember(keyColorHex) { parseChromaHexToArgbLong(keyColorHex) }
+
+    fun emitLiveChroma() {
+        onEvent(
+            EditorEvent.ApplyChromaKey(
+                config = ChromaKeyConfig(
+                    enabled = enabled,
+                    keyColorHex = keyColorHex,
+                    similarity = similarity,
+                    smoothness = smoothness,
+                    spillSuppression = spill,
+                    edgeChoke = edgeChoke,
+                    edgeFeather = edgeFeather,
+                ),
+                keepDialogOpen = true,
+            ),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 52.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MiniPresetChip(
+                    label = if (enabled) "Chroma ON" else "Chroma OFF",
+                    selected = enabled,
+                    accent = EditorStudioTokens.AccentConfirmGreen,
+                ) {
+                    enabled = !enabled
+                    emitLiveChroma()
+                }
+                Text(
+                    text = keyColorHex.uppercase(),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EditorStudioTokens.TextSecondary,
+                )
+            }
+            if (previewSampler != null) {
+                Surface(
+                    onClick = {
+                        previewSampler(
+                            currentArgb,
+                            { picked ->
+                                keyColorHex = argbLongToChromaHex(picked)
+                                enabled = true
+                                emitLiveChroma()
+                            },
+                            {},
+                        )
+                    },
+                    shape = RoundedCornerShape(7.dp),
+                    color = EditorStudioTokens.ChromeElevated,
+                    modifier = Modifier.border(
+                        1.dp,
+                        EditorStudioTokens.SelectionGold.copy(alpha = 0.7f),
+                        RoundedCornerShape(7.dp),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Colorize,
+                            contentDescription = "Pick key color from preview",
+                            tint = EditorStudioTokens.SelectionGold,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Pick",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EditorStudioTokens.TextPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            StudioCustomColorButton(
+                selectedArgb = currentArgb,
+                onClick = { showCustomWheel = true },
+                size = 24.dp,
+            )
+            for ((_, hexStr, argb) in CHROMA_KEY_COMPACT_PRESETS) {
+                val selected = keyColorHex.equals(hexStr, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb.toInt()))
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) EditorStudioTokens.SelectionGold else Color.White.copy(alpha = 0.3f),
+                            shape = CircleShape,
+                        )
+                        .clickable {
+                            keyColorHex = hexStr
+                            enabled = true
+                            emitLiveChroma()
+                        },
+                )
+            }
+        }
+
+        CompactMenuSlider("Similarity", "${(similarity * 100f).roundToInt()}%", similarity, 0.01f..0.85f) { v ->
+            similarity = v; enabled = true; emitLiveChroma()
+        }
+        CompactMenuSlider("Smoothness", "${(smoothness * 100f).roundToInt()}%", smoothness, 0f..0.5f) { v ->
+            smoothness = v; enabled = true; emitLiveChroma()
+        }
+        CompactMenuSlider("Spill Suppress", "${(spill * 100f).roundToInt()}%", spill, 0f..1f) { v ->
+            spill = v; enabled = true; emitLiveChroma()
+        }
+        CompactMenuSlider("Edge Choke", "${(edgeChoke * 100f).roundToInt()}%", edgeChoke, -0.5f..0.5f) { v ->
+            edgeChoke = v; enabled = true; emitLiveChroma()
+        }
+        CompactMenuSlider("Edge Feather", "${(edgeFeather * 100f).roundToInt()}%", edgeFeather, 0f..1f) { v ->
+            edgeFeather = v; enabled = true; emitLiveChroma()
+        }
+
+        SubpageActionRow("Reset Chroma Key", Icons.Rounded.Refresh, EditorStudioTokens.TextSecondary) {
+            val defaults = ChromaKeyConfig(enabled = false)
+            enabled = false
+            keyColorHex = defaults.keyColorHex
+            similarity = defaults.similarity
+            smoothness = defaults.smoothness
+            spill = defaults.spillSuppression
+            edgeChoke = defaults.edgeChoke
+            edgeFeather = defaults.edgeFeather
+            emitLiveChroma()
+        }
+    }
+
+    if (showCustomWheel) {
+        StudioColorWheelDialog(
+            title = "Chroma Key Color",
+            initialArgb = currentArgb,
+            onDismiss = { showCustomWheel = false },
+            onColorSelected = { pickedArgb ->
+                keyColorHex = argbLongToChromaHex(pickedArgb)
+                enabled = true
+                showCustomWheel = false
+                emitLiveChroma()
+            },
+        )
     }
 }

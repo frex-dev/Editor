@@ -420,7 +420,7 @@ fun EditorContextualPanel(
                             add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
                         }
                         if (selected.trackType == TrackType.OVERLAY) {
-                            add(ContextualToolItem("chroma", "Chroma Key", Icons.Rounded.Key, EditorStudioTokens.TrackAudio, clip.hasActiveChromaKey) { onEvent(EditorEvent.OpenChromaKey) })
+                            add(ContextualToolItem("chroma", "Chroma Key", Icons.Rounded.Key, EditorStudioTokens.TrackAudio, clip.hasActiveChromaKey) { activeSubpage = ContextualSubpage.CHROMA_KEY })
                         }
                         // Loop toggle for EVERY kind of layer (allows infinite right-edge drag!)
                         add(
@@ -696,6 +696,7 @@ fun EditorContextualPanel(
                         }
                         ContextualSubpage.FILTERS -> ContextualFiltersSubpage(clip, onEvent)
                         ContextualSubpage.FX -> ContextualFxSubpage(playheadProvider, onEvent)
+                        ContextualSubpage.CHROMA_KEY -> ContextualChromaKeySubpage(clip, onEvent)
                         ContextualSubpage.ANIMATION -> ContextualAnimationSubpage(clip, onEvent)
                         ContextualSubpage.SPEED -> ContextualSpeedSubpage(clip, onEvent)
                         ContextualSubpage.CROP -> ContextualCropSubpage(clip, onEvent)

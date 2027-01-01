@@ -1,6 +1,11 @@
 package com.projectmediapro.app.editor
 
 import android.graphics.Bitmap
+import android.view.PixelCopy
+import android.os.Looper
+import android.os.Handler
+import android.content.ContextWrapper
+import android.app.Activity
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.Typeface
@@ -77,6 +82,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -162,6 +169,7 @@ fun EditorPreviewStage(
     panZoomEditingEnd: Boolean = false,
     cropEditClipId: String? = null,
     externalLiveOverride: CanvasLiveOverride? = null,
+    eyedropperRequest: PreviewEyedropperRequest? = null,
 ) {
     val project = loaded.project
     val stageContext = LocalContext.current
@@ -251,6 +259,7 @@ fun EditorPreviewStage(
             contentAlignment = Alignment.Center,
         ) {
             val frameShape = if (compactLandscape) RoundedCornerShape(2.dp) else RoundedCornerShape(8.dp)
+            var stageWindowRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
             BoxWithConstraints(
                 modifier = Modifier
                     .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
@@ -259,6 +268,12 @@ fun EditorPreviewStage(
                         val w = coords.size.width
                         val h = coords.size.height
                         if (w > 2 && h > 2) {
+                            stageWindowRect = android.graphics.Rect(
+                                pos.x.roundToInt().coerceAtLeast(0),
+                                pos.y.roundToInt().coerceAtLeast(0),
+                                (pos.x + w).roundToInt().coerceAtLeast(pos.x.roundToInt() + 2),
+                                (pos.y + h).roundToInt().coerceAtLeast(pos.y.roundToInt() + 2),
+                            )
                             onStageBoundsChanged?.invoke(
                                 android.graphics.Rect(
                                     pos.x.roundToInt(),
@@ -410,6 +425,15 @@ fun EditorPreviewStage(
                             stageWidthPx = stageWidthPx,
                             stageHeightPx = stageHeightPx,
                             onEvent = onEvent,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (eyedropperRequest != null) {
+                        PreviewEyedropperOverlay(
+                            request = eyedropperRequest,
+                            stageWindowRect = stageWindowRect,
+                            stageWidthPx = stageWidthPx,
+                            stageHeightPx = stageHeightPx,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -2242,6 +2266,191 @@ private fun CropPreviewGestureOverlay(
                 fontWeight = FontWeight.SemiBold,
                 color = primary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+
+private tailrec fun android.content.Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
+}
+
+/**
+ * Interactive preview eyedropper overlay that captures the live preview stage (video TextureView +
+ * Compose layers) via PixelCopy on API 26+, letting the user drag or tap anywhere on the canvas
+ * with a live magnifying crosshair loupe to sample an exact pixel color.
+ */
+@Composable
+private fun PreviewEyedropperOverlay(
+    request: PreviewEyedropperRequest,
+    stageWindowRect: android.graphics.Rect?,
+    stageWidthPx: Float,
+    stageHeightPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var snapshotBitmap by remember(request) { mutableStateOf<Bitmap?>(null) }
+    var touchPos by remember(request) {
+        mutableStateOf(
+            Offset(
+                (stageWidthPx * 0.5f).coerceAtLeast(1f),
+                (stageHeightPx * 0.5f).coerceAtLeast(1f),
+            ),
+        )
+    }
+    var sampledArgb by remember(request) { mutableStateOf(request.initialArgb) }
+
+    LaunchedEffect(request, stageWindowRect) {
+        val srcRect = stageWindowRect ?: return@LaunchedEffect
+        val w = srcRect.width().coerceAtLeast(2)
+        val h = srcRect.height().coerceAtLeast(2)
+        val activity = context.findActivityOrNull() ?: return@LaunchedEffect
+        val window = activity.window ?: return@LaunchedEffect
+        runCatching {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            PixelCopy.request(
+                window,
+                srcRect,
+                bmp,
+                { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        snapshotBitmap = bmp
+                        val cx = (bmp.width / 2).coerceIn(0, bmp.width - 1)
+                        val cy = (bmp.height / 2).coerceIn(0, bmp.height - 1)
+                        sampledArgb = (bmp.getPixel(cx, cy).toLong() and 0xFFFFFFFFL) or 0xFF000000L
+                    } else {
+                        bmp.recycle()
+                    }
+                },
+                Handler(Looper.getMainLooper()),
+            )
+        }
+    }
+
+    DisposableEffect(request) {
+        onDispose {
+            snapshotBitmap?.recycle()
+            snapshotBitmap = null
+        }
+    }
+
+    fun sampleAt(pos: Offset): Long {
+        val bmp = snapshotBitmap ?: return sampledArgb
+        if (bmp.isRecycled || stageWidthPx <= 1f || stageHeightPx <= 1f) return sampledArgb
+        val px = ((pos.x / stageWidthPx) * bmp.width).roundToInt().coerceIn(0, bmp.width - 1)
+        val py = ((pos.y / stageHeightPx) * bmp.height).roundToInt().coerceIn(0, bmp.height - 1)
+        val pixel = bmp.getPixel(px, py)
+        return (pixel.toLong() and 0xFFFFFFFFL) or 0xFF000000L
+    }
+
+    val sampledInt = sampledArgb.toInt()
+    val hexText = remember(sampledInt) { String.format("#%06X", sampledInt and 0xFFFFFF) }
+
+    Box(
+        modifier = modifier
+            .pointerInput(request, stageWidthPx, stageHeightPx) {
+                detectTapGestures { offset ->
+                    touchPos = offset
+                    val picked = sampleAt(offset)
+                    sampledArgb = picked
+                    request.onPicked(picked)
+                }
+            }
+            .pointerInput(request, stageWidthPx, stageHeightPx) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        touchPos = offset
+                        sampledArgb = sampleAt(offset)
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        touchPos = change.position
+                        sampledArgb = sampleAt(change.position)
+                    },
+                    onDragEnd = {
+                        request.onPicked(sampledArgb)
+                    },
+                )
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = touchPos.x.coerceIn(0f, size.width)
+            val cy = touchPos.y.coerceIn(0f, size.height)
+            val loupeY = (cy - 44.dp.toPx()).coerceAtLeast(36.dp.toPx())
+            val loupeRadius = 22.dp.toPx()
+
+            drawCircle(
+                color = Color.White,
+                radius = 9.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 2.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.7f),
+                radius = 10.5.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            drawCircle(
+                color = Color(sampledInt),
+                radius = 3.dp.toPx(),
+                center = Offset(cx, cy),
+            )
+            drawCircle(
+                color = Color(sampledInt),
+                radius = loupeRadius,
+                center = Offset(cx, loupeY),
+            )
+            drawCircle(
+                color = Color.White,
+                radius = loupeRadius,
+                center = Offset(cx, loupeY),
+                style = Stroke(width = 3.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.6f),
+                radius = loupeRadius + 1.5.dp.toPx(),
+                center = Offset(cx, loupeY),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xE6101016))
+                .border(1.dp, EditorStudioTokens.SelectionGold.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(Color(sampledInt))
+                    .border(1.dp, Color.White, CircleShape),
+            )
+            Text(
+                text = "Tap or drag preview · $hexText",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+            )
+            Text(
+                text = "Cancel",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = EditorStudioTokens.AccentDestructive,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { request.onCancel() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
     }
