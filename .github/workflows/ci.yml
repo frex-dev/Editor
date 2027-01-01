@@ -18,7 +18,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: project-media-pro-ci-${{ github.ref }}
@@ -256,6 +256,38 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Publish GitHub Release for In-App Updater
+        id: publish_release
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            RUN="${{ github.run_number }}"
+            STEP=$((RUN > 0 ? RUN - 1 : 0))
+            VER="$((1 + STEP / 100)).$(((STEP / 10) \% 10)).$((STEP % 10))"
+            TAG="v${VER}"
+
+            if [ "${RELEASE_SIGNED:-false}" = "true" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+              cp "app/build/outputs/apk/release/app-release.apk" "flora-release.apk"
+              APK_FILE="flora-release.apk"
+            else
+              cp "app/build/outputs/apk/debug/app-debug.apk" "flora.apk"
+              APK_FILE="flora.apk"
+            fi
+
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$APK_FILE" --clobber
+            else
+              gh release create "$TAG" "$APK_FILE" \
+                --title "Flora Studio ${TAG} (Build #${RUN})" \
+                --notes "Automated build #${RUN} from commit${GITHUB_SHA::7}" \
+                --latest
+            fi
+          } 2>&1 | tee build-reports/ci-logs/publish_release.log
+
       - name: Write copy-paste CI summary
         if: ${{ always() }}
         shell: bash
@@ -270,6 +302,7 @@ jobs:
           OUT_SIGN_VERIFY: ${{ steps.verify_release_sig.outcome }}
           OUT_ELF: ${{ steps.apk_elf_gate.outcome }}
           OUT_PERM: ${{ steps.apk_perm_gate.outcome }}
+          OUT_RELEASE_PUB: ${{ steps.publish_release.outcome }}
         run: |
           python3 - << 'PYEOF'
           import os, re
@@ -286,6 +319,7 @@ jobs:
               ("Verify release APK signature", "OUT_SIGN_VERIFY", "verify_release_sig.log"),
               ("APK 16 KB ELF gate", "OUT_ELF", "apk_elf_gate.log"),
               ("APK permission gate", "OUT_PERM", "apk_perm_gate.log"),
+              ("Publish GitHub Release", "OUT_RELEASE_PUB", "publish_release.log"),
           ]
 
           summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
