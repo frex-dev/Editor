@@ -1144,7 +1144,6 @@ internal fun ContextualCropSubpage(
     }
 }
 
-@Composable
 private data class TransformLayoutTemplate(
     val id: String,
     val label: String,
@@ -1166,6 +1165,7 @@ private val TRANSFORM_LAYOUT_TEMPLATES = listOf(
     TransformLayoutTemplate("pip_br", "Bottom-Right PiP", 0.76f, 0.76f, 0.42f, 0.42f),
 )
 
+@Composable
 internal fun ContextualTransformSubpage(
     clip: Clip,
     isOverlayTrack: Boolean = false,
