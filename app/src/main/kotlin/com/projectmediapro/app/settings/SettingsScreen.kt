@@ -17,10 +17,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +84,7 @@ sealed interface SettingsEvent {
     data class SetStudioVocalPassEnabled(val enabled: Boolean) : SettingsEvent
     data object ClearExportCache : SettingsEvent
     data object RefreshStorage : SettingsEvent
+    data object CheckForUpdates : SettingsEvent
 }
 
 data class SettingsUiState(
@@ -89,6 +98,7 @@ data class SettingsUiState(
     val privacyPolicyText: String = "",
     val appVersionName: String = "",
     val lastStatusMessage: String? = null,
+    val updateCheckState: AppUpdateCheckState = AppUpdateCheckState.Idle,
 )
 
 class SettingsViewModel(
@@ -98,6 +108,7 @@ class SettingsViewModel(
     private val storageInspector: AppStorageInspector,
     private val onnxModelManager: OnnxModelManager? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val updateChecker: GitHubUpdateChecker = GitHubUpdateChecker(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState(appVersionName = appVersionName))
@@ -216,6 +227,22 @@ class SettingsViewModel(
             }
             SettingsEvent.RefreshStorage -> viewModelScope.launch {
                 refreshStorageInternal()
+            }
+            SettingsEvent.CheckForUpdates -> {
+                if (_uiState.value.updateCheckState is AppUpdateCheckState.Checking) return
+                _uiState.update { it.copy(updateCheckState = AppUpdateCheckState.Checking) }
+                viewModelScope.launch {
+                    try {
+                        val info = withContext(ioDispatcher) { updateChecker.checkLatestUpdate() }
+                        _uiState.update { it.copy(updateCheckState = AppUpdateCheckState.Result(info)) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (err: Exception) {
+                        val msg = err.message?.takeIf { it.isNotBlank() }
+                            ?: "Could not reach GitHub. Check your internet connection."
+                        _uiState.update { it.copy(updateCheckState = AppUpdateCheckState.Error(msg)) }
+                    }
+                }
             }
         }
     }
@@ -541,7 +568,138 @@ fun SettingsScreen(
                 )
             }
 
-            // 5. Debug QA Lab (debug builds only)
+            // 5. App Updates (GitHub Actions)
+            val settingsContext = LocalContext.current
+            SettingsSectionCard(title = "App Updates") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Flora Studio v${uiState.appVersionName}",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Text(
+                            text = "Checks latest GitHub Actions build",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onEvent(SettingsEvent.CheckForUpdates) },
+                        enabled = uiState.updateCheckState !is AppUpdateCheckState.Checking,
+                    ) {
+                        if (uiState.updateCheckState is AppUpdateCheckState.Checking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Checking…")
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Check for Updates")
+                        }
+                    }
+                }
+
+                when (val updateState = uiState.updateCheckState) {
+                    AppUpdateCheckState.Idle -> Unit
+                    AppUpdateCheckState.Checking -> Unit
+                    is AppUpdateCheckState.Error -> {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = updateState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    is AppUpdateCheckState.Result -> {
+                        val info = updateState.info
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (info.isUpdateAvailable) Icons.Rounded.SystemUpdate else Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = if (info.isUpdateAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (info.isUpdateAvailable) {
+                                    "Update Available: v${info.latestVersionName}"
+                                } else {
+                                    "Flora is up to date (v${info.latestVersionName})"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (info.isUpdateAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val sizeText = info.sizeBytes?.let { formatBytes(it) } ?: "Size unavailable"
+                        val buildTag = buildString {
+                            if (info.latestRunNumber > 0) append("Build #${info.latestRunNumber}")
+                            if (info.commitSha.isNotBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(info.commitSha)
+                            }
+                        }
+                        Text(
+                            text = "Package: ${info.artifactName} · Size: $sizeText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (buildTag.isNotBlank() || info.updatedAt.isNotBlank()) {
+                            Text(
+                                text = listOf(buildTag, info.updatedAt).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (info.commitSummary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Changes: ${info.commitSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Installing over Flora preserves all projects, edits, and imported media.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (info.isUpdateAvailable) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        settingsContext.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadPageUrl)),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open GitHub Download (${info.artifactName})")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Debug QA Lab (debug builds only)
             if (onOpenQaLab != null) {
                 SettingsSectionCard(title = "Developer Tools") {
                     Button(

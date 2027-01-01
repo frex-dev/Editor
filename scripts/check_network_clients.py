@@ -7,6 +7,7 @@ from pathlib import Path
 
 ALLOWED_FILES = {
     "app/src/main/kotlin/com/projectmediapro/feature/captions/OnnxModelManager.kt",
+    "app/src/main/kotlin/com/projectmediapro/app/settings/GitHubUpdateChecker.kt",
 }
 
 NATIVE_SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}

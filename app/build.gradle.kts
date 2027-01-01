@@ -12,8 +12,11 @@ android {
         applicationId = "com.projectmediapro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()
+        val buildStep = (ciRunNumber ?: 0).coerceAtLeast(0)
+        versionCode = (ciRunNumber ?: 1).coerceAtLeast(1)
+        versionName = "${1 + (buildStep / 100)}.${(buildStep / 10) % 10}.${buildStep % 10}"
+        buildConfigField("int", "CI_RUN_NUMBER", "$buildStep")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
