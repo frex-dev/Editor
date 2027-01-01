@@ -154,9 +154,8 @@ jobs:
     needs: unpack
     if: needs.unpack.outputs.changed == 'true'
     permissions:
-      contents: read
+      contents: write
     uses: ./.github/workflows/ci.yml
     secrets: inherit
     with:
       ref: ${{ needs.unpack.outputs.commit_sha }}
-      
