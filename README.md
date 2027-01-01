@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/brand/pmp_logo_2048.png" alt="Editor" width="96" />
+<img src="assets/brand/flora.png" alt="Editor" width="96" />
 
 # Editor
 
