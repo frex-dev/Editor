@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 
-internal data class PreviewEyedropperRequest(
+data class PreviewEyedropperRequest(
     val initialArgb: Long,
     val onPicked: (Long) -> Unit,
     val onCancel: () -> Unit,
