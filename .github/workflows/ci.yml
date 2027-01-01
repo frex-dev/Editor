@@ -78,6 +78,12 @@ jobs:
           gradle-version: "8.11.1"
           cache-provider: basic
 
+      - name: Cache Android debug signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: flora-debug-keystore-v1
+
       - name: Cache pinned native dependencies (sherpa-onnx AAR)
         id: cache_native_deps
         uses: actions/cache@v4
