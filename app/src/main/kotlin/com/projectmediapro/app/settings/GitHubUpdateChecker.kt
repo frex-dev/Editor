@@ -178,25 +178,19 @@ class GitHubUpdateChecker(
             compareSemVer(latestVersion, currentVersion) > 0
         }
 
-        val fallbackReleaseApk = releaseMatch?.takeIf {
-            it.directApkUrl.isNotBlank() && (
-                (currentRun > 0 && it.runNumber > currentRun) ||
-                    compareSemVer(it.versionName, currentVersion) > 0
-                )
-        }
         return AppUpdateInfo(
             currentVersionName = currentVersion,
-            latestVersionName = fallbackReleaseApk?.versionName ?: latestVersion,
+            latestVersionName = latestVersion,
             currentRunNumber = currentRun,
-            latestRunNumber = fallbackReleaseApk?.runNumber?.takeIf { it > 0 } ?: actionsRunNumber,
-            isUpdateAvailable = isNewer || fallbackReleaseApk != null,
-            artifactName = fallbackReleaseApk?.assetName ?: artifactName,
-            sizeBytes = fallbackReleaseApk?.sizeBytes ?: artifactSizeBytes,
+            latestRunNumber = actionsRunNumber,
+            isUpdateAvailable = isNewer,
+            artifactName = artifactName,
+            sizeBytes = artifactSizeBytes,
             commitSha = headSha,
             commitSummary = actionsSummary,
             updatedAt = actionsUpdatedAt,
-            downloadPageUrl = fallbackReleaseApk?.htmlUrl ?: actionsHtmlUrl,
-            directApkUrl = fallbackReleaseApk?.directApkUrl,
+            downloadPageUrl = actionsHtmlUrl,
+            directApkUrl = null,
         )
     }
 
