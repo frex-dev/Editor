@@ -88,55 +88,77 @@ object EditorPlaybackMapper {
             videoSpans.add(MorphCutClipSpan(clip.id, spanCursorMs, durMs, clip.visualEffects))
             spanCursorMs += durMs.coerceAtLeast(0L)
         }
-        val videoSegments = rawVideoClips.mapIndexed { idx, clip ->
-            val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
-            val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
-            val sourceDuration = TimelineSanitizer.effectiveSourceDurationMs(clip)
-            val durMs = TimelineSanitizer.effectiveDurationMs(clip)
-            val morphIn = idx > 0 && MorphCutMath.junctionDurationMs(videoSpans[idx - 1], videoSpans[idx]) > 0L
-            val morphOut = idx + 1 < videoSpans.size && MorphCutMath.junctionDurationMs(videoSpans[idx], videoSpans[idx + 1]) > 0L
-            val baseAudio = toAudioDspConfig(clip, durMs)
-            val seamAudio = if (morphIn || morphOut) {
-                baseAudio.copy(
-                    fadeInMs = MorphCutMath.effectiveAudioSeamFadeMs(baseAudio.fadeInMs, morphIn, durMs),
-                    fadeOutMs = MorphCutMath.effectiveAudioSeamFadeMs(baseAudio.fadeOutMs, morphOut, durMs),
-                )
-            } else {
-                baseAudio
-            }
-            PlaybackVideoSegment(
-                clipId = clip.id,
-                path = clipFilePaths[clip.id].orEmpty(),
-                trimStartMs = trimStart,
-                trimEndMs = trimEnd,
-                sourceDurationMs = sourceDuration,
-                isStillImage = clip.isStillImage,
-                stillDurationMs = if (clip.isStillImage) durMs else 0L,
-                playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
-                speedRamp = clip.speedRamp,
-                isReversed = clip.isReversed,
-                audio = seamAudio,
-                grade = toColorGradeParams(clip.visualEffects),
-                rain = toRainGlassParams(clip.visualEffects?.rainGlass),
-                visualEffects = clip.visualEffects,
-                animation = clip.animation,
-                depthBlur = DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur),
-                faceBlur = FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack),
-                autoCutout = clip.visualEffects?.autoCutout.let { cfg ->
-                    val frozenFile = cfg?.frozenMatteUri?.let(frozenMatteResolver)
-                    AutoCutoutParams.fromConfig(
-                        config = cfg,
-                        frozenMattePath = frozenFile?.absolutePath,
-                        frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
+        val videoSegments = buildList {
+            rawVideoClips.forEachIndexed { idx, clip ->
+                val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+                val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
+                val sourceDuration = TimelineSanitizer.effectiveSourceDurationMs(clip)
+                val durMs = TimelineSanitizer.effectiveDurationMs(clip)
+                val morphIn = idx > 0 && MorphCutMath.junctionDurationMs(videoSpans[idx - 1], videoSpans[idx]) > 0L
+                val morphOut = idx + 1 < videoSpans.size && MorphCutMath.junctionDurationMs(videoSpans[idx], videoSpans[idx + 1]) > 0L
+                val baseAudio = toAudioDspConfig(clip, durMs)
+                val seamAudio = if (morphIn || morphOut) {
+                    baseAudio.copy(
+                        fadeInMs = MorphCutMath.effectiveAudioSeamFadeMs(baseAudio.fadeInMs, morphIn, durMs),
+                        fadeOutMs = MorphCutMath.effectiveAudioSeamFadeMs(baseAudio.fadeOutMs, morphOut, durMs),
                     )
-                },
-                mask = ShapeMaskParams.fromStack(clip.mask),
-                trackMatte = TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte),
-                layerStyle = LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle),
-                glow = toGlowParams(clip.visualEffects?.glow),
-                lut = toCubeLutParams(clip.visualEffects?.customLut),
-                cornerPin = CornerPinParams.fromConfig(clip.visualEffects?.cornerPin),
-            )
+                } else {
+                    baseAudio
+                }
+                val speed = TimelineSanitizer.effectiveSpeed(clip)
+                val baseSegment = PlaybackVideoSegment(
+                    clipId = clip.id,
+                    path = clipFilePaths[clip.id].orEmpty(),
+                    trimStartMs = trimStart,
+                    trimEndMs = trimEnd,
+                    sourceDurationMs = sourceDuration,
+                    isStillImage = clip.isStillImage,
+                    stillDurationMs = if (clip.isStillImage) durMs else 0L,
+                    playbackSpeed = speed,
+                    speedRamp = clip.speedRamp,
+                    isReversed = clip.isReversed,
+                    audio = seamAudio,
+                    grade = toColorGradeParams(clip.visualEffects),
+                    rain = toRainGlassParams(clip.visualEffects?.rainGlass),
+                    visualEffects = clip.visualEffects,
+                    animation = clip.animation,
+                    depthBlur = DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur),
+                    faceBlur = FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack),
+                    autoCutout = clip.visualEffects?.autoCutout.let { cfg ->
+                        val frozenFile = cfg?.frozenMatteUri?.let(frozenMatteResolver)
+                        AutoCutoutParams.fromConfig(
+                            config = cfg,
+                            frozenMattePath = frozenFile?.absolutePath,
+                            frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
+                        )
+                    },
+                    mask = ShapeMaskParams.fromStack(clip.mask),
+                    trackMatte = TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte),
+                    layerStyle = LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle),
+                    glow = toGlowParams(clip.visualEffects?.glow),
+                    lut = toCubeLutParams(clip.visualEffects?.customLut),
+                    cornerPin = CornerPinParams.fromConfig(clip.visualEffects?.cornerPin),
+                )
+                val singleSourceSpan = (sourceDuration - trimStart).coerceAtLeast(1L)
+                val requestedSourceSpan = (trimEnd - trimStart).coerceAtLeast(1L)
+                if (!clip.isStillImage && clip.loopEnabled && sourceDuration > trimStart && requestedSourceSpan > singleSourceSpan) {
+                    var remainingSource = requestedSourceSpan
+                    var loopIdx = 0
+                    while (remainingSource > 0L && loopIdx < 64) {
+                        val chunkSource = minOf(remainingSource, singleSourceSpan)
+                        add(
+                            baseSegment.copy(
+                                trimStartMs = trimStart,
+                                trimEndMs = trimStart + chunkSource,
+                            ),
+                        )
+                        remainingSource -= chunkSource
+                        loopIdx += 1
+                    }
+                } else {
+                    add(baseSegment)
+                }
+            }
         }
 
         val groupedAudio = LinkedHashMap<AudioLaneKind, MutableList<PlaybackAudioClip>>()
@@ -145,19 +167,52 @@ object EditorPlaybackMapper {
             val bucket = groupedAudio.getOrPut(kind) { mutableListOf() }
             for (clip in track.clips) {
                 val durMs = TimelineSanitizer.effectiveDurationMs(clip)
-                bucket.add(
-                    PlaybackAudioClip(
-                        clipId = clip.id,
-                        path = clipFilePaths[clip.id].orEmpty(),
-                        startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
-                        trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip),
-                        trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip),
-                        playbackSpeed = TimelineSanitizer.effectiveSpeed(clip),
-                        speedRamp = clip.speedRamp,
-                        audio = toAudioDspConfig(clip, durMs),
-                        sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip),
-                    ),
-                )
+                val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
+                val trimEnd = TimelineSanitizer.effectiveTrimEndMs(clip)
+                val srcDur = TimelineSanitizer.effectiveSourceDurationMs(clip)
+                val speed = TimelineSanitizer.effectiveSpeed(clip)
+                val audioDsp = toAudioDspConfig(clip, durMs)
+                val singleSourceSpan = (srcDur - trimStart).coerceAtLeast(1L)
+                val totalSourceSpan = (durMs.toDouble() * speed.toDouble()).toLong().coerceAtLeast(1L)
+                if (clip.loopEnabled && srcDur > trimStart && totalSourceSpan > singleSourceSpan) {
+                    var cursorTimelineMs = clip.startTimeMs.coerceAtLeast(0L)
+                    var remainingSource = totalSourceSpan
+                    var loopIdx = 0
+                    while (remainingSource > 0L && loopIdx < 64) {
+                        val chunkSource = minOf(remainingSource, singleSourceSpan)
+                        val chunkTimeline = TimelineSanitizer.scaledDurationMs(chunkSource, speed)
+                        bucket.add(
+                            PlaybackAudioClip(
+                                clipId = if (loopIdx == 0) clip.id else "${clip.id}#loop$loopIdx",
+                                path = clipFilePaths[clip.id].orEmpty(),
+                                startTimeMs = cursorTimelineMs,
+                                trimStartMs = trimStart,
+                                trimEndMs = trimStart + chunkSource,
+                                playbackSpeed = speed,
+                                speedRamp = clip.speedRamp,
+                                audio = audioDsp,
+                                sourceDurationMs = srcDur,
+                            ),
+                        )
+                        cursorTimelineMs += chunkTimeline
+                        remainingSource -= chunkSource
+                        loopIdx += 1
+                    }
+                } else {
+                    bucket.add(
+                        PlaybackAudioClip(
+                            clipId = clip.id,
+                            path = clipFilePaths[clip.id].orEmpty(),
+                            startTimeMs = clip.startTimeMs.coerceAtLeast(0L),
+                            trimStartMs = trimStart,
+                            trimEndMs = trimEnd,
+                            playbackSpeed = speed,
+                            speedRamp = clip.speedRamp,
+                            audio = audioDsp,
+                            sourceDurationMs = srcDur,
+                        ),
+                    )
+                }
             }
         }
         val audioLanes = groupedAudio.entries.map { (kind, clips) ->
@@ -182,6 +237,7 @@ object EditorPlaybackMapper {
                         clip.chromaKey,
                         clip.overlayStyle?.sanitized()?.blendMode ?: OverlayBlendMode.NORMAL,
                     ),
+                    loopEnabled = clip.loopEnabled,
                 )
             }
 

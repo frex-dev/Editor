@@ -298,7 +298,23 @@ fun EditorPreviewStage(
                     livePanZoomOverride = null
                 }
                 LaunchedEffect(panZoomEditClipId) {
-                    if (panZoomEditClipId == null) livePanZoomOverride = null
+                    if (panZoomEditClipId == null || livePanZoomOverride?.first != panZoomEditClipId) {
+                        livePanZoomOverride = null
+                    }
+                }
+                LaunchedEffect(project, panZoomEditClipId) {
+                    val ov = livePanZoomOverride
+                    if (ov != null) {
+                        val persistedClip = project.videoClips().firstOrNull { it.id == ov.first }
+                        if (persistedClip == null) {
+                            livePanZoomOverride = null
+                        } else {
+                            val persisted = (persistedClip.panZoom ?: PanZoomConfig()).sanitized()
+                            if (persisted == ov.second.sanitized()) {
+                                livePanZoomOverride = null
+                            }
+                        }
+                    }
                 }
                 val activeCanvasOverride = externalLiveOverride ?: liveOverride
                 LaunchedEffect(activeCanvasOverride, project) {
@@ -430,6 +446,7 @@ fun EditorPreviewStage(
                         panZoomClip != null -> {
                             PanZoomPreviewGestureOverlay(
                                 clip = panZoomClip,
+                                liveConfig = livePanZoomOverride?.takeIf { it.first == panZoomClip.id }?.second,
                                 editingEnd = panZoomEditingEnd,
                                 stageWidthPx = stageWidthPx,
                                 stageHeightPx = stageHeightPx,
@@ -2092,6 +2109,7 @@ private fun applyChromaKeyToBitmap(src: Bitmap, config: ChromaKeyConfig): Bitmap
 @Composable
 private fun PanZoomPreviewGestureOverlay(
     clip: Clip,
+    liveConfig: PanZoomConfig?,
     editingEnd: Boolean,
     stageWidthPx: Float,
     stageHeightPx: Float,
@@ -2100,6 +2118,7 @@ private fun PanZoomPreviewGestureOverlay(
     modifier: Modifier = Modifier,
 ) {
     val latestClip by rememberUpdatedState(clip)
+    val latestLiveConfig by rememberUpdatedState(liveConfig)
     val latestEditingEnd by rememberUpdatedState(editingEnd)
     val latestOnLivePreview by rememberUpdatedState(onLivePreview)
     val latestOnEvent by rememberUpdatedState(onEvent)
@@ -2119,7 +2138,7 @@ private fun PanZoomPreviewGestureOverlay(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    var working = (latestClip.panZoom ?: PanZoomConfig()).sanitized()
+                    var working = (latestLiveConfig ?: latestClip.panZoom ?: PanZoomConfig()).sanitized()
                     var mutated = false
                     while (true) {
                         val event = awaitPointerEvent()
@@ -2163,8 +2182,9 @@ private fun PanZoomPreviewGestureOverlay(
                         if (!anyPressed) break
                     }
                     if (mutated) {
+                        // Keep live preview active until persisted clip.panZoom catches up (zero snap-back flicker)
+                        latestOnLivePreview(working)
                         latestOnEvent(EditorEvent.ApplyPanZoom(working, latestClip.id))
-                        latestOnLivePreview(null)
                     }
                 }
             },

@@ -1,5 +1,6 @@
 package com.projectmediapro.app.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -288,6 +290,7 @@ fun EditorLandscapeWorkspace(
     onPickOverlay: () -> Unit,
     onReplaceClip: () -> Unit,
     onSaveAsTemplate: () -> Unit,
+    onNavigateBack: () -> Unit = {},
     isCapturingPreview: Boolean = false,
     onStageBoundsChanged: PreviewBoundsCallback? = null,
 ) {
@@ -312,6 +315,8 @@ fun EditorLandscapeWorkspace(
     val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
+    var isFullscreenPreview by remember { mutableStateOf(false) }
+    BackHandler(enabled = isFullscreenPreview) { isFullscreenPreview = false }
     var requestedSubpage by remember { mutableStateOf<ContextualSubpage?>(null) }
     var panZoomEditClipId by remember { mutableStateOf<String?>(null) }
     var panZoomEditingEnd by remember { mutableStateOf(false) }
@@ -343,6 +348,66 @@ fun EditorLandscapeWorkspace(
             )
         },
     ) {
+    if (isFullscreenPreview) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            EditorPreviewStage(
+                loaded = loaded,
+                engine = engine,
+                playheadFlow = playheadFlow,
+                isPlayingFlow = isPlayingFlow,
+                masterMutedFlow = masterMutedFlow,
+                diagnosticFlow = diagnosticFlow,
+                onEvent = onEvent,
+                compactLandscape = true,
+                isCapturing = isCapturingPreview,
+                onStageBoundsChanged = onStageBoundsChanged,
+                panZoomEditClipId = null,
+                panZoomEditingEnd = false,
+                cropEditClipId = null,
+                externalLiveOverride = null,
+                eyedropperRequest = null,
+                snapEnabled = magneticSnapEnabled,
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(14.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(
+                    onClick = { onEvent(EditorEvent.TogglePlayPause) },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { isFullscreenPreview = false },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FullscreenExit,
+                        contentDescription = "Exit fullscreen preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    } else {
     Row(modifier = Modifier.fillMaxSize().background(EditorStudioTokens.ChromeBar)) {
         EditorLeftVerticalToolbar(
             isPlaying = isPlaying,
@@ -478,6 +543,8 @@ fun EditorLandscapeWorkspace(
                             onPickAudio = onPickAudio,
                             onPickOverlay = onPickOverlay,
                             onSaveAsTemplate = onSaveAsTemplate,
+                            onNavigateBack = onNavigateBack,
+                            onToggleFullscreenPreview = { isFullscreenPreview = true },
                         )
                     }
                 }
@@ -521,6 +588,7 @@ fun EditorLandscapeWorkspace(
             )
         }
         }
+    }
     }
     }
 }

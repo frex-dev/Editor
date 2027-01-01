@@ -323,9 +323,15 @@ class StudioPlaybackEngine(
                     } else {
                         fx.grade
                     }
-                    effectiveGrade = effectiveGrade.mergeFx(fxGrade)
-                    if (fx.rain.enabled) effectiveRain = fx.rain
-                    if (fx.glow.isActive) effectiveGlow = fx.glow
+                    // Fold FX glow & rain-distortion into single-pass GPU LiveColorGradeGlEffect so
+                    // FX layers stay strictly masked inside uFxRegion and NEVER trigger swapVideoPlayer() lag.
+                    val foldedFxGrade = fxGrade.copy(
+                        glowIntensity = maxOf(fxGrade.glowIntensity, if (fx.glow.isActive) fx.glow.intensity else 0f),
+                        glowRadius = if (fx.glow.isActive && fx.glow.scattering > fxGrade.glowRadius) fx.glow.scattering else fxGrade.glowRadius,
+                        glowThreshold = if (fx.glow.isActive) fx.glow.threshold else fxGrade.glowThreshold,
+                        flowWarp = maxOf(fxGrade.flowWarp, if (fx.rain.enabled) 0.72f else 0f),
+                    )
+                    effectiveGrade = effectiveGrade.mergeFx(foldedFxGrade)
                 }
             }
         }
@@ -1056,10 +1062,10 @@ class StudioPlaybackEngine(
         val anyLut = timeline.videoSegments.any { it.lut.isActive }
         val anyDepthBlur = timeline.videoSegments.any { it.depthBlur.isActive }
         val anyFaceBlur = timeline.videoSegments.any { it.faceBlur.isActive }
-        val anyRain = timeline.videoSegments.any { it.rain.enabled } ||
-            timeline.fxLayers.any { it.rain.enabled }
-        val anyGlow = timeline.videoSegments.any { it.glow.isActive } ||
-            timeline.fxLayers.any { it.glow.isActive }
+        // FX layers run inside the permanently mounted single-pass LiveColorGradeGlEffect (uFxRegion-masked),
+        // so adding/removing FX layers never mounts extra full-screen passes or swaps ExoPlayer.
+        val anyRain = timeline.videoSegments.any { it.rain.enabled }
+        val anyGlow = timeline.videoSegments.any { it.glow.isActive }
         val anyCornerPin = timeline.videoSegments.any { it.cornerPin.isActive }
         val anyAutoCutout = timeline.videoSegments.any { it.autoCutout.isActive }
         // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask

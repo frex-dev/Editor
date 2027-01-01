@@ -660,6 +660,7 @@ fun EditorScreen(
                                         },
                                         onReplaceClip = { replaceClipLauncher.launch(arrayOf("video/*", "image/*", "image/gif")) },
                                         onSaveAsTemplate = { showSaveTemplateDialog = true },
+                                        onNavigateBack = onNavigateBack,
                                     )
                                 }
                                 else -> {

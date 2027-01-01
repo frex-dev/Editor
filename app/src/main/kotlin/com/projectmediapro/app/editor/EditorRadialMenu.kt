@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -132,6 +133,8 @@ fun EditorRadialMenu(
     onPickAudio: () -> Unit,
     onPickOverlay: () -> Unit,
     onSaveAsTemplate: () -> Unit,
+    onNavigateBack: () -> Unit = {},
+    onToggleFullscreenPreview: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var activePage by rememberSaveable { mutableStateOf(RadialMenuPage.MAIN) }
@@ -319,6 +322,14 @@ fun EditorRadialMenu(
                 RadialMenuPage.PROJECT -> {
                     val items = remember(isBusy, hasVideo) {
                         listOf(
+                            RadialSubmenuItem("proj_back_home", "Back Home", Icons.AutoMirrored.Rounded.ArrowBack, EditorStudioTokens.TextPrimary, !isBusy) {
+                                activePage = RadialMenuPage.MAIN
+                                onNavigateBack()
+                            },
+                            RadialSubmenuItem("proj_preview_fs", "Preview", Icons.Rounded.Fullscreen, EditorStudioTokens.AccentConfirmGreen, !isBusy) {
+                                activePage = RadialMenuPage.MAIN
+                                onToggleFullscreenPreview()
+                            },
                             RadialSubmenuItem("proj_captions", "Captions", Icons.Rounded.Subtitles, EditorStudioTokens.TrackCaptions, !isBusy) {
                                 activePage = RadialMenuPage.MAIN
                                 onEvent(EditorEvent.OpenCaptions)

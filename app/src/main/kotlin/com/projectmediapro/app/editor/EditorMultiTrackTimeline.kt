@@ -140,8 +140,8 @@ fun EditorMultiTrackTimeline(
 
     val density = LocalDensity.current
     val totalSec = (totalDurationMs.toFloat() / 1_000f).coerceAtLeast(1f)
-    val maxSafeDpPerSecond = (30_000f / (density.density.coerceAtLeast(1f) * totalSec)).coerceIn(0.25f, 160f)
-    val minDpPerSecond = minOf(16f, maxSafeDpPerSecond * 0.25f).coerceAtLeast(0.25f)
+    val maxSafeDpPerSecond = (60_000f / (density.density.coerceAtLeast(1f) * totalSec)).coerceIn(0.25f, 420f)
+    val minDpPerSecond = minOf(2.5f, maxSafeDpPerSecond * 0.15f).coerceAtLeast(0.25f)
     val effectiveDpPerSecond = dpPerSecond.coerceIn(minDpPerSecond, maxSafeDpPerSecond)
     val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()

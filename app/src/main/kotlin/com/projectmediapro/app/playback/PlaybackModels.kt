@@ -183,6 +183,7 @@ data class PlaybackPipClip(
     val volume: Float,
     val muted: Boolean,
     val chroma: ChromaKeyParams,
+    val loopEnabled: Boolean = false,
 ) {
     val endMs: Long
         get() = PlaybackSanitize.saturatingAdd(startTimeMs.coerceAtLeast(0L), durationMs.coerceAtLeast(0L))

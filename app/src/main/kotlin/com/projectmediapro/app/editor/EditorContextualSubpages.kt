@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.FirstPage
 import androidx.compose.material.icons.rounded.LastPage
 import androidx.compose.material.icons.rounded.Refresh
@@ -232,9 +233,16 @@ internal fun ContextualTrimSubpage(
             }
         }
         val currentDurMs = TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
-        val canAdjustDuration = trackType == TrackType.OVERLAY || trackType == TrackType.TEXT || clip.isStillImage || clip.loopEnabled
+        SubpageActionRow(
+            label = if (clip.loopEnabled) "Loop: ON (Extendable)" else "Loop: OFF (Enable to Extend)",
+            icon = Icons.Rounded.Loop,
+            tint = if (clip.loopEnabled) EditorStudioTokens.AccentConfirmGreen else EditorStudioTokens.TrackAudio,
+        ) {
+            onEvent(EditorEvent.SetClipLoopEnabled(clip.id, !clip.loopEnabled))
+        }
+        val canAdjustDuration = trackType == TrackType.OVERLAY || trackType == TrackType.TEXT || trackType == TrackType.AUDIO || clip.isStillImage || clip.loopEnabled
         if (canAdjustDuration) {
-            val maxDurSec = if (clip.loopEnabled) 120f else 30f
+            val maxDurSec = if (clip.loopEnabled) 600f else 120f
             val durSec = (currentDurMs / 1000f).coerceIn(0.2f, maxDurSec)
             CompactMenuSlider(
                 label = "Duration",

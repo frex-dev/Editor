@@ -77,7 +77,8 @@ class PipPreviewPool(
         val localTimelineMs = (timelineMs - clip.startTimeMs.coerceAtLeast(0L))
             .coerceIn(0L, clip.durationMs)
         val span = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(1L)
-        val sourcePos = (localTimelineMs * speed).roundToLong().coerceIn(0L, span)
+        val rawSourcePos = (localTimelineMs * speed).roundToLong().coerceAtLeast(0L)
+        val sourcePos = if (clip.loopEnabled) rawSourcePos % span else rawSourcePos.coerceIn(0L, span)
         var freshlyCreated = false
         if (entry == null) {
             val capacity = maxPlayers.coerceAtLeast(1)
@@ -100,6 +101,8 @@ class PipPreviewPool(
         entry.lastUsedMs = now
         entry.chroma.update(clip.chroma)
         if (entry.player.playbackParameters.speed != speed) entry.player.setPlaybackSpeed(speed)
+        val desiredRepeat = if (clip.loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        if (entry.player.repeatMode != desiredRepeat) entry.player.repeatMode = desiredRepeat
         val targetVolume = if (clip.muted) 0f else PlaybackSanitize.volume(clip.volume) * monitorVolume
         if (entry.player.volume != targetVolume) entry.player.volume = targetVolume
         if (!freshlyCreated) {

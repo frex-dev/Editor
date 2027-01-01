@@ -373,6 +373,18 @@ vec3 sampleScene(vec2 uv) {
   return sampleBlurred(uv);
 }
 void main() {
+  bool scopedFx = (uFxRegion.x > 0.002 || uFxRegion.y > 0.002 || uFxRegion.z < 0.998 || uFxRegion.w < 0.998);
+  float fxMask = 1.0;
+  if (scopedFx) {
+    vec2 feather = max(uTexelSize * 2.0, vec2(0.002));
+    float mx = smoothstep(uFxRegion.x - feather.x, uFxRegion.x + feather.x, vTexCoord.x) * (1.0 - smoothstep(uFxRegion.z - feather.x, uFxRegion.z + feather.x, vTexCoord.x));
+    float my = smoothstep(uFxRegion.y - feather.y, uFxRegion.y + feather.y, vTexCoord.y) * (1.0 - smoothstep(uFxRegion.w - feather.y, uFxRegion.w + feather.y, vTexCoord.y));
+    fxMask = clamp(mx * my, 0.0, 1.0);
+    if (fxMask <= 0.0005 && uGlTransProgress <= 0.001 && abs(uTransScale - 1.0) <= 0.001 && length(uTransOffset) <= 0.001 && abs(uTransRotRad) <= 0.0005 && uScrimAlpha <= 0.001) {
+      gl_FragColor = vec4(clamp(texture2D(uTexSampler, vTexCoord).rgb, 0.0, 1.0), 1.0);
+      return;
+    }
+  }
   vec2 centered = (vTexCoord - vec2(0.5) - uTransOffset) / max(uTransScale, 0.001);
   if (abs(uTransRotRad) > 0.0005) {
     float rotAspect = uTexelSize.y / max(uTexelSize.x, 0.0001);
@@ -684,12 +696,7 @@ void main() {
   c *= inBounds * glTransMask;
   vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);
   c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));
-  bool scopedFx = (uFxRegion.x > 0.002 || uFxRegion.y > 0.002 || uFxRegion.z < 0.998 || uFxRegion.w < 0.998);
   if (scopedFx) {
-    vec2 feather = max(uTexelSize * 2.0, vec2(0.002));
-    float mx = smoothstep(uFxRegion.x - feather.x, uFxRegion.x + feather.x, vTexCoord.x) * (1.0 - smoothstep(uFxRegion.z - feather.x, uFxRegion.z + feather.x, vTexCoord.x));
-    float my = smoothstep(uFxRegion.y - feather.y, uFxRegion.y + feather.y, vTexCoord.y) * (1.0 - smoothstep(uFxRegion.w - feather.y, uFxRegion.w + feather.y, vTexCoord.y));
-    float fxMask = clamp(mx * my, 0.0, 1.0);
     vec3 origCol = texture2D(uTexSampler, vTexCoord).rgb;
     c = mix(origCol, c, fxMask);
   }
