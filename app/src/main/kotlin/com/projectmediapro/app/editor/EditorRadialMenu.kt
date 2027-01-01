@@ -2,7 +2,6 @@ package com.projectmediapro.app.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,14 +66,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,7 +84,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import com.projectmediapro.app.settings.StudioRadialStyle
+import com.projectmediapro.app.settings.StudioUiPreferences
 import com.projectmediapro.core.designsystem.theme.MediaProMotionEasing
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.videoClips
@@ -385,21 +383,29 @@ private fun RadialMainWheel(
         val quadrantSize = (wheelDiameter * 0.33f).coerceIn(44.dp, 68.dp)
         val compactWheel = wheelDiameter < 168.dp
 
-        val accentRing = MaterialTheme.colorScheme.primary
+        val radialStyle = StudioUiPreferences.config.radialStyle
+        val wheelBorderWidth = when (radialStyle) {
+            StudioRadialStyle.HIGH_CONTRAST -> 1.75.dp
+            else -> 1.dp
+        }
+        val wheelBorderColor = when (radialStyle) {
+            StudioRadialStyle.HIGH_CONTRAST -> EditorStudioTokens.AccentExport.copy(alpha = 0.72f)
+            else -> EditorStudioTokens.BorderSubtle
+        }
         Box(
             modifier = Modifier
                 .size(wheelDiameter)
                 .clip(CircleShape)
                 .background(EditorStudioTokens.WheelSurface)
                 .border(
-                    width = 1.dp,
-                    color = EditorStudioTokens.BorderSubtle,
+                    width = wheelBorderWidth,
+                    color = wheelBorderColor,
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
         ) {
             // Subtle diagonal divider hairlines matching classic radial NLE wheels
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            if (radialStyle != StudioRadialStyle.MINIMAL_FLAT) Canvas(modifier = Modifier.fillMaxSize()) {
                 val r = size.minDimension / 2f
                 val cx = size.width / 2f
                 val cy = size.height / 2f
@@ -485,31 +491,27 @@ private fun RadialMainWheel(
                 modifier = Modifier.offset(y = quadrantOffset),
             )
 
-            // Center: Clean Matte-Dark Studio Menu Button (no rainbow gradients)
-            val centerSpin = remember { Animatable(0f) }
-            val spinScope = rememberCoroutineScope()
-            val hubBg = if (enabled) Color(0xFF151922) else EditorStudioTokens.WheelCenterDisabled
-            val hubBorder = if (enabled) Color(0xFF30384A) else EditorStudioTokens.BorderSubtle
+            // Center: Classic Studio Menu Hub (clean solid accent or matte flat)
+            val hubBg = when {
+                !enabled -> EditorStudioTokens.WheelCenterDisabled
+                radialStyle == StudioRadialStyle.MINIMAL_FLAT -> EditorStudioTokens.ChromeElevated
+                else -> EditorStudioTokens.WheelCenter
+            }
+            val hubBorder = when {
+                !enabled -> EditorStudioTokens.BorderSubtle
+                radialStyle == StudioRadialStyle.MINIMAL_FLAT -> EditorStudioTokens.BorderStrong
+                else -> Color.White.copy(alpha = 0.22f)
+            }
             Box(
                 modifier = Modifier
                     .size(centerDiameter)
                     .clip(CircleShape)
                     .background(hubBg)
-                    .border(1.25.dp, hubBorder, CircleShape)
+                    .border(1.5.dp, hubBorder, CircleShape)
                     .clickable(
                         enabled = enabled,
                         role = Role.Button,
-                        onClick = {
-                            spinScope.launch {
-                                val startDeg = centerSpin.value % 360f
-                                centerSpin.snapTo(startDeg)
-                                centerSpin.animateTo(
-                                    targetValue = startDeg + 360f,
-                                    animationSpec = tween(durationMillis = 360),
-                                )
-                            }
-                            onCenterClick()
-                        },
+                        onClick = onCenterClick,
                     )
                     .semantics { contentDescription = "Project menu actions" },
                 contentAlignment = Alignment.Center,
@@ -518,10 +520,8 @@ private fun RadialMainWheel(
                     Icon(
                         imageVector = Icons.Rounded.Apps,
                         contentDescription = null,
-                        tint = if (enabled) Color(0xFF34D399) else Color.White.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .size(if (compactWheel) 20.dp else 23.dp)
-                            .rotate(centerSpin.value),
+                        tint = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier.size(if (compactWheel) 20.dp else 23.dp),
                     )
                     if (!compactWheel) {
                         Text(

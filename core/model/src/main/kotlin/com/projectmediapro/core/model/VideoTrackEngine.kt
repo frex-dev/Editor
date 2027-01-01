@@ -114,7 +114,12 @@ object VideoTrackEngine {
                 }
             }
             val sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
-            if (newStartMs < 0L || newEndMs <= newStartMs || newEndMs > sourceDurationMs || newEndMs - newStartMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) {
+            val maxAllowedEndMs = if (clip.loopEnabled) {
+                maxOf(sourceDurationMs, TimelineSanitizer.MAX_LOOP_DURATION_MS)
+            } else {
+                sourceDurationMs
+            }
+            if (newStartMs < 0L || newEndMs <= newStartMs || newEndMs > maxAllowedEndMs || newEndMs - newStartMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) {
                 return@modifyClipTrack null
             }
             val oldStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)

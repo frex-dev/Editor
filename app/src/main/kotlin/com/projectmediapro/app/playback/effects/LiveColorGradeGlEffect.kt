@@ -141,6 +141,8 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uFlash", fx.flashAlpha)
                 glProgram.setFloatUniform("uGlitch", fx.glitchAmount)
                 glProgram.setFloatUniform("uGlow", fx.reactiveGlow)
+                glProgram.setFloatsUniform("uFxGlowParams", floatArrayOf(p.glowIntensity, p.glowRadius, p.glowThreshold))
+                glProgram.setFloatsUniform("uFxGlowColor", floatArrayOf(p.glowColorR, p.glowColorG, p.glowColorB))
                 // Map normalized canvas [left, top, right, bottom] to GL texture coords (y=0 bottom, y=1 top)
                 glProgram.setFloatsUniform(
                     "uFxRegion",
@@ -240,6 +242,8 @@ class LiveColorGradeGlEffect(
                 "uniform float uFlash;\n" +
                 "uniform float uGlitch;\n" +
                 "uniform float uGlow;\n" +
+                "uniform vec3 uFxGlowParams;\n" +
+                "uniform vec3 uFxGlowColor;\n" +
                 "uniform float uTimeSec;\n" +
                 "uniform float uGrainSeed;\n" +
                 "uniform vec4 uFxRegion;\n" +
@@ -616,6 +620,24 @@ class LiveColorGradeGlEffect(
                 "    float ssBand = smoothstep(0.86, 0.99, ssPulse) * clamp(uNatronFx.w, 0.0, 1.0);\n" +
                 "    c += vec3(0.18, 0.82, 0.98) * (ssBand * 0.22);\n" +
                 "  }\n" +
+                "  if (uFxGlowParams.x > 0.001) {\n" +
+                "    vec2 gRad = uTexelSize * clamp(uFxGlowParams.y, 0.5, 15.0) * 1.65;\n" +
+                "    vec3 gSum = vec3(0.0);\n" +
+                "    vec3 gs0 = texture2D(uTexSampler, resolveUv(uv + vec2( gRad.x, 0.0))).rgb;\n" +
+                "    vec3 gs1 = texture2D(uTexSampler, resolveUv(uv + vec2(-gRad.x, 0.0))).rgb;\n" +
+                "    vec3 gs2 = texture2D(uTexSampler, resolveUv(uv + vec2(0.0,  gRad.y))).rgb;\n" +
+                "    vec3 gs3 = texture2D(uTexSampler, resolveUv(uv + vec2(0.0, -gRad.y))).rgb;\n" +
+                "    vec3 gs4 = texture2D(uTexSampler, resolveUv(uv + vec2( gRad.x * 0.7,  gRad.y * 0.7))).rgb;\n" +
+                "    vec3 gs5 = texture2D(uTexSampler, resolveUv(uv + vec2(-gRad.x * 0.7,  gRad.y * 0.7))).rgb;\n" +
+                "    vec3 gs6 = texture2D(uTexSampler, resolveUv(uv + vec2( gRad.x * 0.7, -gRad.y * 0.7))).rgb;\n" +
+                "    vec3 gs7 = texture2D(uTexSampler, resolveUv(uv + vec2(-gRad.x * 0.7, -gRad.y * 0.7))).rgb;\n" +
+                "    gSum = (gs0 + gs1 + gs2 + gs3 + gs4 + gs5 + gs6 + gs7) * 0.125;\n" +
+                "    float gLuma = dot(clamp(gSum, 0.0, 1.0), vec3(0.299, 0.587, 0.114));\n" +
+                "    float gThresh = clamp(uFxGlowParams.z, 0.0, 0.98);\n" +
+                "    float gMask = smoothstep(gThresh, min(1.0, gThresh + 0.35), gLuma);\n" +
+                "    vec3 gBloom = mix(gSum, gSum * uFxGlowColor, 0.78) * (gMask * clamp(uFxGlowParams.x, 0.0, 4.0) * 0.85);\n" +
+                "    c = 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - clamp(gBloom, 0.0, 1.0));\n" +
+                "  }\n" +
                 "  c += vec3(1.0, 0.85, 0.6) * (max(luma, 0.0) * uGlow * 0.25);\n" +
                 "  c += vec3(uFlash * 0.9);\n" +
                 "  if (uLumaBurn > 0.001) {\n" +
@@ -652,7 +674,7 @@ class LiveColorGradeGlEffect(
             "uTransScale", "uTransOffset", "uTransRotRad", "uRadialBlur", "uLumaBurn", "uEdgeMirror",
             "uSwirl", "uRipple", "uPixelate", "uPrismSplit",
             "uGlTransMode", "uGlTransProgress",
-            "uFlash", "uGlitch", "uGlow", "uTimeSec", "uGrainSeed", "uFxRegion",
+            "uFlash", "uGlitch", "uGlow", "uFxGlowParams", "uFxGlowColor", "uTimeSec", "uGrainSeed", "uFxRegion",
         )
     }
 }

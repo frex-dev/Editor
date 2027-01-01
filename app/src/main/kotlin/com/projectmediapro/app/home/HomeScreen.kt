@@ -1,7 +1,5 @@
 package com.projectmediapro.app.home
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,11 +29,9 @@ import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -62,11 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -110,8 +101,8 @@ sealed interface HomeEvent {
         val canvasAspect: CanvasAspect = CanvasAspect.RATIO_16_9,
         val customAspectWidth: Int = 16,
         val customAspectHeight: Int = 9,
-        val exportQuality: ExportQuality = ExportQuality.HD_720P,
-        val exportFrameRate: ExportFrameRate = ExportFrameRate.FPS_60,
+        val exportQuality: ExportQuality = ExportQuality.FULL_HD_1080P,
+        val exportFrameRate: ExportFrameRate = ExportFrameRate.FPS_30,
         val canvasBackground: CanvasBackground = CanvasBackground.BLACK,
     ) : HomeEvent
     data class RenameProject(val projectId: String, val newTitle: String) : HomeEvent
@@ -315,26 +306,19 @@ fun HomeScreen(
         }
     }
 
-    val obsidianBg = Color(0xFF050608)
-    val studioSurface = Color(0xFF10131A)
-    val studioBorder = Color(0xFF1F2430)
-    val accentGreen = Color(0xFF10B981)
-
     Scaffold(
-        containerColor = obsidianBg,
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = obsidianBg,
-                    titleContentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 title = {
                     Text(
-                        text = "Flora Studio",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
                     )
                 },
                 actions = {
@@ -342,16 +326,12 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Rounded.DashboardCustomize,
                             contentDescription = stringResource(R.string.cd_open_templates),
-                            tint = Color(0xFFD0D7E2),
-                            modifier = Modifier.size(21.dp),
                         )
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
                             contentDescription = stringResource(R.string.cd_open_settings),
-                            tint = Color(0xFFD0D7E2),
-                            modifier = Modifier.size(21.dp),
                         )
                     }
                 },
@@ -361,32 +341,24 @@ fun HomeScreen(
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = {
-                    Text(
-                        text = stringResource(R.string.home_new_project),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                containerColor = accentGreen,
-                contentColor = Color(0xFF04100C),
-                shape = RoundedCornerShape(14.dp),
+                text = { Text(stringResource(R.string.home_new_project)) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             )
         },
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(obsidianBg)
                 .padding(innerPadding),
         ) {
             if (!uiState.isLoading && uiState.unsupportedSchemaCount > 0) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = studioSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .border(1.dp, studioBorder, RoundedCornerShape(10.dp)),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = stringResource(
@@ -394,7 +366,7 @@ fun HomeScreen(
                             uiState.unsupportedSchemaCount,
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFCBD5E1),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -406,125 +378,64 @@ fun HomeScreen(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                if (uiState.isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center),
-                        color = accentGreen,
+            if (uiState.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else if (uiState.projects.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(56.dp),
                     )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item(key = "flora_quick_bar") {
-                            QuickCreateBar(
-                                onQuickStartAspect = { label, aspect ->
-                                    onEvent(
-                                        HomeEvent.CreateProject(
-                                            title = "$label Edit",
-                                            canvasAspect = aspect,
-                                            exportQuality = ExportQuality.HD_720P,
-                                            exportFrameRate = ExportFrameRate.FPS_60,
-                                        ),
-                                    )
-                                },
-                            )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.home_empty_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.home_empty_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { showCreateDialog = true }) {
+                            Text(stringResource(R.string.home_empty_create_cta))
                         }
-
-                        if (uiState.projects.isEmpty()) {
-                            item(key = "flora_empty_state") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 24.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(studioSurface)
-                                        .border(1.dp, studioBorder, RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 24.dp, vertical = 32.dp),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Movie,
-                                            contentDescription = null,
-                                            tint = Color(0xFF64748B),
-                                            modifier = Modifier.size(32.dp),
-                                        )
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = stringResource(R.string.home_empty_title),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = stringResource(R.string.home_empty_subtitle),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF8B95A5),
-                                        )
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = { showCreateDialog = true },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = accentGreen,
-                                                    contentColor = Color(0xFF04100C),
-                                                ),
-                                                shape = RoundedCornerShape(10.dp),
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.home_empty_create_cta),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                )
-                                            }
-                                            TextButton(onClick = onOpenTemplates) {
-                                                Text(
-                                                    text = stringResource(R.string.home_empty_templates_cta),
-                                                    color = Color(0xFFCBD5E1),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            item(key = "flora_recent_header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp, bottom = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "Projects",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFCBD5E1),
-                                    )
-                                    Text(
-                                        text = "${uiState.projects.size}",
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF64748B),
-                                    )
-                                }
-                            }
-                            items(items = uiState.projects, key = { it.id }) { project ->
-                                ProjectListCard(
-                                    project = project,
-                                    onClick = { onOpenProject(project.id) },
-                                    onRename = { renameTargetId = project.id },
-                                    onDuplicate = { onEvent(HomeEvent.DuplicateProject(project.id)) },
-                                    onDelete = { deleteTargetId = project.id },
-                                )
-                            }
+                        TextButton(onClick = onOpenTemplates) {
+                            Text(stringResource(R.string.home_empty_templates_cta))
                         }
                     }
                 }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(items = uiState.projects, key = { it.id }) { project ->
+                        ProjectListCard(
+                            project = project,
+                            onClick = { onOpenProject(project.id) },
+                            onRename = { renameTargetId = project.id },
+                            onDuplicate = { onEvent(HomeEvent.DuplicateProject(project.id)) },
+                            onDelete = { deleteTargetId = project.id },
+                        )
+                    }
+                }
+            }
             }
         }
     }
@@ -678,42 +589,6 @@ fun HomeScreen(
 }
 
 @Composable
-private fun QuickCreateBar(
-    onQuickStartAspect: (label: String, aspect: CanvasAspect) -> Unit,
-) {
-    val quickPresets = remember {
-        listOf(
-            Triple("16:9", "Landscape", CanvasAspect.RATIO_16_9),
-            Triple("9:16", "Vertical", CanvasAspect.RATIO_9_16),
-            Triple("1:1", "Square", CanvasAspect.RATIO_1_1),
-            Triple("4:5", "Portrait", CanvasAspect.RATIO_4_5),
-        )
-    }
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        items(items = quickPresets, key = { it.first }) { (ratio, tag, aspect) ->
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF10131A))
-                    .border(1.dp, Color(0xFF1F2430), RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button) { onQuickStartAspect(tag, aspect) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = "+ $ratio",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFFE2E8F0),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ProjectListCard(
     project: Project,
     onClick: () -> Unit,
@@ -728,20 +603,13 @@ private fun ProjectListCard(
         1 -> stringResource(R.string.home_project_clip_count_one)
         else -> stringResource(R.string.home_project_clip_count_many, clipsCount)
     }
-    val fpsTag = when (project.exportFrameRate) {
-        ExportFrameRate.FPS_30 -> "30 FPS"
-        ExportFrameRate.FPS_60, ExportFrameRate.AUTO -> "60 FPS"
-        ExportFrameRate.FPS_90 -> "90 FPS"
-        ExportFrameRate.FPS_120 -> "120 FPS"
-        ExportFrameRate.FPS_144 -> "144 FPS"
-    }
     val openProjectLabel = stringResource(R.string.cd_open_project, project.title)
     Surface(
-        color = Color(0xFF10131A),
-        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Color(0xFF1F2430), RoundedCornerShape(12.dp))
             .clickable(
                 role = Role.Button,
                 onClickLabel = openProjectLabel,
@@ -751,66 +619,43 @@ private fun ProjectListCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color(0xFF171C26)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = Color(0xFFE2E8F0),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = project.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "${TimeFormat.standard(durMs)} · ${project.canvasAspect.displayLabel} · $fpsTag · $clipsLabel",
-                    style = MediaProTimecodeStyle,
-                    fontSize = 11.sp,
-                    color = Color(0xFF8B95A5),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = TimeFormat.standard(durMs),
+                        style = MediaProTimecodeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(R.string.home_project_meta, clipsLabel, project.canvasAspect.displayLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            IconButton(onClick = onRename, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = stringResource(R.string.cd_rename_project),
-                    tint = Color(0xFF94A3B8),
-                    modifier = Modifier.size(18.dp),
-                )
+            Spacer(modifier = Modifier.width(6.dp))
+            IconButton(onClick = onRename) {
+                Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.cd_rename_project))
             }
-            IconButton(onClick = onDuplicate, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = stringResource(R.string.cd_duplicate_project),
-                    tint = Color(0xFF94A3B8),
-                    modifier = Modifier.size(18.dp),
-                )
+            IconButton(onClick = onDuplicate) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.cd_duplicate_project))
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = stringResource(R.string.cd_delete_project),
-                    tint = Color(0xFFF87171),
-                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.error,
                 )
             }
         }

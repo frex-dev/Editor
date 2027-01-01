@@ -604,28 +604,77 @@ object CanvasDirectManipulation {
         viewport: CanvasViewportMetrics,
         isFxLayer: Boolean = false,
     ): CanvasLiveOverride {
+        val vpW = viewport.widthPx.coerceAtLeast(1f)
+        val vpH = viewport.heightPx.coerceAtLeast(1f)
         val dx = currentPointerX - boxCenterScreenX
         val dy = currentPointerY - boxCenterScreenY
-        val rad = (-rotationDegrees * PI / 180.0)
-        val cosR = cos(rad).toFloat()
-        val sinR = sin(rad).toFloat()
-        val localX = abs(dx * cosR - dy * sinR)
-        val localY = abs(dx * sinR + dy * cosR)
+        val negRad = (-rotationDegrees * PI / 180.0)
+        val cosNeg = cos(negRad).toFloat()
+        val sinNeg = sin(negRad).toFloat()
+        // Signed pointer position in box-local rotated coordinates
+        val signedLocalX = dx * cosNeg - dy * sinNeg
+        val signedLocalY = dx * sinNeg + dy * cosNeg
+
         val maxDim = if (isFxLayer) Clip.MAX_FX_OVERLAY_WIDTH_FRACTION else Clip.MAX_OVERLAY_WIDTH_FRACTION
-        val nextW = if (handle == CanvasHandleKind.LEFT_MID || handle == CanvasHandleKind.RIGHT_MID) {
-            ((localX * 2f) / viewport.widthPx.coerceAtLeast(1f)).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
-        } else {
-            startWidthFraction
+        val minWpx = Clip.MIN_OVERLAY_WIDTH_FRACTION * vpW
+        val maxWpx = maxDim * vpW
+        val minHpx = Clip.MIN_OVERLAY_WIDTH_FRACTION * vpH
+        val maxHpx = maxDim * vpH
+
+        val halfW = (startWidthFraction * vpW) * 0.5f
+        val halfH = (startHeightFraction * vpH) * 0.5f
+
+        var nextW = startWidthFraction
+        var nextH = startHeightFraction
+        var localShiftX = 0f
+        var localShiftY = 0f
+
+        when (handle) {
+            CanvasHandleKind.RIGHT_MID -> {
+                // Anchor LEFT edge at -halfW so scaling right edge never moves left edge
+                val newRight = signedLocalX.coerceIn(-halfW + minWpx, -halfW + maxWpx)
+                val newWpx = (newRight + halfW).coerceIn(minWpx, maxWpx)
+                nextW = (newWpx / vpW).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+                localShiftX = (-halfW + newRight) * 0.5f
+            }
+            CanvasHandleKind.LEFT_MID -> {
+                // Anchor RIGHT edge at +halfW so scaling left edge never moves right edge
+                val newLeft = signedLocalX.coerceIn(halfW - maxWpx, halfW - minWpx)
+                val newWpx = (halfW - newLeft).coerceIn(minWpx, maxWpx)
+                nextW = (newWpx / vpW).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+                localShiftX = (newLeft + halfW) * 0.5f
+            }
+            CanvasHandleKind.BOTTOM_MID -> {
+                // Anchor TOP edge at -halfH so scaling bottom edge never moves top edge
+                val newBottom = signedLocalY.coerceIn(-halfH + minHpx, -halfH + maxHpx)
+                val newHpx = (newBottom + halfH).coerceIn(minHpx, maxHpx)
+                nextH = (newHpx / vpH).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+                localShiftY = (-halfH + newBottom) * 0.5f
+            }
+            CanvasHandleKind.TOP_MID -> {
+                // Anchor BOTTOM edge at +halfH so scaling top edge never moves bottom edge
+                val newTop = signedLocalY.coerceIn(halfH - maxHpx, halfH - minHpx)
+                val newHpx = (halfH - newTop).coerceIn(minHpx, maxHpx)
+                nextH = (newHpx / vpH).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
+                localShiftY = (newTop + halfH) * 0.5f
+            }
+            else -> Unit
         }
-        val nextH = if (handle == CanvasHandleKind.TOP_MID || handle == CanvasHandleKind.BOTTOM_MID) {
-            ((localY * 2f) / viewport.heightPx.coerceAtLeast(1f)).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
-        } else {
-            startHeightFraction
-        }
+
+        // Rotate local center shift back into screen space so opposite edge stays pinned
+        val posRad = (rotationDegrees * PI / 180.0)
+        val cosPos = cos(posRad).toFloat()
+        val sinPos = sin(posRad).toFloat()
+        val screenShiftX = localShiftX * cosPos - localShiftY * sinPos
+        val screenShiftY = localShiftX * sinPos + localShiftY * cosPos
+
+        val nextCenterX = (centerX + screenShiftX / vpW).coerceIn(-0.45f, 1.45f)
+        val nextCenterY = (centerY + screenShiftY / vpH).coerceIn(-0.45f, 1.45f)
+
         return CanvasLiveOverride(
             target = target,
-            centerX = centerX,
-            centerY = centerY,
+            centerX = nextCenterX,
+            centerY = nextCenterY,
             sizeValue = clampSizeValue(target, nextW, isFxLayer),
             rotationDegrees = rotationDegrees,
             heightFraction = nextH.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim),

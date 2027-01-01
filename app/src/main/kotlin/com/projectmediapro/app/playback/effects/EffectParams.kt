@@ -83,6 +83,12 @@ data class ColorGradeParams(
     val fxRegionTop: Float = 0f,
     val fxRegionRight: Float = 1f,
     val fxRegionBottom: Float = 1f,
+    val glowIntensity: Float = 0f,
+    val glowRadius: Float = 7f,
+    val glowThreshold: Float = 0.45f,
+    val glowColorR: Float = 1f,
+    val glowColorG: Float = 0.92f,
+    val glowColorB: Float = 0.78f,
 ) {
     fun sanitized(): ColorGradeParams {
         val rawGlMode = transitionGlMode.coerceIn(
@@ -148,6 +154,12 @@ data class ColorGradeParams(
         fxRegionTop = if (fxRegionTop.isFinite()) fxRegionTop.coerceIn(0f, 0.98f) else 0f,
         fxRegionRight = if (fxRegionRight.isFinite()) fxRegionRight.coerceIn(0.02f, 1f) else 1f,
         fxRegionBottom = if (fxRegionBottom.isFinite()) fxRegionBottom.coerceIn(0.02f, 1f) else 1f,
+        glowIntensity = if (glowIntensity.isFinite()) glowIntensity.coerceIn(0f, 10f) else 0f,
+        glowRadius = if (glowRadius.isFinite()) glowRadius.coerceIn(0.5f, 15f) else 7f,
+        glowThreshold = clamp01(glowThreshold),
+        glowColorR = clamp01(glowColorR),
+        glowColorG = clamp01(glowColorG),
+        glowColorB = clamp01(glowColorB),
     )
     }
 
@@ -232,6 +244,12 @@ data class ColorGradeParams(
             fxRegionTop = f.fxRegionTop,
             fxRegionRight = f.fxRegionRight,
             fxRegionBottom = f.fxRegionBottom,
+            glowIntensity = maxOf(b.glowIntensity, f.glowIntensity),
+            glowRadius = if (f.glowIntensity > b.glowIntensity) f.glowRadius else b.glowRadius,
+            glowThreshold = if (f.glowIntensity > b.glowIntensity) f.glowThreshold else b.glowThreshold,
+            glowColorR = if (f.glowIntensity > 0.001f) f.glowColorR else b.glowColorR,
+            glowColorG = if (f.glowIntensity > 0.001f) f.glowColorG else b.glowColorG,
+            glowColorB = if (f.glowIntensity > 0.001f) f.glowColorB else b.glowColorB,
         ).sanitized()
     }
 
@@ -242,7 +260,7 @@ data class ColorGradeParams(
                 it.brightness == 0f && it.contrast == 0f && it.saturation == 0f &&
                 it.warmth == 0f && it.tint == 0f && it.hue == 0f && it.highlights == 0f &&
                 it.shadows == 0f && it.vignette == 0f && it.sharpen == 0f &&
-                it.filmGrain == 0f && it.halation == 0f && it.halftone == 0f &&
+                it.filmGrain == 0f && it.halation == 0f && it.halftone == 0f && it.glowIntensity <= 0.001f &&
                 it.flowWarp == 0f && it.flowAura == 0f &&
                 it.selectiveHueStrength == 0f && it.crtRetro == 0f && it.slitScan == 0f &&
                 it.motionBlurIntensity == 0f && it.fadeScrimAlpha == 0f &&

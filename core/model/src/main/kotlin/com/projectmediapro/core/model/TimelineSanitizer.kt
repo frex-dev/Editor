@@ -72,13 +72,16 @@ object TimelineSanitizer {
 
     fun effectiveTrimStartMs(clip: Clip): Long = clip.trimStartMs.coerceAtLeast(0L)
 
+    const val MAX_LOOP_DURATION_MS: Long = 3_600_000L
+
     fun effectiveTrimEndMs(clip: Clip): Long {
         val sourceDurationMs = effectiveSourceDurationMs(clip)
-        val startMs = effectiveTrimStartMs(clip).coerceAtMost(sourceDurationMs)
+        val maxEndMs = if (clip.loopEnabled) maxOf(sourceDurationMs, MAX_LOOP_DURATION_MS) else sourceDurationMs
+        val startMs = effectiveTrimStartMs(clip).coerceAtMost(maxEndMs)
         return if (clip.trimEndMs > startMs) {
-            clip.trimEndMs.coerceAtMost(sourceDurationMs)
+            clip.trimEndMs.coerceAtMost(maxEndMs)
         } else {
-            saturatingAdd(startMs, clip.durationMs.coerceAtLeast(0L)).coerceAtMost(sourceDurationMs)
+            saturatingAdd(startMs, clip.durationMs.coerceAtLeast(0L)).coerceAtMost(maxEndMs)
         }
     }
 
@@ -103,6 +106,7 @@ object TimelineSanitizer {
 
     fun effectiveDurationMs(clip: Clip): Long {
         if (clip.isStillImage) return clip.durationMs.coerceAtLeast(0L)
+        if (clip.loopEnabled && clip.durationMs >= MIN_CLIP_DURATION_MS) return clip.durationMs
         val sourceSpanMs = effectiveSourceSpanMs(clip)
         return SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, clip.playbackSpeed, clip.speedRamp)
     }

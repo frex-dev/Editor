@@ -29,6 +29,14 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.size
@@ -416,6 +424,10 @@ fun SettingsScreen(
         )
     }
 
+    val uiPrefsContext = LocalContext.current
+    var showUiCustomizationDialog by rememberSaveable { mutableStateOf(false) }
+    val uiConfig = StudioUiPreferences.config
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -441,16 +453,23 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Theme
-            SettingsSectionCard(title = "Studio Theme") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items = ThemePreference.entries, key = { it.name }) { pref ->
-                        FilterChip(
-                            selected = uiState.themePreference == pref,
-                            onClick = { onEvent(SettingsEvent.SelectThemePreference(pref)) },
-                            label = { Text(pref.label) },
-                        )
-                    }
+            // 1. UI Customization Studio (Button opening full customization options)
+            SettingsSectionCard(title = "UI & Appearance") {
+                Text(
+                    text = "${uiState.themePreference.label} • ${uiConfig.surface.label} • ${uiConfig.accent.label} • ${uiConfig.corners.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = { showUiCustomizationDialog = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Customize UI")
                 }
             }
 
@@ -941,6 +960,15 @@ fun SettingsScreen(
             )
         }
     }
+
+    if (showUiCustomizationDialog) {
+        UiCustomizationDialog(
+            themePreference = uiState.themePreference,
+            uiConfig = uiConfig,
+            onSelectThemePreference = { onEvent(SettingsEvent.SelectThemePreference(it)) },
+            onDismiss = { showUiCustomizationDialog = false },
+        )
+    }
 }
 
 @Composable
@@ -969,4 +997,284 @@ private fun formatBytes(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
     return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+}
+
+
+@Composable
+private fun UiCustomizationDialog(
+    themePreference: ThemePreference,
+    uiConfig: StudioUiConfig,
+    onSelectThemePreference: (ThemePreference) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = null,
+                    tint = Color(uiConfig.accent.primaryHex),
+                )
+                Text("Studio UI Customization")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Live Mini Preview Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(uiConfig.corners.cardRadiusDp))
+                        .background(Color(uiConfig.surface.chromeBarHex))
+                        .border(
+                            width = if (uiConfig.highContrastBorders) 1.5.dp else 1.dp,
+                            color = Color(uiConfig.surface.borderHex),
+                            shape = RoundedCornerShape(uiConfig.corners.cardRadiusDp),
+                        )
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(uiConfig.accent.primaryHex)),
+                        )
+                        Column {
+                            Text(
+                                text = "${uiConfig.surface.label} • ${uiConfig.accent.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "${uiConfig.corners.label} • ${uiConfig.density.label} • ${uiConfig.radialStyle.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFB4B4BC),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(uiConfig.playhead.colorHex)),
+                    )
+                }
+
+                // 1. App Theme Mode
+                UiOptionSectionTitle("App Theme Mode")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = ThemePreference.entries, key = { it.name }) { pref ->
+                        FilterChip(
+                            selected = themePreference == pref,
+                            onClick = { onSelectThemePreference(pref) },
+                            label = { Text(pref.label) },
+                        )
+                    }
+                }
+
+                // 2. Accent Palette
+                UiOptionSectionTitle("Accent Palette")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioAccentPreset.entries, key = { it.name }) { preset ->
+                        FilterChip(
+                            selected = uiConfig.accent == preset,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(accent = preset) } },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(preset.primaryHex)),
+                                )
+                            },
+                            label = { Text(preset.label) },
+                        )
+                    }
+                }
+
+                // 3. Studio Surface & Canvas
+                UiOptionSectionTitle("Studio Surface & Canvas")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioSurfacePreset.entries, key = { it.name }) { preset ->
+                        FilterChip(
+                            selected = uiConfig.surface == preset,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(surface = preset) } },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(preset.chromeElevatedHex))
+                                        .border(1.dp, Color(preset.borderHex), CircleShape),
+                                )
+                            },
+                            label = { Text(preset.label) },
+                        )
+                    }
+                }
+
+                // 4. Playhead Needle Color
+                UiOptionSectionTitle("Playhead Needle")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioPlayheadStyle.entries, key = { it.name }) { style ->
+                        FilterChip(
+                            selected = uiConfig.playhead == style,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(playhead = style) } },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(style.colorHex)),
+                                )
+                            },
+                            label = { Text(style.label) },
+                        )
+                    }
+                }
+
+                // 5. Corner Geometry
+                UiOptionSectionTitle("Corner Geometry")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioCornerStyle.entries, key = { it.name }) { style ->
+                        FilterChip(
+                            selected = uiConfig.corners == style,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(corners = style) } },
+                            label = { Text(style.label) },
+                        )
+                    }
+                }
+
+                // 6. Control Density
+                UiOptionSectionTitle("Control & Trim Handle Density")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioControlDensity.entries, key = { it.name }) { density ->
+                        FilterChip(
+                            selected = uiConfig.density == density,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(density = density) } },
+                            label = { Text(density.label) },
+                        )
+                    }
+                }
+
+                // 7. Radial Menu Wheel Style
+                UiOptionSectionTitle("Radial Menu Wheel Style")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioRadialStyle.entries, key = { it.name }) { style ->
+                        FilterChip(
+                            selected = uiConfig.radialStyle == style,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(radialStyle = style) } },
+                            label = { Text(style.label) },
+                        )
+                    }
+                }
+
+                // 8. Timeline Clip Style
+                UiOptionSectionTitle("Timeline Clip Appearance")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(items = StudioTimelineStyle.entries, key = { it.name }) { style ->
+                        FilterChip(
+                            selected = uiConfig.timelineStyle == style,
+                            onClick = { StudioUiPreferences.update(context) { it.copy(timelineStyle = style) } },
+                            label = { Text(style.label) },
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                // 9. Studio Behavior & Contrast Toggles
+                UiSwitchRow(
+                    title = "Haptic Feedback",
+                    subtitle = "Vibrate on snap points, split, and trim edges",
+                    checked = uiConfig.hapticsEnabled,
+                    onCheckedChange = { enabled ->
+                        StudioUiPreferences.update(context) { it.copy(hapticsEnabled = enabled) }
+                    },
+                )
+                UiSwitchRow(
+                    title = "Show Track & Clip Badges",
+                    subtitle = "Display speed, loop, and FX tags on timeline clips",
+                    checked = uiConfig.showTrackBadges,
+                    onCheckedChange = { enabled ->
+                        StudioUiPreferences.update(context) { it.copy(showTrackBadges = enabled) }
+                    },
+                )
+                UiSwitchRow(
+                    title = "High-Contrast Borders",
+                    subtitle = "Sharper panel dividers and timeline outlines",
+                    checked = uiConfig.highContrastBorders,
+                    onCheckedChange = { enabled ->
+                        StudioUiPreferences.update(context) { it.copy(highContrastBorders = enabled) }
+                    },
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { StudioUiPreferences.reset(context) }) {
+                Text("Reset Defaults")
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Done")
+            }
+        },
+    )
+}
+
+@Composable
+private fun UiOptionSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+private fun UiSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
 }

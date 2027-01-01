@@ -689,7 +689,11 @@ fun EditorContextualPanel(
                             onOpenFilters = { activeSubpage = ContextualSubpage.FILTERS },
                             onOpenFx = { activeSubpage = ContextualSubpage.FX },
                         )
-                        ContextualSubpage.ADJUSTMENTS -> ContextualAdjustmentsSubpage(clip, onEvent)
+                        ContextualSubpage.ADJUSTMENTS -> if (clip.isFxLayer) {
+                            ContextualFxAdjustmentsSubpage(clip, onEvent)
+                        } else {
+                            ContextualAdjustmentsSubpage(clip, onEvent)
+                        }
                         ContextualSubpage.FILTERS -> ContextualFiltersSubpage(clip, onEvent)
                         ContextualSubpage.FX -> ContextualFxSubpage(playheadProvider, onEvent)
                         ContextualSubpage.ANIMATION -> ContextualAnimationSubpage(clip, onEvent)

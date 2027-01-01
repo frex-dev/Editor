@@ -322,6 +322,9 @@ fun EditorPreviewStage(
                     playheadFlow = playheadFlow,
                     bypassedPreviewEffects = bypassedPreviewEffects,
                     livePanZoomOverride = livePanZoomOverride,
+                    panZoomEditClipId = panZoomEditClipId,
+                    panZoomEditingEnd = panZoomEditingEnd,
+                    cropEditClipId = cropEditClipId,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     MainVideoTextureSurface(
@@ -340,6 +343,9 @@ fun EditorPreviewStage(
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
                     livePanZoomOverride = livePanZoomOverride,
+                    panZoomEditClipId = panZoomEditClipId,
+                    panZoomEditingEnd = panZoomEditingEnd,
+                    cropEditClipId = cropEditClipId,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -822,9 +828,10 @@ private fun PreviewDynamicLayers(
                                 } else {
                                     0.dp
                                 }
+                                val hasCustomHeight = effHeightFrac > 0.001f
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .then(if (hasCustomHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                                         .clip(overlayShape)
                                         .then(
                                             if (pipBorderDp > 0.dp) {
@@ -834,7 +841,6 @@ private fun PreviewDynamicLayers(
                                             },
                                         )
                                         .graphicsLayer {
-                                            rotationZ = overlay.rotationDegrees.toFloat()
                                             scaleX = if (overlay.flipHorizontal) -1f else 1f
                                             scaleY = if (overlay.flipVertical) -1f else 1f
                                         },
@@ -842,13 +848,18 @@ private fun PreviewDynamicLayers(
                                     ChromaTransparentPipTexture(
                                         clipId = overlay.id,
                                         player = pipPlayer,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(pipRatio),
+                                        modifier = if (hasCustomHeight) {
+                                            Modifier.fillMaxSize()
+                                        } else {
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(pipRatio)
+                                        },
                                     )
                                 }
                             } else {
                                 val imgPath = loaded.overlayFilePaths[overlay.id]
+                                val hasCustomImgHeight = effHeightFrac > 0.001f
                                 StaticOverlayImage(
                                     path = imgPath,
                                     boxWidth = boxW,
@@ -858,10 +869,10 @@ private fun PreviewDynamicLayers(
                                     blendMode = style?.blendMode ?: OverlayBlendMode.NORMAL,
                                     chromaKey = overlay.chromaKey,
                                     colorFilter = overlayColorFilter,
+                                    fillBounds = hasCustomImgHeight,
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .then(if (hasCustomImgHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                                         .graphicsLayer {
-                                            rotationZ = overlay.rotationDegrees.toFloat()
                                             scaleX = if (overlay.flipHorizontal) -1f else 1f
                                             scaleY = if (overlay.flipVertical) -1f else 1f
                                         },
@@ -1190,6 +1201,9 @@ private fun MainVideoTransformLayer(
     playheadFlow: StateFlow<Long>,
     bypassedPreviewEffects: List<String> = emptyList(),
     livePanZoomOverride: Pair<String, PanZoomConfig>? = null,
+    panZoomEditClipId: String? = null,
+    panZoomEditingEnd: Boolean = false,
+    cropEditClipId: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -1211,7 +1225,12 @@ private fun MainVideoTransformLayer(
     } else {
         activeClip?.panZoom
     }
-    val panZoomEval = effectivePanZoom?.evaluateAt(clipProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
+    val pzEvalProgress = if (panZoomEditClipId != null && panZoomEditClipId == activeClip?.id) {
+        if (panZoomEditingEnd) 1f else 0f
+    } else {
+        clipProgress
+    }
+    val panZoomEval = effectivePanZoom?.evaluateAt(pzEvalProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
     val stageTrans = if (activeWindow != null && activeClip?.isStillImage != true) {
         val durMs = activeWindow.durationMs.coerceAtLeast(1L)
         val posInClipMs = (playheadMs - activeWindow.startMs).coerceIn(0L, durMs)
@@ -1221,7 +1240,8 @@ private fun MainVideoTransformLayer(
     }
 
     val geometryClip = activeClip
-    val safeCrop = geometryClip?.crop?.sanitized()?.takeUnless { it.isIdentity }
+    val isEditingCropHere = cropEditClipId != null && cropEditClipId == geometryClip?.id
+    val safeCrop = if (isEditingCropHere) null else geometryClip?.crop?.sanitized()?.takeUnless { it.isIdentity }
     val cropScaleX = if (safeCrop != null) (1f / (safeCrop.right - safeCrop.left).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
     val cropScaleY = if (safeCrop != null) (1f / (safeCrop.bottom - safeCrop.top).coerceAtLeast(0.05f)).coerceIn(1f, 20f) else 1f
     val cropCenterX = if (safeCrop != null) (safeCrop.left + safeCrop.right) * 0.5f else 0.5f
@@ -1450,6 +1470,9 @@ private fun MainStillImageLayer(
     stageWidthPx: Float,
     stageHeightPx: Float,
     livePanZoomOverride: Pair<String, PanZoomConfig>? = null,
+    panZoomEditClipId: String? = null,
+    panZoomEditingEnd: Boolean = false,
+    cropEditClipId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
@@ -1460,8 +1483,9 @@ private fun MainStillImageLayer(
     if (activeWindow?.clip?.isStillImage != true) return
     val activeClip = activeWindow.clip
     val imagePath = clipFilePaths[activeClip.id] ?: engine.stillImagePathFor(activeClip.id)
-    val activeCrop = remember(activeClip.crop) {
-        activeClip.crop?.sanitized()?.takeUnless { it.isIdentity }
+    val isEditingStillCrop = cropEditClipId != null && cropEditClipId == activeClip.id
+    val activeCrop = remember(activeClip.crop, isEditingStillCrop) {
+        if (isEditingStillCrop) null else activeClip.crop?.sanitized()?.takeUnless { it.isIdentity }
     }
     val clipStartMs = activeWindow.startMs
     val clipDurMs = activeWindow.durationMs.coerceAtLeast(1L)
@@ -1472,7 +1496,12 @@ private fun MainStillImageLayer(
     } else {
         activeClip.panZoom
     }
-    val stillPanZoom = effectiveStillPz?.evaluateAt(stillProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
+    val stillPzProgress = if (panZoomEditClipId != null && panZoomEditClipId == activeClip.id) {
+        if (panZoomEditingEnd) 1f else 0f
+    } else {
+        stillProgress
+    }
+    val stillPanZoom = effectiveStillPz?.evaluateAt(stillPzProgress) ?: com.projectmediapro.core.model.EvaluatedPanZoom.IDENTITY
     val stageTrans = evaluateSafeStageTransition(activeClip, posInClipMs, clipDurMs)
     val activeFxLayer = remember(project, playheadMs) {
         FloraFxRuntime.activeFxAt(project, playheadMs)
@@ -1706,6 +1735,7 @@ private fun StaticOverlayImage(
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
     chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
     colorFilter: ColorFilter? = null,
+    fillBounds: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val overlayContext = LocalContext.current
@@ -1735,7 +1765,7 @@ private fun StaticOverlayImage(
         }
         Box(
             modifier = modifier
-                .aspectRatio(ratio)
+                .then(if (fillBounds) Modifier.fillMaxSize() else Modifier.aspectRatio(ratio))
                 .clip(overlayShape)
                 .then(
                     if (borderDp > 0.dp) {
@@ -1748,7 +1778,7 @@ private fun StaticOverlayImage(
             Image(
                 bitmap = img,
                 contentDescription = "Overlay image",
-                contentScale = ContentScale.Fit,
+                contentScale = if (fillBounds) ContentScale.FillBounds else ContentScale.Fit,
                 colorFilter = colorFilter,
                 modifier = Modifier.fillMaxSize(),
             )

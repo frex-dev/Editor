@@ -282,6 +282,14 @@ class StudioPlaybackEngine(
     private var lastAppliedMorphCut: MorphCutLiveState? = null
     private var lastAppliedGrade: ColorGradeParams? = null
     private var lastPausedGradeRefreshMs: Long = 0L
+    private var pausedRedrawToggle: Boolean = false
+    private var pausedRedrawPending: Boolean = false
+    private val deferredPausedRedrawRunnable = Runnable {
+        pausedRedrawPending = false
+        if (!released && !_isPlaying.value) {
+            forcePausedFrameRedraw(forceImmediate = true)
+        }
+    }
     private var liveFxRegionOverrideClipId: String? = null
     private var liveFxRegionOverride: com.projectmediapro.core.model.FloraFxRegion? = null
 
@@ -291,6 +299,79 @@ class StudioPlaybackEngine(
         liveFxRegionOverrideClipId = clipId
         liveFxRegionOverride = region
         applyVideoAt(_playheadMs.value)
+    }
+
+    private fun resolveEffectiveVisualsAt(
+        segment: PlaybackVideoSegment,
+        timelineMs: Long,
+    ): Triple<ColorGradeParams, RainGlassParams, GlowParams> {
+        var effectiveGrade = segment.grade
+        var effectiveRain = segment.rain
+        var effectiveGlow = segment.glow
+        if (timeline.fxLayers.isNotEmpty()) {
+            val ovId = liveFxRegionOverrideClipId
+            val ovRegion = liveFxRegionOverride
+            for (fx in timeline.fxLayers) {
+                if (fx.isActiveAt(timelineMs)) {
+                    val fxGrade = if (ovId != null && ovRegion != null && fx.clipId == ovId) {
+                        fx.grade.copy(
+                            fxRegionLeft = ovRegion.left,
+                            fxRegionTop = ovRegion.top,
+                            fxRegionRight = ovRegion.right,
+                            fxRegionBottom = ovRegion.bottom,
+                        )
+                    } else {
+                        fx.grade
+                    }
+                    effectiveGrade = effectiveGrade.mergeFx(fxGrade)
+                    if (fx.rain.enabled) effectiveRain = fx.rain
+                    if (fx.glow.isActive) effectiveGlow = fx.glow
+                }
+            }
+        }
+        return Triple(effectiveGrade, effectiveRain, effectiveGlow)
+    }
+
+    /**
+     * Forces Media3 ExoPlayer to re-render the current paused video frame through the GL effect chain
+     * using SeekParameters.EXACT and an alternating ±1ms nudge so identical-position seeks are never
+     * skipped as a no-op.
+     */
+    private fun forcePausedFrameRedraw(forceImmediate: Boolean) {
+        if (released || _isPlaying.value || videoPlayer.mediaItemCount <= 0) return
+        val now = nowMs()
+        val elapsed = now - lastPausedGradeRefreshMs
+        if (!forceImmediate && (elapsed < 40L || videoPlayer.isLoading)) {
+            if (!pausedRedrawPending) {
+                pausedRedrawPending = true
+                handler.postDelayed(deferredPausedRedrawRunnable, (42L - elapsed).coerceIn(18L, 45L))
+            }
+            return
+        }
+        if (videoPlayer.isLoading || videoPlayer.playbackState != Player.STATE_READY) {
+            if (!pausedRedrawPending) {
+                pausedRedrawPending = true
+                handler.postDelayed(deferredPausedRedrawRunnable, 35L)
+            }
+            return
+        }
+        val curIdx = videoPlayer.currentMediaItemIndex
+        if (curIdx !in 0 until videoPlayer.mediaItemCount) return
+        val curPos = videoPlayer.currentPosition.coerceAtLeast(0L)
+        val dur = videoPlayer.duration.takeIf { it > 1L } ?: Long.MAX_VALUE
+        val nudgedPos = if (pausedRedrawToggle) {
+            (curPos + 1L).coerceAtMost(dur - 1L)
+        } else {
+            (curPos - 1L).coerceAtLeast(0L)
+        }
+        pausedRedrawToggle = !pausedRedrawToggle
+        lastPausedGradeRefreshMs = now
+        handler.removeCallbacks(deferredPausedRedrawRunnable)
+        pausedRedrawPending = false
+        runCatching {
+            videoPlayer.setSeekParameters(SeekParameters.EXACT)
+            videoPlayer.seekTo(curIdx, nudgedPos)
+        }
     }
     private var lastAppliedLut: CubeLutParams? = null
     private var lastAppliedRain: RainGlassParams? = null
@@ -476,29 +557,33 @@ class StudioPlaybackEngine(
         lastAppliedBeatFx = null
         val activeEntryAtPreserve = clock.activeAt(preserveMs)
         val activeAtPreserve = activeEntryAtPreserve?.segment
-        // Transitions/animations preview via the Compose stage; the GL grade carries color only.
-        val resolvedGradeAtPreserve = activeAtPreserve?.grade
+        // Merge active FX layers + live region override so adding/editing/deleting FX or adjustments
+        // always detects visual changes and redraws the paused frame immediately.
+        val resolvedVisualsAtPreserve = activeAtPreserve?.let { resolveEffectiveVisualsAt(it, preserveMs) }
+        val resolvedGradeAtPreserve = resolvedVisualsAtPreserve?.first
+        val resolvedRainAtPreserve = resolvedVisualsAtPreserve?.second
+        val resolvedGlowAtPreserve = resolvedVisualsAtPreserve?.third
         val visualParamsChanged = activeAtPreserve != null && (
             resolvedGradeAtPreserve != lastAppliedGrade ||
                 activeAtPreserve.lut != lastAppliedLut ||
                 activeAtPreserve.depthBlur != lastAppliedDepthBlur ||
                 activeAtPreserve.faceBlur != lastAppliedFaceBlur ||
-                activeAtPreserve.rain != lastAppliedRain ||
-                activeAtPreserve.glow != lastAppliedGlow ||
+                resolvedRainAtPreserve != lastAppliedRain ||
+                resolvedGlowAtPreserve != lastAppliedGlow ||
                 activeAtPreserve.cornerPin != lastAppliedCornerPin ||
                 activeAtPreserve.autoCutout != lastAppliedAutoCutout ||
                 activeAtPreserve.mask != lastAppliedMask ||
                 activeAtPreserve.trackMatte != lastAppliedTrackMatte ||
                 activeAtPreserve.layerStyle != lastAppliedLayerStyle
             )
-        if (activeAtPreserve != null && resolvedGradeAtPreserve != null) {
+        if (activeAtPreserve != null && resolvedGradeAtPreserve != null && resolvedRainAtPreserve != null && resolvedGlowAtPreserve != null) {
             gradeEffect.update(resolvedGradeAtPreserve)
             cubeLutEffect.update(activeAtPreserve.lut)
             depthBlurEffect.update(activeAtPreserve.depthBlur)
             faceBlurEffect.update(activeAtPreserve.faceBlur)
             faceBlurEffect.updateLivePositionMs((preserveMs - activeEntryAtPreserve.timelineStartMs).coerceAtLeast(0L))
-            rainEffect.update(activeAtPreserve.rain)
-            glowEffect.update(activeAtPreserve.glow)
+            rainEffect.update(resolvedRainAtPreserve)
+            glowEffect.update(resolvedGlowAtPreserve)
             cornerPinEffect.update(activeAtPreserve.cornerPin)
             autoCutoutEffect.update(activeAtPreserve.autoCutout)
             maskEffect.update(activeAtPreserve.mask)
@@ -508,8 +593,8 @@ class StudioPlaybackEngine(
             lastAppliedLut = activeAtPreserve.lut
             lastAppliedDepthBlur = activeAtPreserve.depthBlur
             lastAppliedFaceBlur = activeAtPreserve.faceBlur
-            lastAppliedRain = activeAtPreserve.rain
-            lastAppliedGlow = activeAtPreserve.glow
+            lastAppliedRain = resolvedRainAtPreserve
+            lastAppliedGlow = resolvedGlowAtPreserve
             lastAppliedCornerPin = activeAtPreserve.cornerPin
             lastAppliedAutoCutout = activeAtPreserve.autoCutout
             lastAppliedMask = activeAtPreserve.mask
@@ -528,7 +613,7 @@ class StudioPlaybackEngine(
             _playheadMs.value = clampedPreserve
             tick()
         } else if (visualParamsChanged && !_isPlaying.value && clock.playableCount > 0) {
-            seekInternal(preserveMs, isScrubbing = false)
+            forcePausedFrameRedraw(forceImmediate = true)
         }
         scheduleTick()
     }
@@ -1412,52 +1497,12 @@ class StudioPlaybackEngine(
             lastSpeedChangeAtMs = now
         }
         // Transitions/animations preview in Compose; the GL grade carries base grading + active FX layers.
-        var effectiveGrade = segment.grade
-        var effectiveRain = segment.rain
-        var effectiveGlow = segment.glow
-        if (timeline.fxLayers.isNotEmpty()) {
-            val ovId = liveFxRegionOverrideClipId
-            val ovRegion = liveFxRegionOverride
-            for (fx in timeline.fxLayers) {
-                if (fx.isActiveAt(timelineMs)) {
-                    val fxGrade = if (ovId != null && ovRegion != null && fx.clipId == ovId) {
-                        fx.grade.copy(
-                            fxRegionLeft = ovRegion.left,
-                            fxRegionTop = ovRegion.top,
-                            fxRegionRight = ovRegion.right,
-                            fxRegionBottom = ovRegion.bottom,
-                        )
-                    } else {
-                        fx.grade
-                    }
-                    effectiveGrade = effectiveGrade.mergeFx(fxGrade)
-                    if (fx.rain.enabled) effectiveRain = fx.rain
-                    if (fx.glow.isActive) effectiveGlow = fx.glow
-                }
-            }
-        }
+        val (effectiveGrade, effectiveRain, effectiveGlow) = resolveEffectiveVisualsAt(segment, timelineMs)
+        var anyVisualChanged = false
         if (effectiveGrade != lastAppliedGrade) {
             gradeEffect.update(effectiveGrade)
             lastAppliedGrade = effectiveGrade
-            // Force safe throttled GL frame redraw while paused so filter/FX/brightness edits preview live
-            // without overflowing Media3's VideoFrameProcessor queue (prevents NoSuchElementException).
-            val nowRefresh = nowMs()
-            if (!_isPlaying.value &&
-                !videoPlayer.isLoading &&
-                videoPlayer.playbackState == Player.STATE_READY &&
-                videoPlayer.mediaItemCount > 0 &&
-                (nowRefresh - lastPausedGradeRefreshMs) >= 55L
-            ) {
-                val curIdx = videoPlayer.currentMediaItemIndex
-                val curPos = videoPlayer.currentPosition.coerceAtLeast(0L)
-                if (curIdx in 0 until videoPlayer.mediaItemCount) {
-                    lastPausedGradeRefreshMs = nowRefresh
-                    runCatching {
-                        videoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                        videoPlayer.seekTo(curIdx, curPos)
-                    }
-                }
-            }
+            anyVisualChanged = true
         }
         val beatFx = beatFxProvider(timelineMs)
         if (beatFx != lastAppliedBeatFx) {
@@ -1489,10 +1534,15 @@ class StudioPlaybackEngine(
         if (effectiveRain != lastAppliedRain) {
             rainEffect.update(effectiveRain)
             lastAppliedRain = effectiveRain
+            anyVisualChanged = true
         }
         if (effectiveGlow != lastAppliedGlow) {
             glowEffect.update(effectiveGlow)
             lastAppliedGlow = effectiveGlow
+            anyVisualChanged = true
+        }
+        if (anyVisualChanged && !_isPlaying.value) {
+            forcePausedFrameRedraw(forceImmediate = false)
         }
         if (segment.cornerPin != lastAppliedCornerPin) {
             cornerPinEffect.update(segment.cornerPin)

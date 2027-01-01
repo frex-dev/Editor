@@ -375,7 +375,7 @@ object MediaFolderStore {
 
 private object BrowserThumbCache {
     private val cache = LruCache<String, ImageBitmap>(200)
-    val decodeSemaphore = Semaphore(permits = 3)
+    val decodeSemaphore = Semaphore(permits = 2)
 
     fun key(mediaRef: String, isVideo: Boolean): String = "$mediaRef|$isVideo"
 
@@ -1662,6 +1662,34 @@ private fun audioFormatBadge(name: String, mime: String): String {
     }
 }
 
+private fun computeThumbSampleSize(rawW: Int, rawH: Int, targetMaxPx: Int): Int {
+    var sample = 1
+    if (rawW > targetMaxPx || rawH > targetMaxPx) {
+        var halfW = rawW / 2
+        var halfH = rawH / 2
+        while ((halfW / sample) >= targetMaxPx && (halfH / sample) >= targetMaxPx) {
+            sample *= 2
+        }
+    }
+    return sample.coerceAtLeast(1)
+}
+
+private fun downscaleThumbBitmapIfNeeded(src: Bitmap?, maxDimPx: Int = 200): Bitmap? {
+    if (src == null) return null
+    val maxSide = maxOf(src.width, src.height)
+    if (maxSide <= maxDimPx) return src
+    val scale = maxDimPx.toFloat() / maxSide.toFloat()
+    val w = (src.width * scale).toInt().coerceAtLeast(1)
+    val h = (src.height * scale).toInt().coerceAtLeast(1)
+    return try {
+        val scaled = Bitmap.createScaledBitmap(src, w, h, true)
+        if (scaled !== src) src.recycle()
+        scaled
+    } catch (_: Throwable) {
+        src
+    }
+}
+
 private fun loadBrowserThumbnail(
     context: Context,
     mediaRef: String,
@@ -1670,7 +1698,7 @@ private fun loadBrowserThumbnail(
     val cacheKey = "$mediaRef|$isVideo"
     val cached = BrowserThumbCache.get(cacheKey)
     if (cached != null) return cached
-    val bitmap: Bitmap? = try {
+    val rawBitmap: Bitmap? = try {
         if (mediaRef.startsWith("content://", ignoreCase = true)) {
             val uri = Uri.parse(mediaRef)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1681,13 +1709,29 @@ private fun loadBrowserThumbnail(
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, uri)
-                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 180, 120)
+                    } else {
+                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                 } finally {
                     runCatching { retriever.release() }
                 }
             } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val sample = computeThumbSampleSize(bounds.outWidth, bounds.outHeight, 180)
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(
+                        stream,
+                        null,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        },
+                    )
                 }
             }
         } else {
@@ -1698,12 +1742,25 @@ private fun loadBrowserThumbnail(
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(file.absolutePath)
-                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 180, 120)
+                    } else {
+                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                 } finally {
                     runCatching { retriever.release() }
                 }
             } else {
-                BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                val sample = computeThumbSampleSize(bounds.outWidth, bounds.outHeight, 180)
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    },
+                )
             }
         }
     } catch (c: CancellationException) {
@@ -1711,6 +1768,7 @@ private fun loadBrowserThumbnail(
     } catch (_: Throwable) {
         null
     }
+    val bitmap = downscaleThumbBitmapIfNeeded(rawBitmap, 200)
     val imageBitmap = bitmap?.asImageBitmap() ?: return null
     BrowserThumbCache.put(cacheKey, imageBitmap)
     return imageBitmap

@@ -1006,29 +1006,27 @@ private fun MenuBoxPlayPauseButton(
     modifier: Modifier = Modifier,
 ) {
     val isPlaying by isPlayingFlow.collectAsStateWithLifecycle()
-    val containerColor = if (isPlaying) Color(0xFF171B24) else Color(0xFF12161F)
-    val borderColor = if (isPlaying) Color(0xFF10B981) else Color(0xFF2B3242)
-    Box(
+    val accent = EditorStudioTokens.AccentExport
+    Surface(
+        onClick = onToggle,
+        shape = CircleShape,
+        color = if (isPlaying) EditorStudioTokens.ChromeElevated else accent,
+        contentColor = Color.White,
         modifier = modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(containerColor)
-            .border(width = 1.25.dp, color = borderColor, shape = CircleShape)
-            .clickable(
-                role = Role.Button,
-                onClick = onToggle,
-            )
-            .semantics {
-                contentDescription = if (isPlaying) "Pause preview" else "Play preview"
-            },
-        contentAlignment = Alignment.Center,
+            .size(38.dp)
+            .border(
+                width = 1.dp,
+                color = if (isPlaying) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.3f),
+                shape = CircleShape,
+            ),
     ) {
-        Icon(
-            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            contentDescription = null,
-            tint = if (isPlaying) Color(0xFF10B981) else Color.White,
-            modifier = Modifier.size(23.dp),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pause preview" else "Play preview",
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 

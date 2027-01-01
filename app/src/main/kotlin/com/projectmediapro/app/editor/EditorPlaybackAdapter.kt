@@ -250,6 +250,11 @@ object EditorPlaybackMapper {
         if (effects == null) return ColorGradeParams()
         val safe = effects.sanitized()
         val blur = safe.motionBlur?.sanitized()
+        val glow = safe.glow?.sanitized()?.takeIf { it.enabled && it.intensity > 0.001f }
+        val glowArgb = glow?.glowColorArgb ?: 0xFFFFEBCC.toInt()
+        val glowR = ((glowArgb ushr 16) and 0xFF) / 255f
+        val glowG = ((glowArgb ushr 8) and 0xFF) / 255f
+        val glowB = (glowArgb and 0xFF) / 255f
         return ColorGradeParams(
             look = toStudioLook(safe.filter),
             lookIntensity = safe.lookIntensity.coerceIn(0f, 1f),
@@ -274,6 +279,12 @@ object EditorPlaybackMapper {
             slitScan = safe.slitScan.coerceIn(0f, 1f),
             motionBlurIntensity = blur?.intensity ?: 0f,
             motionBlurAngleDegrees = blur?.angleDegrees ?: 0f,
+            glowIntensity = if (glow != null) (glow.intensity / 2.2f).coerceIn(0f, 4f) else 0f,
+            glowRadius = glow?.scattering ?: 7f,
+            glowThreshold = glow?.threshold ?: 0.45f,
+            glowColorR = glowR,
+            glowColorG = glowG,
+            glowColorB = glowB,
         ).sanitized()
     }
 

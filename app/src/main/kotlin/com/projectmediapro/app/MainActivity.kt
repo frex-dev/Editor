@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.projectmediapro.app.navigation.AppNavHost
+import com.projectmediapro.app.settings.StudioUiPreferences
 import com.projectmediapro.app.settings.ThemePreference
 import com.projectmediapro.core.designsystem.theme.MediaProTheme
 
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StudioUiPreferences.ensureLoaded(this)
         enableEdgeToEdge()
         requestInitialMediaPermissionsIfNeeded()
         val container = (application as MediaProApplication).container

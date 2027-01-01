@@ -2,6 +2,7 @@ package com.projectmediapro.app.editor
 
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,6 +84,11 @@ import com.projectmediapro.core.model.ClipLoopAnimation
 import com.projectmediapro.core.model.ClipOutAnimation
 import com.projectmediapro.core.model.ClipTransition
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.RainGlassPreset
+import com.projectmediapro.core.model.RainGlassConfig
+import com.projectmediapro.core.model.MotionBlurConfig
+import com.projectmediapro.core.model.GlowConfig
+import com.projectmediapro.core.model.FloraFxRuntime
 import com.projectmediapro.core.model.MorphShapeConfig
 import com.projectmediapro.core.model.MorphShapePreset
 import com.projectmediapro.core.model.OverlayBlendMode
@@ -1173,19 +1179,42 @@ internal fun ContextualTransformSubpage(
     onDraftPreview: (CanvasLiveOverride?) -> Unit = {},
     onRegisterCommit: ((() -> Unit)?) -> Unit = {},
 ) {
-    val initialSignedRot = remember(clip.id, clip.rotationDegrees) {
+    val initialSignedRot = remember(clip.id) {
         val r = ((clip.rotationDegrees % 360) + 360) % 360
         if (r > 180) (r - 360).toFloat() else r.toFloat()
     }
-    var rot by remember(clip.id, clip.rotationDegrees) { mutableFloatStateOf(initialSignedRot) }
-    var flipH by remember(clip.id, clip.flipHorizontal) { mutableStateOf(clip.flipHorizontal) }
-    var flipV by remember(clip.id, clip.flipVertical) { mutableStateOf(clip.flipVertical) }
+    var rot by remember(clip.id) { mutableFloatStateOf(initialSignedRot) }
+    var flipH by remember(clip.id) { mutableStateOf(clip.flipHorizontal) }
+    var flipV by remember(clip.id) { mutableStateOf(clip.flipVertical) }
     var pendingTemplateId by remember(clip.id) { mutableStateOf<String?>(null) }
+    var isScrubbingAngle by remember(clip.id) { mutableStateOf(false) }
 
-    fun pushTransform() {
+    LaunchedEffect(clip.rotationDegrees, clip.flipHorizontal, clip.flipVertical) {
+        if (!isScrubbingAngle) {
+            val r = ((clip.rotationDegrees % 360) + 360) % 360
+            rot = if (r > 180) (r - 360).toFloat() else r.toFloat()
+            flipH = clip.flipHorizontal
+            flipV = clip.flipVertical
+        }
+    }
+
+    fun pushTransform(angleDeg: Float = rot) {
+        val normalized = angleDeg.coerceIn(-180f, 180f)
+        if (isOverlayTrack) {
+            onDraftPreview(
+                CanvasLiveOverride(
+                    target = CanvasTransformTarget.OverlayClip(clip.id),
+                    centerX = clip.overlayCenterX,
+                    centerY = clip.overlayCenterY,
+                    sizeValue = clip.overlayWidthFraction,
+                    rotationDegrees = normalized,
+                    heightFraction = clip.overlayHeightFraction,
+                ),
+            )
+        }
         onEvent(
             EditorEvent.ApplyTransform(
-                rotationDegrees = rot.roundToInt(),
+                rotationDegrees = normalized.roundToInt(),
                 flipHorizontal = flipH,
                 flipVertical = flipV,
             ),
@@ -1199,10 +1228,101 @@ internal fun ContextualTransformSubpage(
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 52.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Center-zero rotation slider (-180..+180) + quick cardinal angle chips
-        CompactMenuSlider("Angle", "${rot.roundToInt()}°", rot, -180f..180f) {
+        // Precision Horizontal Angle Ruler Scroller (-180°..+180° with cardinal snap detents)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Angle Scroller",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EditorStudioTokens.TextSecondary,
+            )
+            Text(
+                text = "${rot.roundToInt()}°",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = EditorStudioTokens.SelectionGold,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(EditorStudioTokens.ChromeElevated)
+                .border(1.dp, EditorStudioTokens.BorderSubtle, RoundedCornerShape(8.dp))
+                .pointerInput(clip.id) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { isScrubbingAngle = true },
+                        onDragEnd = {
+                            isScrubbingAngle = false
+                            val snapped = listOf(-180f, -90f, -45f, 0f, 45f, 90f, 180f)
+                                .firstOrNull { kotlin.math.abs(rot - it) <= 2.5f } ?: rot
+                            rot = snapped
+                            pushTransform(snapped)
+                            onDraftPreview(null)
+                        },
+                        onDragCancel = {
+                            isScrubbingAngle = false
+                            onDraftPreview(null)
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val next = (rot - dragAmount * 0.45f).coerceIn(-180f, 180f)
+                            rot = next
+                            pushTransform(next)
+                        },
+                    )
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val centerX = size.width * 0.5f
+                val pxPerDeg = 2.6f * density
+                val minDeg = (rot - (centerX / pxPerDeg)).toInt().coerceAtLeast(-180)
+                val maxDeg = (rot + (centerX / pxPerDeg)).toInt().coerceAtMost(180)
+                val startTick = (minDeg / 5) * 5
+                var deg = startTick
+                while (deg <= maxDeg) {
+                    val x = centerX + (deg - rot) * pxPerDeg
+                    if (x in 4f..(size.width - 4f)) {
+                        val isCardinal = deg % 45 == 0
+                        val isMajor = deg % 15 == 0
+                        val tickH = when {
+                            isCardinal -> size.height * 0.62f
+                            isMajor -> size.height * 0.44f
+                            else -> size.height * 0.26f
+                        }
+                        val tickColor = when {
+                            deg == 0 -> EditorStudioTokens.SelectionGold
+                            isCardinal -> Color.White.copy(alpha = 0.85f)
+                            isMajor -> Color.White.copy(alpha = 0.45f)
+                            else -> Color.White.copy(alpha = 0.22f)
+                        }
+                        drawLine(
+                            color = tickColor,
+                            start = Offset(x, size.height - tickH),
+                            end = Offset(x, size.height - 3f),
+                            strokeWidth = if (isCardinal) 2f else 1.2f,
+                        )
+                    }
+                    deg += 5
+                }
+                // Center indicator needle
+                drawLine(
+                    color = EditorStudioTokens.SelectionGold,
+                    start = Offset(centerX, 2f),
+                    end = Offset(centerX, size.height - 2f),
+                    strokeWidth = 2.4f,
+                )
+            }
+        }
+        // Fine slider fallback synchronized with the ruler scroller
+        CompactMenuSlider("Fine", "${rot.roundToInt()}°", rot, -180f..180f) {
             rot = it
-            pushTransform()
+            pushTransform(it)
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (deg in listOf(-90, 0, 90, 180)) {
@@ -2785,6 +2905,307 @@ internal fun ContextualText3dSubpage(
                 extraSwatches = listOf(TextOverlayStyle.COLOR_DEFAULT_3D, 0xFF0F172AL, 0xFF7C2D12L),
                 onColorChange = { argb -> color3d = argb; push() },
             )
+        }
+    }
+}
+
+
+private val FX_GLOW_SWATCHES: List<Pair<String, Int>> = listOf(
+    "Warm Gold" to 0xFFFFE0A3.toInt(),
+    "Pure White" to 0xFFFFFFFF.toInt(),
+    "Neon Cyan" to 0xFF38BDF8.toInt(),
+    "Electric Pink" to 0xFFF472B6.toInt(),
+    "Emerald" to 0xFF34D399.toInt(),
+    "Crimson" to 0xFFFB7185.toInt(),
+    "Amber" to 0xFFF59E0B.toInt(),
+    "Violet" to 0xFFA78BFA.toInt(),
+)
+
+/**
+ * Per-FX-preset adjustment panel shown when an FX layer is selected and the user opens Adjust.
+ * Surfaces only the effect-specific parameters (e.g. Glow color/strength/radius/threshold,
+ * Motion Blur intensity/angle, Rain Glass density/blur/refraction, Color Isolation target hue, etc.)
+ * instead of generic global Brightness/Contrast/Saturation sliders.
+ */
+@Composable
+internal fun ContextualFxAdjustmentsSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val fxId = remember(clip.id, clip.mediaUri) { FloraFxRuntime.fxIdFromClip(clip) ?: "fx_generic" }
+    val presetDefault = remember(fxId) { FloraFxRuntime.fxPresetEffects(fxId) }
+    var fx by remember(clip.id) { mutableStateOf(clip.visualEffects ?: presetDefault) }
+
+    LaunchedEffect(clip.visualEffects) {
+        val incoming = clip.visualEffects
+        if (incoming != null && incoming != fx) {
+            fx = incoming
+        }
+    }
+
+    fun emitFx(next: ClipVisualEffects) {
+        val clean = next.sanitized()
+        fx = clean
+        onEvent(EditorEvent.ApplyVisualEffects(clean))
+    }
+
+    val titleLabel = when (fxId) {
+        "fx_glow" -> "Glow Controls"
+        "fx_sparkle" -> "Sparkle Glow Controls"
+        "fx_auto_hdr" -> "Auto HDR Controls"
+        "fx_glitch" -> "Glitch Controls"
+        "fx_rgb_split" -> "RGB Split Controls"
+        "fx_slow" -> "Motion Blur Controls"
+        "fx_vignette" -> "Vignette Controls"
+        "fx_grain" -> "Film Grain Controls"
+        "fx_pixelate" -> "Pixelate Controls"
+        "fx_distortion" -> "Distortion & Rain Controls"
+        "fx_light_leak" -> "Light Leak Controls"
+        "fx_color_iso" -> "Color Isolation Controls"
+        else -> "FX Controls"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 52.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Text(
+            text = titleLabel,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = EditorStudioTokens.TrackFx,
+        )
+
+        when (fxId) {
+            "fx_glow", "fx_sparkle" -> {
+                val glow = fx.glow ?: GlowConfig(enabled = true, intensity = 2.6f, scattering = 8f, threshold = 0.35f)
+                Text(
+                    text = "Glow Color",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EditorStudioTokens.TextSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for ((_, argb) in FX_GLOW_SWATCHES) {
+                        val isPicked = glow.glowColorArgb == argb
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    width = if (isPicked) 2.dp else 1.dp,
+                                    color = if (isPicked) EditorStudioTokens.SelectionGold else Color.White.copy(alpha = 0.35f),
+                                    shape = CircleShape,
+                                )
+                                .clickable {
+                                    emitFx(fx.copy(glow = glow.copy(enabled = true, glowColorArgb = argb)))
+                                },
+                        )
+                    }
+                }
+                CompactMenuSlider("Glow Strength", "${(glow.intensity * 10f).roundToInt()}%", glow.intensity.coerceIn(0f, 10f), 0f..10f) { v ->
+                    emitFx(fx.copy(glow = glow.copy(enabled = v > 0.01f, intensity = v)))
+                }
+                CompactMenuSlider("Glow Radius", "${glow.scattering.roundToInt()}px", glow.scattering.coerceIn(0.5f, 15f), 0.5f..15f) { v ->
+                    emitFx(fx.copy(glow = glow.copy(enabled = true, scattering = v)))
+                }
+                CompactMenuSlider("Threshold", "${(glow.threshold * 100f).roundToInt()}%", glow.threshold.coerceIn(0f, 0.95f), 0f..0.95f) { v ->
+                    emitFx(fx.copy(glow = glow.copy(enabled = true, threshold = v)))
+                }
+                if (fxId == "fx_sparkle") {
+                    CompactMenuSlider("Sparkle Halo", "${(fx.halation * 100f).roundToInt()}%", fx.halation, 0f..1f) { v ->
+                        emitFx(fx.copy(halation = v))
+                    }
+                } else {
+                    CompactMenuSlider("Ambient Lift", "${(fx.brightness * 200f).roundToInt()}", fx.brightness, -0.3f..0.3f) { v ->
+                        emitFx(fx.copy(brightness = v))
+                    }
+                }
+            }
+
+            "fx_auto_hdr" -> {
+                CompactMenuSlider("HDR Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+                CompactMenuSlider("Vibrance", "${fx.saturation.roundToInt()}", fx.saturation, -100f..100f) { v ->
+                    emitFx(fx.copy(saturation = v))
+                }
+                CompactMenuSlider("Highlights", "${(fx.highlights * 100f).roundToInt()}", fx.highlights, -1f..1f) { v ->
+                    emitFx(fx.copy(highlights = v))
+                }
+                CompactMenuSlider("Shadows", "${(fx.shadows * 100f).roundToInt()}", fx.shadows, -1f..1f) { v ->
+                    emitFx(fx.copy(shadows = v))
+                }
+                CompactMenuSlider("HDR Detail", "${(fx.sharpen * 100f).roundToInt()}%", fx.sharpen, 0f..1f) { v ->
+                    emitFx(fx.copy(sharpen = v))
+                }
+            }
+
+            "fx_glitch", "fx_rgb_split" -> {
+                CompactMenuSlider(
+                    label = if (fxId == "fx_rgb_split") "RGB Shift" else "Glitch Tear",
+                    valueText = "${(fx.slitScan * 100f).roundToInt()}%",
+                    value = fx.slitScan,
+                    range = 0f..1f,
+                ) { v -> emitFx(fx.copy(slitScan = v)) }
+                CompactMenuSlider("CRT Scanlines", "${(fx.crtRetro * 100f).roundToInt()}%", fx.crtRetro, 0f..1f) { v ->
+                    emitFx(fx.copy(crtRetro = v))
+                }
+                CompactMenuSlider("Color Punch", "${(fx.lookIntensity * 100f).roundToInt()}%", fx.lookIntensity, 0f..1f) { v ->
+                    emitFx(fx.copy(lookIntensity = v))
+                }
+                CompactMenuSlider("Chroma Hue", "${fx.hue.roundToInt()}°", fx.hue, -180f..180f) { v ->
+                    emitFx(fx.copy(hue = v))
+                }
+                CompactMenuSlider("Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+            }
+
+            "fx_slow" -> {
+                val mb = fx.motionBlur ?: MotionBlurConfig(intensity = 0.78f, angleDegrees = 0f)
+                CompactMenuSlider("Blur Intensity", "${(mb.intensity * 100f).roundToInt()}%", mb.intensity, 0f..1f) { v ->
+                    emitFx(fx.copy(motionBlur = mb.copy(intensity = v)))
+                }
+                CompactMenuSlider("Blur Angle", "${mb.angleDegrees.roundToInt()}°", mb.angleDegrees, -180f..180f) { v ->
+                    emitFx(fx.copy(motionBlur = mb.copy(angleDegrees = v)))
+                }
+            }
+
+            "fx_vignette" -> {
+                CompactMenuSlider("Vignette", "${(fx.vignette * 100f).roundToInt()}%", fx.vignette, 0f..1f) { v ->
+                    emitFx(fx.copy(vignette = v))
+                }
+                CompactMenuSlider("Exposure", "${(fx.brightness * 200f).roundToInt()}", fx.brightness, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(brightness = v))
+                }
+                CompactMenuSlider("Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+                CompactMenuSlider("Warmth", "${(fx.warmth * 200f).roundToInt()}", fx.warmth, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(warmth = v))
+                }
+            }
+
+            "fx_grain" -> {
+                CompactMenuSlider("Grain Amount", "${(fx.filmGrain * 100f).roundToInt()}%", fx.filmGrain, 0f..1f) { v ->
+                    emitFx(fx.copy(filmGrain = v))
+                }
+                CompactMenuSlider("Film Look", "${(fx.lookIntensity * 100f).roundToInt()}%", fx.lookIntensity, 0f..1f) { v ->
+                    emitFx(fx.copy(lookIntensity = v))
+                }
+                CompactMenuSlider("Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+                CompactMenuSlider("Warmth", "${(fx.warmth * 200f).roundToInt()}", fx.warmth, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(warmth = v))
+                }
+            }
+
+            "fx_pixelate" -> {
+                CompactMenuSlider("Mosaic / Dots", "${(fx.halftone * 100f).roundToInt()}%", fx.halftone, 0f..1f) { v ->
+                    emitFx(fx.copy(halftone = v))
+                }
+                CompactMenuSlider("Edge Crispness", "${(fx.sharpen * 100f).roundToInt()}%", fx.sharpen, 0f..1f) { v ->
+                    emitFx(fx.copy(sharpen = v))
+                }
+                CompactMenuSlider("Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+            }
+
+            "fx_distortion" -> {
+                val rain = fx.rainGlass ?: RainGlassConfig.forPreset(RainGlassPreset.SOFT_MIST)
+                CompactMenuSlider("Warp Strength", "${(fx.flowWarp * 100f).roundToInt()}%", fx.flowWarp, 0f..1f) { v ->
+                    emitFx(fx.copy(flowWarp = v))
+                }
+                CompactMenuSlider("Wave Shift", "${(fx.slitScan * 100f).roundToInt()}%", fx.slitScan, 0f..1f) { v ->
+                    emitFx(fx.copy(slitScan = v))
+                }
+                CompactMenuSlider("Rain Density", "${(rain.density * 100f).roundToInt()}%", rain.density, 0f..1f) { v ->
+                    emitFx(fx.copy(rainGlass = rain.copy(enabled = v > 0.01f, density = v)))
+                }
+                CompactMenuSlider("Glass Blur", "${(rain.fogBlur * 50f).roundToInt()}%", rain.fogBlur.coerceIn(0f, 2f), 0f..2f) { v ->
+                    emitFx(fx.copy(rainGlass = rain.copy(enabled = true, fogBlur = v)))
+                }
+                CompactMenuSlider("Refraction", "${(rain.refraction * 66f).roundToInt()}%", rain.refraction.coerceIn(0f, 1.5f), 0f..1.5f) { v ->
+                    emitFx(fx.copy(rainGlass = rain.copy(enabled = true, refraction = v)))
+                }
+            }
+
+            "fx_light_leak" -> {
+                CompactMenuSlider("Leak Strength", "${(fx.halation * 100f).roundToInt()}%", fx.halation, 0f..1f) { v ->
+                    emitFx(fx.copy(halation = v))
+                }
+                CompactMenuSlider("Warmth", "${(fx.warmth * 200f).roundToInt()}", fx.warmth, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(warmth = v))
+                }
+                CompactMenuSlider("Exposure Glow", "${(fx.brightness * 200f).roundToInt()}", fx.brightness, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(brightness = v))
+                }
+                CompactMenuSlider("Tint", "${(fx.tint * 200f).roundToInt()}", fx.tint, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(tint = v))
+                }
+                CompactMenuSlider("Look Mix", "${(fx.lookIntensity * 100f).roundToInt()}%", fx.lookIntensity, 0f..1f) { v ->
+                    emitFx(fx.copy(lookIntensity = v))
+                }
+            }
+
+            "fx_color_iso" -> {
+                val targetHue = fx.selectiveHueTarget.coerceIn(0f, 360f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Isolated Color",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EditorStudioTokens.TextSecondary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.hsv(targetHue, 0.9f, 0.95f))
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(4.dp)),
+                    )
+                }
+                CompactMenuSlider("Target Hue", "${targetHue.roundToInt()}°", targetHue, 0f..360f) { v ->
+                    emitFx(fx.copy(selectiveHueTarget = v))
+                }
+                CompactMenuSlider("Isolation", "${(fx.selectiveHueStrength * 100f).roundToInt()}%", fx.selectiveHueStrength, 0f..1f) { v ->
+                    emitFx(fx.copy(selectiveHueStrength = v))
+                }
+                CompactMenuSlider("Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+            }
+
+            else -> {
+                CompactMenuSlider("Effect Mix", "${(fx.lookIntensity * 100f).roundToInt()}%", fx.lookIntensity, 0f..1f) { v ->
+                    emitFx(fx.copy(lookIntensity = v))
+                }
+                CompactMenuSlider("Contrast", "${(fx.contrast * 200f).roundToInt()}", fx.contrast, -0.5f..0.5f) { v ->
+                    emitFx(fx.copy(contrast = v))
+                }
+                CompactMenuSlider("Saturation", "${fx.saturation.roundToInt()}", fx.saturation, -100f..100f) { v ->
+                    emitFx(fx.copy(saturation = v))
+                }
+            }
+        }
+
+        SubpageActionRow("Reset FX", Icons.Rounded.Refresh, EditorStudioTokens.TextSecondary) {
+            emitFx(presetDefault)
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -382,6 +383,7 @@ fun EditorMultiTrackTimeline(
                                 onEvent(EditorEvent.ResizeTimedClip(clipId, newStartMs, durMs))
                             },
                             onReorderVideoClip = null,
+                            allowTimedTrim = true,
                         )
                     }
 
@@ -402,7 +404,7 @@ fun EditorMultiTrackTimeline(
                             showFilmstrip = false,
                             showWaveform = false,
                             isVideoWaveform = false,
-                            maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
+                            maxTimedEndMs = null,
                             emptyHint = "",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
@@ -434,7 +436,7 @@ fun EditorMultiTrackTimeline(
                             showFilmstrip = false,
                             showWaveform = false,
                             isVideoWaveform = false,
-                            maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
+                            maxTimedEndMs = null,
                             emptyHint = "",
                             onSelectClip = handleClipTap,
                             onClearSelection = { onEvent(EditorEvent.ClearSelection) },
@@ -782,8 +784,13 @@ object TimelineEdgeTrimMath {
                 nextStart to currentEndMs
             }
             TimelineTrimEdge.RIGHT -> {
-                val minEnd = (currentStartMs + minDur).coerceAtMost(sourceDurationMs)
-                val nextEnd = (currentEndMs + deltaSourceMs).coerceIn(minEnd, sourceDurationMs)
+                val maxEnd = if (clip.loopEnabled) {
+                    maxOf(sourceDurationMs, TimelineSanitizer.MAX_LOOP_DURATION_MS)
+                } else {
+                    sourceDurationMs
+                }
+                val minEnd = (currentStartMs + minDur).coerceAtMost(maxEnd)
+                val nextEnd = (currentEndMs + deltaSourceMs).coerceIn(minEnd, maxEnd)
                 currentStartMs to nextEnd
             }
         }
@@ -1386,15 +1393,15 @@ private fun TimelineTrackRow(
                                             RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
                                         )
                                         .pointerInput(clip.id, TimelineTrimEdge.LEFT) {
-                                            detectDragGesturesAfterLongPress(
+                                            detectHorizontalDragGestures(
                                                 onDragStart = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     activeTrimEdge = TimelineTrimEdge.LEFT
                                                     trimDeltaPx = 0f
                                                 },
-                                                onDrag = { change, dragAmount ->
+                                                onHorizontalDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    trimDeltaPx += dragAmount.x
+                                                    trimDeltaPx += dragAmount
                                                 },
                                                 onDragEnd = {
                                                     val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
@@ -1448,15 +1455,15 @@ private fun TimelineTrackRow(
                                             RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                                         )
                                         .pointerInput(clip.id, TimelineTrimEdge.RIGHT) {
-                                            detectDragGesturesAfterLongPress(
+                                            detectHorizontalDragGestures(
                                                 onDragStart = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     activeTrimEdge = TimelineTrimEdge.RIGHT
                                                     trimDeltaPx = 0f
                                                 },
-                                                onDrag = { change, dragAmount ->
+                                                onHorizontalDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    trimDeltaPx += dragAmount.x
+                                                    trimDeltaPx += dragAmount
                                                 },
                                                 onDragEnd = {
                                                     val deltaMs = (trimDeltaPx / latestPxPerMs).toLong()
@@ -1510,15 +1517,15 @@ private fun TimelineTrackRow(
                                             RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
                                         )
                                         .pointerInput(clip.id) {
-                                            detectDragGesturesAfterLongPress(
+                                            detectHorizontalDragGestures(
                                                 onDragStart = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     isResizingStill = true
                                                     resizeDeltaPx = 0f
                                                 },
-                                                onDrag = { change, dragAmount ->
+                                                onHorizontalDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    resizeDeltaPx += dragAmount.x
+                                                    resizeDeltaPx += dragAmount
                                                 },
                                                 onDragEnd = {
                                                     val deltaMs = (resizeDeltaPx / latestPxPerMs).toLong()

@@ -181,12 +181,14 @@ object OverlayTrackEngine {
             .filter { it.type == TrackType.OVERLAY }
             .flatMap { it.clips.asSequence() }
             .firstOrNull { it.id == clipId }
-        val isLooping = existingClip?.loopEnabled == true
-        if (!isLooping && totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
-        val (clampedStartMs, clampedDurationMs) = if (isLooping) {
+        val allowFreeExtend = existingClip == null || !existingClip.isVideo || existingClip.loopEnabled
+        if (!allowFreeExtend && totalVideoMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return project
+        val (clampedStartMs, clampedDurationMs) = if (allowFreeExtend) {
             startTimeMs.coerceAtLeast(0L) to durationMs.coerceIn(TimelineSanitizer.MIN_CLIP_DURATION_MS, MAX_LOOP_DURATION_MS)
         } else {
-            TimelineSanitizer.clampTimedRange(totalVideoMs, startTimeMs, durationMs)
+            val safeStart = startTimeMs.coerceAtLeast(0L)
+            val safeDur = durationMs.coerceIn(TimelineSanitizer.MIN_CLIP_DURATION_MS, MAX_LOOP_DURATION_MS)
+            safeStart to safeDur
         }
         return TrackMutations.modifyClipTrack(project, clipId, requiredTrackType = TrackType.OVERLAY) { clips, clipIndex ->
             val clip = clips[clipIndex]
