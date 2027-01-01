@@ -1181,7 +1181,9 @@ internal fun TextEditSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             rowPaths.forEach { path ->
-                                val displayName = remember(path) { java.io.File(path).nameWithoutExtension.ifBlank { "Custom" } }
+                                val fontFile = remember(path) { java.io.File(path) }
+                                val isBundled = remember(fontFile) { com.projectmediapro.app.data.media.CustomFontStorage.isBundledFont(fontFile) }
+                                val displayName = remember(fontFile) { com.projectmediapro.app.data.media.CustomFontStorage.displayNameForFontFile(fontFile) }
                                 val customFam = remember(path) {
                                     runCatching { FontFamily(android.graphics.Typeface.createFromFile(java.io.File(path))) }
                                         .getOrDefault(FontFamily.SansSerif)
@@ -1223,18 +1225,20 @@ internal fun TextEditSheet(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Delete font",
-                                        tint = EditorStudioTokens.TextMuted,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(16.dp)
-                                            .clickable {
-                                                if (customFontPath == path) customFontPath = null
-                                                onEvent(EditorEvent.DeleteCustomFont(path))
-                                            },
-                                    )
+                                    if (!isBundled) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Delete font",
+                                            tint = EditorStudioTokens.TextMuted,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(16.dp)
+                                                .clickable {
+                                                    if (customFontPath == path) customFontPath = null
+                                                    onEvent(EditorEvent.DeleteCustomFont(path))
+                                                },
+                                        )
+                                    }
                                 }
                             }
                             repeat(3 - rowPaths.size) { Spacer(modifier = Modifier.weight(1f)) }

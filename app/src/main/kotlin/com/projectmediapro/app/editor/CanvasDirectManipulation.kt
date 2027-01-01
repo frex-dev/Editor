@@ -111,8 +111,8 @@ data class HandlePositions(
 
 object CanvasDirectManipulation {
 
-    const val POSITION_SNAP_THRESHOLD = 0.02f
-    const val ROTATION_SNAP_THRESHOLD_DEG = 4f
+    const val POSITION_SNAP_THRESHOLD = 0.013f
+    const val ROTATION_SNAP_THRESHOLD_DEG = 2.0f
     const val EDGE_MARGIN_FRAC = 0.08f
 
     const val MIN_TEXT_WIDTH_FRAC = 0.25f
@@ -494,6 +494,8 @@ object CanvasDirectManipulation {
         viewport: CanvasViewportMetrics,
         currentSizeValue: Float,
         currentRotationDegrees: Float,
+        snapEnabled: Boolean = true,
+        currentHeightFraction: Float = 0f,
     ): Pair<CanvasLiveOverride, SnapGuideResult> {
         val delta = mapScreenDeltaToCanvasDelta(deltaXPx, deltaYPx, viewport)
         val clamped = clampCenter(target, startCenterX + delta.x, startCenterY + delta.y)
@@ -501,7 +503,7 @@ object CanvasDirectManipulation {
             rawCenterX = clamped.x,
             rawCenterY = clamped.y,
             rawRotationDegrees = currentRotationDegrees,
-            snapPosition = true,
+            snapPosition = snapEnabled,
             snapRotation = false,
         )
         val finalCenter = clampCenter(target, snapped.centerX, snapped.centerY)
@@ -511,6 +513,7 @@ object CanvasDirectManipulation {
             centerY = finalCenter.y,
             sizeValue = clampSizeValue(target, currentSizeValue),
             rotationDegrees = currentRotationDegrees,
+            heightFraction = currentHeightFraction,
         ) to snapped
     }
 
@@ -528,19 +531,26 @@ object CanvasDirectManipulation {
         panDeltaXPx: Float,
         panDeltaYPx: Float,
         viewport: CanvasViewportMetrics,
+        snapEnabled: Boolean = true,
+        currentHeightFraction: Float = 0f,
     ): Pair<CanvasLiveOverride, SnapGuideResult> {
         val delta = mapScreenDeltaToCanvasDelta(panDeltaXPx, panDeltaYPx, viewport)
         val clampedCenter = clampCenter(target, currentCenterX + delta.x, currentCenterY + delta.y)
         val safeZoom = if (zoomFactor.isNaN() || zoomFactor.isInfinite()) 1f else zoomFactor.coerceIn(0.75f, 1.35f)
         val nextSize = clampSizeValue(target, currentSizeValue * safeZoom)
+        val nextHeight = if (currentHeightFraction > 0.001f) {
+            (currentHeightFraction * safeZoom).coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, Clip.MAX_OVERLAY_WIDTH_FRACTION)
+        } else {
+            0f
+        }
         val rawRot = currentRotationDegrees + (if (rotationDeltaDegrees.isNaN() || rotationDeltaDegrees.isInfinite()) 0f else rotationDeltaDegrees)
         val isActivelyZooming = abs(safeZoom - 1f) > 0.008f
         val snapped = applySnapGuides(
             rawCenterX = clampedCenter.x,
             rawCenterY = clampedCenter.y,
             rawRotationDegrees = rawRot,
-            snapPosition = !isActivelyZooming && (abs(panDeltaXPx) > 0.5f || abs(panDeltaYPx) > 0.5f),
-            snapRotation = !isActivelyZooming && abs(rotationDeltaDegrees) > 0.25f,
+            snapPosition = snapEnabled && !isActivelyZooming && (abs(panDeltaXPx) > 0.5f || abs(panDeltaYPx) > 0.5f),
+            snapRotation = snapEnabled && !isActivelyZooming && abs(rotationDeltaDegrees) > 0.25f,
         )
         val finalCenter = clampCenter(target, snapped.centerX, snapped.centerY)
         return CanvasLiveOverride(
@@ -549,6 +559,7 @@ object CanvasDirectManipulation {
             centerY = finalCenter.y,
             sizeValue = nextSize,
             rotationDegrees = snapped.rotationDegrees,
+            heightFraction = nextHeight,
         ) to snapped
     }
 
@@ -696,6 +707,8 @@ object CanvasDirectManipulation {
         currentPointerX: Float,
         currentPointerY: Float,
         startRotationDegrees: Float,
+        snapEnabled: Boolean = true,
+        currentHeightFraction: Float = 0f,
     ): Pair<CanvasLiveOverride, SnapGuideResult> {
         val startAngle = atan2(startPointerY - boxCenterScreenY, startPointerX - boxCenterScreenX)
         val curAngle = atan2(currentPointerY - boxCenterScreenY, currentPointerX - boxCenterScreenX)
@@ -705,7 +718,7 @@ object CanvasDirectManipulation {
             rawCenterY = centerY,
             rawRotationDegrees = startRotationDegrees + deltaDeg,
             snapPosition = false,
-            snapRotation = true,
+            snapRotation = snapEnabled,
         )
         return CanvasLiveOverride(
             target = target,
@@ -713,6 +726,7 @@ object CanvasDirectManipulation {
             centerY = centerY,
             sizeValue = sizeValue,
             rotationDegrees = snapped.rotationDegrees,
+            heightFraction = currentHeightFraction,
         ) to snapped
     }
 

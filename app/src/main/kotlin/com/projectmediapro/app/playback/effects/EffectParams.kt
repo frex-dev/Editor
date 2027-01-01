@@ -12,7 +12,7 @@ import kotlin.math.sin
 
 
 /** Clean, timeless studio look names (app-wide naming rule — no gimmicks). */
-enum class StudioLook { NONE, CINEMA, VINTAGE, NOIR, CYBER_NEON, MOODY, WARM, COOL, VIVID, MATTE }
+enum class StudioLook { NONE, CINEMA, VINTAGE, NOIR, CYBER_NEON, MOODY, WARM, COOL, VIVID, MATTE, SEPIA, POSTERIZE, NEGATIVE, SOLARIZE, DUOTONE_CYBER, DUOTONE_SUNSET, THERMAL, XRAY, POP_ART }
 
 
 /** Per-frame sound-reactive FX snapshot (flash / glitch / glow) fed by the beat evaluator. */
@@ -284,6 +284,7 @@ data class ColorGradeParams(
         StudioLook.COOL -> floatArrayOf(0.000f, 0.012f, 0.035f)
         StudioLook.VIVID -> floatArrayOf(0.005f, 0.005f, 0.005f)
         StudioLook.MATTE -> floatArrayOf(0.060f, 0.060f, 0.065f)
+        else -> floatArrayOf(0f, 0f, 0f)
     }
 
 
@@ -298,6 +299,7 @@ data class ColorGradeParams(
         StudioLook.COOL -> floatArrayOf(0.92f, 1.00f, 1.10f)
         StudioLook.VIVID -> floatArrayOf(1.04f, 1.04f, 1.04f)
         StudioLook.MATTE -> floatArrayOf(0.92f, 0.92f, 0.92f)
+        else -> floatArrayOf(1f, 1f, 1f)
     }
 
 
@@ -312,6 +314,8 @@ data class ColorGradeParams(
         StudioLook.COOL -> 0.95f
         StudioLook.VIVID -> 1.35f
         StudioLook.MATTE -> 0.88f
+        StudioLook.POP_ART -> 1.55f
+        else -> 1f
     }
 
 
@@ -321,7 +325,22 @@ data class ColorGradeParams(
         StudioLook.MOODY -> 1.08f
         StudioLook.MATTE -> 0.88f
         StudioLook.VIVID -> 1.06f
+        StudioLook.POP_ART -> 1.28f
         else -> 1f
+    }
+
+    /** Special GPU look mode for non-linear creative filters (0 = standard lift/gain/sat/contrast). */
+    fun lookSpecialMode(): Float = when (look) {
+        StudioLook.SEPIA -> 1f
+        StudioLook.POSTERIZE -> 2f
+        StudioLook.NEGATIVE -> 3f
+        StudioLook.SOLARIZE -> 4f
+        StudioLook.DUOTONE_CYBER -> 5f
+        StudioLook.DUOTONE_SUNSET -> 6f
+        StudioLook.THERMAL -> 7f
+        StudioLook.XRAY -> 8f
+        StudioLook.POP_ART -> 9f
+        else -> 0f
     }
 }
 

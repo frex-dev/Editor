@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -175,12 +177,14 @@ object FloraFilterFamilies {
     data class Family(val name: String, val presets: List<VideoFilterPreset>)
 
     val ALL: List<Family> = listOf(
-        Family("Cinematic", listOf(VideoFilterPreset.NONE, VideoFilterPreset.CINEMA, VideoFilterPreset.CINEMATIC_COOL, VideoFilterPreset.TEAL_ORANGE, VideoFilterPreset.BLEACH_BYPASS)),
-        Family("Vintage", listOf(VideoFilterPreset.VINTAGE, VideoFilterPreset.RETRO_FILM, VideoFilterPreset.FADE_FILM, VideoFilterPreset.SEPIA_CLASSIC, VideoFilterPreset.MATTE)),
+        Family("None", listOf(VideoFilterPreset.NONE)),
+        Family("Creative", listOf(VideoFilterPreset.POSTERIZE, VideoFilterPreset.NEGATIVE, VideoFilterPreset.SOLARIZE, VideoFilterPreset.POP_ART, VideoFilterPreset.THERMAL, VideoFilterPreset.XRAY)),
+        Family("Sepia", listOf(VideoFilterPreset.SEPIA, VideoFilterPreset.SEPIA_CLASSIC, VideoFilterPreset.VINTAGE, VideoFilterPreset.RETRO_FILM, VideoFilterPreset.FADE_FILM, VideoFilterPreset.MATTE)),
+        Family("Cinematic", listOf(VideoFilterPreset.CINEMA, VideoFilterPreset.CINEMATIC_COOL, VideoFilterPreset.TEAL_ORANGE, VideoFilterPreset.BLEACH_BYPASS)),
         Family("B&W", listOf(VideoFilterPreset.BW, VideoFilterPreset.FILM_NOIR, VideoFilterPreset.NOIR_PUNCH)),
         Family("Warm", listOf(VideoFilterPreset.WARM, VideoFilterPreset.GOLDEN_SUNSET, VideoFilterPreset.SUNSET_WARM, VideoFilterPreset.SOLAR_GOLD)),
         Family("Cool", listOf(VideoFilterPreset.COOL, VideoFilterPreset.MINT_FRESH, VideoFilterPreset.MISTY_MOSS, VideoFilterPreset.MOODY_FOREST)),
-        Family("Neon", listOf(VideoFilterPreset.CYBER_NEON, VideoFilterPreset.TOKYO_NIGHT, VideoFilterPreset.AURORA_GLOW, VideoFilterPreset.CRIMSON_MOOD)),
+        Family("Neon", listOf(VideoFilterPreset.CYBER_NEON, VideoFilterPreset.TOKYO_NIGHT, VideoFilterPreset.AURORA_GLOW, VideoFilterPreset.DUOTONE_CYBER, VideoFilterPreset.DUOTONE_SUNSET, VideoFilterPreset.CRIMSON_MOOD)),
         Family("Soft", listOf(VideoFilterPreset.VIVID, VideoFilterPreset.DREAMY_GLOW, VideoFilterPreset.PASTEL_SOFT, VideoFilterPreset.MOODY)),
     )
 }
@@ -590,80 +594,172 @@ internal fun ContextualFiltersSubpage(
     onEvent: (EditorEvent) -> Unit,
 ) {
     val init = clip.visualEffects ?: ClipVisualEffects()
-    var selectedFamilyIdx by remember { mutableIntStateOf(0) }
-    val family = FloraFilterFamilies.ALL[selectedFamilyIdx.coerceIn(0, FloraFilterFamilies.ALL.lastIndex)]
     var activeFilter by remember(clip.id, init.filter) { mutableStateOf(init.filter) }
     var intensity by remember(clip.id, init.lookIntensity) { mutableFloatStateOf(init.lookIntensity) }
+    val initialFamilyIdx = remember(clip.id, init.filter) {
+        val found = FloraFilterFamilies.ALL.indexOfFirst { init.filter in it.presets }
+        if (found >= 0) found else 0
+    }
+    var selectedFamilyIdx by remember(clip.id) { mutableIntStateOf(initialFamilyIdx) }
+    val family = FloraFilterFamilies.ALL[selectedFamilyIdx.coerceIn(0, FloraFilterFamilies.ALL.lastIndex)]
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // Filter families (sub-option)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(items = FloraFilterFamilies.ALL.indices.toList(), key = { it }) { idx ->
-                val fam = FloraFilterFamilies.ALL[idx]
-                FilterChip(
-                    selected = selectedFamilyIdx == idx,
-                    onClick = { selectedFamilyIdx = idx },
-                    label = { Text(fam.name, fontSize = 9.5.sp, maxLines = 1) },
-                )
-            }
-        }
-        // Premium visual filter swatch cards with instant live preview
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            modifier = Modifier.fillMaxWidth().height(148.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+        // Two-pane KineMaster-style filter browser:
+        // Left: vertical column of parent categories with "None" topmost.
+        // Right: 2 horizontal rows of child filters for the selected parent.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(family.presets, key = { it.name }) { preset ->
-                val sel = activeFilter == preset
-                val (swatchA, swatchB) = filterPresetSwatchColors(preset)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(EditorStudioTokens.ChromeElevated)
-                        .border(
-                            width = if (sel) 1.5.dp else 0.8.dp,
-                            color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
-                            shape = RoundedCornerShape(7.dp),
-                        )
-                        .clickable {
-                            activeFilter = preset
-                            onEvent(EditorEvent.ApplyClipEffects(init.copy(filter = preset, lookIntensity = intensity).sanitized(), keepDialogOpen = true))
-                        },
-                ) {
+            LazyColumn(
+                modifier = Modifier
+                    .width(74.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(items = FloraFilterFamilies.ALL.indices.toList(), key = { "pfam_$it" }) { idx ->
+                    val fam = FloraFilterFamilies.ALL[idx]
+                    val isNoneParent = idx == 0
+                    val isSelected = selectedFamilyIdx == idx || (isNoneParent && activeFilter == VideoFilterPreset.NONE)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(22.dp)
-                            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(swatchA, swatchB))),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(horizontal = 3.dp),
-                        contentAlignment = Alignment.Center,
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (isSelected) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f)
+                                else EditorStudioTokens.ChromeElevated,
+                            )
+                            .border(
+                                width = if (isSelected) 1.2.dp else 0.7.dp,
+                                color = if (isSelected) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .clickable {
+                                selectedFamilyIdx = idx
+                                if (isNoneParent) {
+                                    activeFilter = VideoFilterPreset.NONE
+                                    onEvent(
+                                        EditorEvent.ApplyClipEffects(
+                                            init.copy(filter = VideoFilterPreset.NONE, lookIntensity = intensity).sanitized(),
+                                            keepDialogOpen = true,
+                                        ),
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
-                            text = preset.name.replace('_', ' ').lowercase(Locale.US).replaceFirstChar { it.uppercase() },
-                            fontSize = 8.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary,
+                            text = fam.name,
+                            fontSize = 9.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
+
+            // Right side: 2 rows of child filters
+            if (selectedFamilyIdx == 0) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(EditorStudioTokens.ChromeElevated.copy(alpha = 0.55f))
+                        .border(0.8.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "No Filter",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EditorStudioTokens.TextPrimary,
+                        )
+                        Text(
+                            text = "Pick a category on the left",
+                            fontSize = 8.5.sp,
+                            color = EditorStudioTokens.TextMuted,
+                        )
+                    }
+                }
+            } else {
+                LazyHorizontalGrid(
+                    rows = GridCells.Fixed(2),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    items(family.presets, key = { it.name }) { preset ->
+                        val sel = activeFilter == preset
+                        val (swatchA, swatchB) = filterPresetSwatchColors(preset)
+                        val label = preset.name
+                            .replace('_', ' ')
+                            .lowercase(Locale.US)
+                            .split(' ')
+                            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                        Column(
+                            modifier = Modifier
+                                .width(66.dp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(EditorStudioTokens.ChromeElevated)
+                                .border(
+                                    width = if (sel) 1.5.dp else 0.8.dp,
+                                    color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                                    shape = RoundedCornerShape(7.dp),
+                                )
+                                .clickable {
+                                    activeFilter = preset
+                                    onEvent(
+                                        EditorEvent.ApplyClipEffects(
+                                            init.copy(filter = preset, lookIntensity = intensity).sanitized(),
+                                            keepDialogOpen = true,
+                                        ),
+                                    )
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(swatchA, swatchB))),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(19.dp)
+                                    .padding(horizontal = 3.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 8.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
+
         CompactMenuSlider(
             label = "Intensity",
             valueText = "${(intensity * 100f).roundToInt()}%",
@@ -2161,7 +2257,15 @@ private fun filterPresetSwatchColors(preset: VideoFilterPreset): Pair<Color, Col
     VideoFilterPreset.BW, VideoFilterPreset.FILM_NOIR, VideoFilterPreset.NOIR_PUNCH -> Color(0xFF1E293B) to Color(0xFFCBD5E1)
     VideoFilterPreset.CYBER_NEON, VideoFilterPreset.TOKYO_NIGHT -> Color(0xFFEC4899) to Color(0xFF06B6D4)
     VideoFilterPreset.AURORA_GLOW -> Color(0xFF10B981) to Color(0xFF8B5CF6)
-    VideoFilterPreset.RETRO_FILM, VideoFilterPreset.VINTAGE -> Color(0xFFD97706) to Color(0xFF78350F)
+    VideoFilterPreset.RETRO_FILM, VideoFilterPreset.VINTAGE, VideoFilterPreset.SEPIA, VideoFilterPreset.SEPIA_CLASSIC -> Color(0xFFD97706) to Color(0xFF78350F)
+    VideoFilterPreset.POSTERIZE -> Color(0xFFDB2777) to Color(0xFF2563EB)
+    VideoFilterPreset.NEGATIVE -> Color(0xFF0F172A) to Color(0xFF06B6D4)
+    VideoFilterPreset.SOLARIZE -> Color(0xFF7C3AED) to Color(0xFFF97316)
+    VideoFilterPreset.DUOTONE_CYBER -> Color(0xFFEC4899) to Color(0xFF22D3EE)
+    VideoFilterPreset.DUOTONE_SUNSET -> Color(0xFF4F46E5) to Color(0xFFF59E0B)
+    VideoFilterPreset.THERMAL -> Color(0xFF1D4ED8) to Color(0xFFEF4444)
+    VideoFilterPreset.XRAY -> Color(0xFF020617) to Color(0xFF38BDF8)
+    VideoFilterPreset.POP_ART -> Color(0xFFE11D48) to Color(0xFFFACC15)
     else -> {
         val h = (preset.ordinal * 47) % 360
         Color.hsl(h.toFloat(), 0.62f, 0.45f) to Color.hsl(((h + 38) % 360).toFloat(), 0.68f, 0.32f)

@@ -171,6 +171,7 @@ fun EditorPreviewStage(
     cropEditClipId: String? = null,
     externalLiveOverride: CanvasLiveOverride? = null,
     eyedropperRequest: PreviewEyedropperRequest? = null,
+    snapEnabled: Boolean = true,
 ) {
     val project = loaded.project
     val stageContext = LocalContext.current
@@ -285,13 +286,6 @@ fun EditorPreviewStage(
                             )
                         }
                     }
-                    .clip(frameShape)
-                    .background(canvasColor)
-                    .border(
-                        width = if (isCapturing) 0.dp else 1.dp,
-                        color = if (isCapturing) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                        shape = frameShape,
-                    ),
             ) {
                 val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -332,6 +326,18 @@ fun EditorPreviewStage(
                     }
                 }
 
+                // Clipped media & overlay canvas container; manipulation borders sit outside so they extend smoothly beyond canvas edges
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(frameShape)
+                        .background(canvasColor)
+                        .border(
+                            width = if (isCapturing) 0.dp else 1.dp,
+                            color = if (isCapturing) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            shape = frameShape,
+                        ),
+                ) {
                 // 1. Main Video Surface with leaf-isolated crop/rotate/flip transform (slot avoids 60 Hz TextureView recompose)
                 MainVideoTransformLayer(
                     project = project,
@@ -398,7 +404,10 @@ fun EditorPreviewStage(
                     )
                 }
 
-                // 3b. Direct On-Canvas Manipulation Overlay (tap select, drag/pinch/rotate, handles & snap guides)
+                } // end clipped media & overlay canvas container
+
+                // 3b. Unclipped Direct On-Canvas Manipulation / Pan & Zoom / Crop / Eyedropper Overlay
+                // Mutually exclusive so Pan & Zoom and Crop gestures are never stolen by CanvasDirectManipulationOverlay.
                 if (!isCapturing) {
                     val panZoomClip = remember(project, panZoomEditClipId) {
                         if (panZoomEditClipId == null) null
@@ -408,49 +417,54 @@ fun EditorPreviewStage(
                         if (cropEditClipId == null) null
                         else project.findClipLocation(cropEditClipId)?.clip
                     }
-                    if (panZoomClip != null) {
-                        PanZoomPreviewGestureOverlay(
-                            clip = panZoomClip,
-                            editingEnd = panZoomEditingEnd,
-                            stageWidthPx = stageWidthPx,
-                            stageHeightPx = stageHeightPx,
-                            onLivePreview = { cfg ->
-                                livePanZoomOverride = if (cfg != null) panZoomClip.id to cfg else null
-                            },
-                            onEvent = onEvent,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else if (cropClip != null) {
-                        CropPreviewGestureOverlay(
-                            clip = cropClip,
-                            stageWidthPx = stageWidthPx,
-                            stageHeightPx = stageHeightPx,
-                            onEvent = onEvent,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    if (eyedropperRequest != null) {
-                        PreviewEyedropperOverlay(
-                            request = eyedropperRequest,
-                            stageWindowRect = stageWindowRect,
-                            stageWidthPx = stageWidthPx,
-                            stageHeightPx = stageHeightPx,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        CanvasDirectManipulationOverlay(
-                            loaded = loaded,
-                            engine = engine,
-                            playheadFlow = playheadFlow,
-                            stageWidthPx = stageWidthPx,
-                            stageHeightPx = stageHeightPx,
-                            liveOverride = externalLiveOverride ?: liveOverride,
-                            activeSnap = activeSnap,
-                            onLiveOverrideChange = { liveOverride = it },
-                            onActiveSnapChange = { activeSnap = it },
-                            onEvent = onEvent,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                    when {
+                        eyedropperRequest != null -> {
+                            PreviewEyedropperOverlay(
+                                request = eyedropperRequest,
+                                stageWindowRect = stageWindowRect,
+                                stageWidthPx = stageWidthPx,
+                                stageHeightPx = stageHeightPx,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        panZoomClip != null -> {
+                            PanZoomPreviewGestureOverlay(
+                                clip = panZoomClip,
+                                editingEnd = panZoomEditingEnd,
+                                stageWidthPx = stageWidthPx,
+                                stageHeightPx = stageHeightPx,
+                                onLivePreview = { cfg ->
+                                    livePanZoomOverride = if (cfg != null) panZoomClip.id to cfg else null
+                                },
+                                onEvent = onEvent,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        cropClip != null -> {
+                            CropPreviewGestureOverlay(
+                                clip = cropClip,
+                                stageWidthPx = stageWidthPx,
+                                stageHeightPx = stageHeightPx,
+                                onEvent = onEvent,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        else -> {
+                            CanvasDirectManipulationOverlay(
+                                loaded = loaded,
+                                engine = engine,
+                                playheadFlow = playheadFlow,
+                                stageWidthPx = stageWidthPx,
+                                stageHeightPx = stageHeightPx,
+                                liveOverride = externalLiveOverride ?: liveOverride,
+                                activeSnap = activeSnap,
+                                onLiveOverrideChange = { liveOverride = it },
+                                onActiveSnapChange = { activeSnap = it },
+                                onEvent = onEvent,
+                                snapEnabled = snapEnabled,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
 
@@ -2103,15 +2117,16 @@ private fun PanZoomPreviewGestureOverlay(
             .border(1.5.dp, EditorStudioTokens.SelectionGold.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
             .pointerInput(clip.id) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     var working = (latestClip.panZoom ?: PanZoomConfig()).sanitized()
                     var mutated = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val anyPressed = event.changes.any { it.pressed }
-                        val zoom = event.calculateZoom()
+                        val zoom = event.calculateZoom().let { if (it.isFinite() && it > 0f) it else 1f }
                         val pan = event.calculatePan()
-                        if (zoom != 1f || pan != Offset.Zero) {
+                        if (kotlin.math.abs(zoom - 1f) > 0.0005f || pan != Offset.Zero) {
                             val isEnd = latestEditingEnd && !working.linked
                             val curScale = if (isEnd) working.endScale else working.startScale
                             val curX = if (isEnd) working.endOffsetX else working.startOffsetX

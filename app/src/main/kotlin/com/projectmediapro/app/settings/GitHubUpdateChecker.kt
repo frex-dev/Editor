@@ -114,10 +114,10 @@ class GitHubUpdateChecker(
             "https://github.com/$owner/$repo/actions"
         }
 
-        // Prefer Release when it is at least as new as Actions (or Actions unavailable)
+        // Prefer public Release APK whenever it matches or is within 1 build of Actions (avoids tag off-by-one fallback)
         val useRelease = releaseMatch != null && (
             latestRun == null ||
-                (releaseMatch.runNumber > 0 && releaseMatch.runNumber >= actionsRunNumber) ||
+                (releaseMatch.runNumber > 0 && releaseMatch.runNumber >= (actionsRunNumber - 1).coerceAtLeast(0)) ||
                 (actionsVersion.isNotBlank() && compareSemVer(releaseMatch.versionName, actionsVersion) >= 0)
             )
 
@@ -188,19 +188,25 @@ class GitHubUpdateChecker(
             compareSemVer(latestVersion, currentVersion) > 0
         }
 
+        val fallbackReleaseApk = releaseMatch?.takeIf {
+            it.directApkUrl.isNotBlank() && (
+                (currentRun > 0 && it.runNumber > currentRun) ||
+                    compareSemVer(it.versionName, currentVersion) > 0
+                )
+        }
         return AppUpdateInfo(
             currentVersionName = currentVersion,
-            latestVersionName = latestVersion,
+            latestVersionName = fallbackReleaseApk?.versionName ?: latestVersion,
             currentRunNumber = currentRun,
-            latestRunNumber = actionsRunNumber,
-            isUpdateAvailable = isNewer,
-            artifactName = artifactName,
-            sizeBytes = artifactSizeBytes,
+            latestRunNumber = fallbackReleaseApk?.runNumber?.takeIf { it > 0 } ?: actionsRunNumber,
+            isUpdateAvailable = isNewer || fallbackReleaseApk != null,
+            artifactName = fallbackReleaseApk?.assetName ?: artifactName,
+            sizeBytes = fallbackReleaseApk?.sizeBytes ?: artifactSizeBytes,
             commitSha = headSha,
             commitSummary = actionsSummary,
             updatedAt = actionsUpdatedAt,
-            downloadPageUrl = actionsHtmlUrl,
-            directApkUrl = null,
+            downloadPageUrl = fallbackReleaseApk?.htmlUrl ?: actionsHtmlUrl,
+            directApkUrl = fallbackReleaseApk?.directApkUrl,
         )
     }
 
@@ -319,7 +325,13 @@ class GitHubUpdateChecker(
 
         val tagName = json.optString("tag_name").removePrefix("v").trim()
         val versionName = tagName.ifBlank { "1.0.0" }
-        val parsedRun = parseRunNumberFromVersion(versionName)
+        val titleBuildNum = Regex("Build\s*#(\d+)", RegexOption.IGNORE_CASE)
+            .find(json.optString("name"))
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: 0
+        val parsedRun = maxOf(parseRunNumberFromVersion(versionName), titleBuildNum)
         val htmlUrl = json.optString("html_url").ifBlank {
             "https://github.com/$owner/$repo/releases/latest"
         }

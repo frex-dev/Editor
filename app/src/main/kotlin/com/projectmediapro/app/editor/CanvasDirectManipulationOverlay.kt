@@ -64,6 +64,7 @@ internal fun CanvasDirectManipulationOverlay(
     onActiveSnapChange: (SnapGuideResult?) -> Unit,
     onEvent: (EditorEvent) -> Unit,
     modifier: Modifier = Modifier,
+    snapEnabled: Boolean = true,
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val density = LocalDensity.current
@@ -143,6 +144,7 @@ internal fun CanvasDirectManipulationOverlay(
     val latestOnEvent by rememberUpdatedState(onEvent)
     val latestOnLiveOverride by rememberUpdatedState(onLiveOverrideChange)
     val latestOnActiveSnap by rememberUpdatedState(onActiveSnapChange)
+    val latestSnapEnabled by rememberUpdatedState(snapEnabled)
 
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
 
@@ -302,6 +304,8 @@ internal fun CanvasDirectManipulationOverlay(
                                         panDeltaXPx = pan.x,
                                         panDeltaYPx = pan.y,
                                         viewport = curViewport,
+                                        snapEnabled = latestSnapEnabled,
+                                        currentHeightFraction = currentOverride.heightFraction,
                                     )
                                     currentOverride = nextOv
                                     hasMutated = true
@@ -313,7 +317,8 @@ internal fun CanvasDirectManipulationOverlay(
                                 val pointer = pressedChanges.first()
                                 val curPos = pointer.position
                                 val movedDist = hypot(curPos.x - downPos.x, curPos.y - downPos.y)
-                                if (movedDist > touchSlopPx || hasMutated) {
+                                val effectiveSlop = if (hitHandle != CanvasHandleKind.NONE) 2f else touchSlopPx
+                                if (movedDist > effectiveSlop || hasMutated) {
                                     ensureGestureStarted()
                                     when (hitHandle) {
                                         CanvasHandleKind.TOP_LEFT,
@@ -373,6 +378,8 @@ internal fun CanvasDirectManipulationOverlay(
                                                 currentPointerX = curPos.x,
                                                 currentPointerY = curPos.y,
                                                 startRotationDegrees = initialRotation,
+                                                snapEnabled = latestSnapEnabled,
+                                                currentHeightFraction = initialExplicitHeight,
                                             )
                                             currentOverride = nextOv
                                             hasMutated = true
@@ -389,6 +396,8 @@ internal fun CanvasDirectManipulationOverlay(
                                                 viewport = curViewport,
                                                 currentSizeValue = initialSize,
                                                 currentRotationDegrees = initialRotation,
+                                                snapEnabled = latestSnapEnabled,
+                                                currentHeightFraction = initialExplicitHeight,
                                             )
                                             currentOverride = nextOv
                                             hasMutated = true

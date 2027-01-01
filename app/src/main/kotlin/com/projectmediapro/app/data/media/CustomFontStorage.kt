@@ -38,12 +38,100 @@ object FontHeaderValidator {
 
 class CustomFontStorage(
     private val fontsDirectory: File,
+    private val appContext: Context? = null,
 ) {
+    @Volatile
+    private var bundledSynced: Boolean = false
+
+    /**
+     * Dynamically scans APK `assets/fonts/` (recursively) and syncs every `.ttf` / `.otf` file into
+     * [fontsDirectory] with a `bundled_` prefix. Runs once per app install/update (re-syncs whenever
+     * the app versionCode changes or any bundled file is missing/removed), requiring zero hardcoded
+     * font lists.
+     */
+    fun syncBundledAssetFonts(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        if (bundledSynced) return
+        synchronized(this) {
+            if (bundledSynced) return
+            runCatching {
+                val versionStamp = runCatching {
+                    val pkg = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        "${pkg.longVersionCode}_${pkg.lastUpdateTime}"
+                    } else {
+                        @Suppress("DEPRECATION")
+                        "${pkg.versionCode}_${pkg.lastUpdateTime}"
+                    }
+                }.getOrDefault("dev")
+                val stampFile = File(fontsDirectory, ".bundled_fonts_stamp")
+                val alreadyCurrent = stampFile.isFile && runCatching { stampFile.readText().trim() == versionStamp }.getOrDefault(false)
+
+                val assetPaths = ArrayList<String>()
+                fun scanAssets(dir: String) {
+                    val entries = ctx.assets.list(dir) ?: return
+                    for (entry in entries) {
+                        val child = if (dir.isEmpty()) entry else "$dir/$entry"
+                        val lower = entry.lowercase(java.util.Locale.US)
+                        if (lower.endsWith(".ttf") || lower.endsWith(".otf")) {
+                            assetPaths.add(child)
+                        } else if (!entry.contains('.')) {
+                            scanAssets(child)
+                        }
+                    }
+                }
+                scanAssets("fonts")
+
+                if (assetPaths.isEmpty() && alreadyCurrent) {
+                    bundledSynced = true
+                    return@runCatching
+                }
+                if (!fontsDirectory.isDirectory) {
+                    fontsDirectory.mkdirs()
+                }
+                val expectedBundledNames = HashSet<String>(assetPaths.size)
+                for (assetPath in assetPaths) {
+                    val rel = assetPath.removePrefix("fonts/")
+                    val safeName = BUNDLED_PREFIX + rel.replace('/', '_').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    expectedBundledNames.add(safeName)
+                    val dest = File(fontsDirectory, safeName)
+                    if (alreadyCurrent && dest.isFile && dest.length() > 0L) continue
+                    val tmp = File(fontsDirectory, "$safeName.tmp")
+                    runCatching {
+                        ctx.assets.open(assetPath).use { input ->
+                            FileOutputStream(tmp).use { out ->
+                                input.copyTo(out, bufferSize = 16 * 1024)
+                                out.flush()
+                            }
+                        }
+                        if (tmp.length() > 0L) {
+                            AtomicFileStore.atomicMove(tmp, dest)
+                        } else {
+                            tmp.delete()
+                        }
+                    }.onFailure { tmp.delete() }
+                }
+                // Remove obsolete bundled fonts that were deleted from assets/fonts/ in a newer APK
+                fontsDirectory.listFiles()?.forEach { existing ->
+                    if (existing.isFile &&
+                        existing.name.startsWith(BUNDLED_PREFIX) &&
+                        existing.name !in expectedBundledNames
+                    ) {
+                        existing.delete()
+                    }
+                }
+                runCatching { stampFile.writeText(versionStamp) }
+                bundledSynced = true
+            }
+        }
+    }
+
     fun listInstalledFonts(): List<File> {
+        syncBundledAssetFonts()
         if (!fontsDirectory.isDirectory) return emptyList()
         return fontsDirectory.listFiles { file ->
             file.isFile && (file.extension.equals("ttf", ignoreCase = true) || file.extension.equals("otf", ignoreCase = true))
-        }?.sortedBy { it.name }.orEmpty()
+        }?.sortedBy { displayNameForFontFile(it).lowercase(java.util.Locale.US) }.orEmpty()
     }
 
     fun deleteFont(file: File): Boolean = runCatching {
@@ -111,5 +199,19 @@ class CustomFontStorage(
 
     companion object {
         private const val MAX_FONT_BYTES = 20L * 1024L * 1024L
+        const val BUNDLED_PREFIX = "bundled_"
+
+        fun isBundledFont(file: File): Boolean = file.name.startsWith(BUNDLED_PREFIX)
+
+        fun displayNameForFontFile(file: File): String {
+            val raw = file.nameWithoutExtension
+                .removePrefix(BUNDLED_PREFIX)
+                .removePrefix("custom_")
+                .replace('_', ' ')
+                .replace('-', ' ')
+                .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+                .trim()
+            return raw.ifBlank { "Custom" }
+        }
     }
 }

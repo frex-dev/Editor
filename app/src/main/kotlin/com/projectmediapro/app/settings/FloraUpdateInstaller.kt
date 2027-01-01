@@ -104,6 +104,8 @@ object FloraUpdateInstaller {
                 flags,
             )
             session.commit(pendingIntent.intentSender)
+            // PackageInstaller has already streamed the APK into its own session; remove cached APK now.
+            runCatching { File(appContext.cacheDir, "flora_updates").deleteRecursively() }
         } catch (err: Exception) {
             runCatching { session?.abandon() }
             runCatching { installer.abandonSession(sessionId) }
@@ -144,6 +146,7 @@ class FloraUpdateInstallReceiver : BroadcastReceiver() {
                 FloraUpdateInstaller.publishStatus(FloraInstallStatus.Succeeded)
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                runCatching { File(context.cacheDir, "flora_updates").deleteRecursively() }
                 FloraUpdateInstaller.publishStatus(FloraInstallStatus.Error("Update installation was cancelled."))
             }
             PackageInstaller.STATUS_FAILURE_CONFLICT -> {

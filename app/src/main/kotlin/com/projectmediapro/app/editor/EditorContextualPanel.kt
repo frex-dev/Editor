@@ -467,14 +467,14 @@ fun EditorContextualPanel(
                     .background(EditorStudioTokens.ChromeBar)
                     .padding(start = 6.dp, end = 6.dp + EditorStudioTokens.CurvedDisplaySafeEnd),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (activeSubpage != ContextualSubpage.ROOT) {
                     // Consistent Tickbox size & placement across root Features and all subpages
                     Box(
                         modifier = Modifier
                             .width(56.dp)
-                            .height(28.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.20f))
                             .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.60f), RoundedCornerShape(6.dp))
@@ -495,7 +495,7 @@ fun EditorContextualPanel(
                     }
                     Text(
                         text = activeSubpage.title,
-                        fontSize = 10.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = EditorStudioTokens.TextPrimary,
                         maxLines = 1,
@@ -506,7 +506,7 @@ fun EditorContextualPanel(
                     Box(
                         modifier = Modifier
                             .width(34.dp)
-                            .height(28.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(EditorStudioTokens.ChromeElevated)
                             .border(1.dp, EditorStudioTokens.BorderSubtle, RoundedCornerShape(6.dp))
@@ -529,7 +529,7 @@ fun EditorContextualPanel(
                     Box(
                         modifier = Modifier
                             .width(56.dp)
-                            .height(28.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.20f))
                             .border(1.dp, EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.60f), RoundedCornerShape(6.dp))
@@ -552,7 +552,7 @@ fun EditorContextualPanel(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(28.dp)
+                                .height(32.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(EditorStudioTokens.ChromeElevated)
                                 .border(1.dp, EditorStudioTokens.BorderSubtle, RoundedCornerShape(6.dp))
@@ -601,7 +601,7 @@ fun EditorContextualPanel(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(28.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(EditorStudioTokens.AccentDestructive)
                             .clickable(enabled = !isBusy && deleteAction != null, role = Role.Button) {
@@ -640,15 +640,15 @@ fun EditorContextualPanel(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 12.dp, bottom = 52.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(items = tools, key = { it.id }) { item ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         if (item.highlighted) EditorStudioTokens.SelectionGold.copy(alpha = 0.16f)
                                         else EditorStudioTokens.ChromeElevated,
@@ -657,20 +657,20 @@ fun EditorContextualPanel(
                                         width = 1.dp,
                                         color = if (item.highlighted) EditorStudioTokens.SelectionGold.copy(alpha = 0.6f)
                                         else EditorStudioTokens.Hairline,
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = RoundedCornerShape(8.dp),
                                     )
                                     .alpha(if (!isBusy) 1f else 0.45f)
                                     .clickable(enabled = !isBusy, role = Role.Button, onClick = item.onClick)
-                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Icon(item.icon, contentDescription = null, tint = item.tint, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Icon(item.icon, contentDescription = null, tint = item.tint, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = item.label,
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 11.sp,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
                                     color = EditorStudioTokens.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

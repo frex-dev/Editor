@@ -336,9 +336,26 @@ private object HomeThumbCache {
 }
 
 private fun loadFloraLogoFromAssets(context: Context): ImageBitmap? = runCatching {
-    context.assets.open("flora.png").use { stream ->
-        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+    val am = context.assets
+    val candidates = mutableListOf("brand/flora.png", "flora.png")
+    runCatching {
+        am.list("")?.forEach { entry ->
+            if (!entry.contains('.')) {
+                val sub = am.list(entry).orEmpty()
+                if (sub.any { it.equals("flora.png", ignoreCase = true) }) {
+                    val exact = sub.first { it.equals("flora.png", ignoreCase = true) }
+                    candidates.add("$entry/$exact")
+                }
+            }
+        }
     }
+    for (path in candidates.distinct()) {
+        val decoded = runCatching {
+            am.open(path).use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() }
+        }.getOrNull()
+        if (decoded != null) return@runCatching decoded
+    }
+    null
 }.getOrNull()
 
 private fun estimateProjectSizeLabel(project: Project): String {
@@ -498,14 +515,23 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Top-left brand mark: flora.png from assets (with graceful fallback)
+                        // Top-left brand mark: assets/brand/flora.png (with graceful fallback)
                         if (floraLogo != null) {
-                            Image(
-                                bitmap = floraLogo,
-                                contentDescription = stringResource(R.string.app_name),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.height(38.dp),
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Image(
+                                    bitmap = floraLogo,
+                                    contentDescription = stringResource(R.string.app_name),
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.height(26.dp),
+                                )
+                                Text(
+                                    text = "S T U D I O",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = HomeTextMuted,
+                                    letterSpacing = 2.6.sp,
+                                )
+                            }
                         } else {
                             Column {
                                 Text(

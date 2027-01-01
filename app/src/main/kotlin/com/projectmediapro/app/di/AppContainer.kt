@@ -74,7 +74,7 @@ class AppContainer(appContext: Context) {
         rootDirectory = File(context.filesDir, "media"),
     )
     val fontsDirectory: File = File(context.filesDir, "fonts")
-    val customFontStorage: CustomFontStorage by lazy { CustomFontStorage(fontsDirectory = fontsDirectory) }
+    val customFontStorage: CustomFontStorage by lazy { CustomFontStorage(fontsDirectory = fontsDirectory, appContext = context) }
     val motionPacksDirectory: File = File(context.filesDir, "motion_lyric_packs")
     val motionLyricPackStorage: MotionLyricPackStorage by lazy { MotionLyricPackStorage(packsDirectory = motionPacksDirectory) }
 

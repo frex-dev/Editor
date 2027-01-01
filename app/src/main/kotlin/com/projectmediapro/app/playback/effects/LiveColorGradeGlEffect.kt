@@ -96,6 +96,7 @@ class LiveColorGradeGlEffect(
                 glProgram.setFloatUniform("uLookSat", p.lookSaturation())
                 glProgram.setFloatUniform("uLookContrast", p.lookContrast())
                 glProgram.setFloatUniform("uLookIntensity", if (p.look == StudioLook.NONE) 0f else p.lookIntensity)
+                glProgram.setFloatUniform("uLookSpecialMode", p.lookSpecialMode())
                 glProgram.setFloatUniform("uBrightness", p.brightness)
                 glProgram.setFloatUniform("uContrast", p.contrast)
                 glProgram.setFloatUniform("uSaturation", p.saturation)
@@ -205,6 +206,7 @@ class LiveColorGradeGlEffect(
                 "uniform float uLookSat;\n" +
                 "uniform float uLookContrast;\n" +
                 "uniform float uLookIntensity;\n" +
+                "uniform float uLookSpecialMode;\n" +
                 "uniform float uBrightness;\n" +
                 "uniform float uContrast;\n" +
                 "uniform float uSaturation;\n" +
@@ -303,11 +305,43 @@ class LiveColorGradeGlEffect(
                 "}\n" +
                 "vec3 applyLookGrade(vec3 c) {\n" +
                 "  if (uLookIntensity <= 0.001) return c;\n" +
-                "  vec3 g = c * uGain + uLift;\n" +
-                "  float luma = dot(g, vec3(0.299, 0.587, 0.114));\n" +
-                "  g = mix(vec3(luma), g, uLookSat);\n" +
-                "  g = (g - 0.5) * uLookContrast + 0.5;\n" +
-                "  return mix(c, g, clamp(uLookIntensity, 0.0, 1.0));\n" +
+                "  vec3 g;\n" +
+                "  if (uLookSpecialMode > 0.5) {\n" +
+                "    float l = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+                "    if (uLookSpecialMode < 1.5) {\n" +
+                "      g = vec3(dot(c, vec3(0.393, 0.769, 0.189)), dot(c, vec3(0.349, 0.686, 0.168)), dot(c, vec3(0.272, 0.534, 0.131)));\n" +
+                "    } else if (uLookSpecialMode < 2.5) {\n" +
+                "      g = floor(clamp(c, 0.0, 1.0) * 5.0 + 0.5) / 5.0;\n" +
+                "    } else if (uLookSpecialMode < 3.5) {\n" +
+                "      g = vec3(1.0) - clamp(c, 0.0, 1.0);\n" +
+                "    } else if (uLookSpecialMode < 4.5) {\n" +
+                "      g = mix(c, vec3(1.0) - c, step(vec3(0.5), c));\n" +
+                "      g = clamp((g - 0.5) * 1.35 + 0.5, 0.0, 1.0);\n" +
+                "    } else if (uLookSpecialMode < 5.5) {\n" +
+                "      g = mix(vec3(0.06, 0.05, 0.24), vec3(0.95, 0.18, 0.78), smoothstep(0.0, 0.55, l));\n" +
+                "      g = mix(g, vec3(0.18, 0.96, 0.98), smoothstep(0.52, 1.0, l));\n" +
+                "    } else if (uLookSpecialMode < 6.5) {\n" +
+                "      g = mix(vec3(0.12, 0.06, 0.26), vec3(0.92, 0.34, 0.18), smoothstep(0.0, 0.55, l));\n" +
+                "      g = mix(g, vec3(1.0, 0.88, 0.42), smoothstep(0.52, 1.0, l));\n" +
+                "    } else if (uLookSpecialMode < 7.5) {\n" +
+                "      vec3 t0 = mix(vec3(0.04, 0.02, 0.28), vec3(0.75, 0.06, 0.52), smoothstep(0.0, 0.38, l));\n" +
+                "      vec3 t1 = mix(t0, vec3(0.98, 0.42, 0.04), smoothstep(0.38, 0.72, l));\n" +
+                "      g = mix(t1, vec3(1.0, 0.98, 0.72), smoothstep(0.72, 1.0, l));\n" +
+                "    } else if (uLookSpecialMode < 8.5) {\n" +
+                "      float invL = 1.0 - clamp(l, 0.0, 1.0);\n" +
+                "      g = vec3(invL * 0.55, invL * 0.92, invL * 1.15);\n" +
+                "    } else {\n" +
+                "      vec3 q = floor(clamp(c, 0.0, 1.0) * 4.0 + 0.5) / 4.0;\n" +
+                "      float ql = dot(q, vec3(0.299, 0.587, 0.114));\n" +
+                "      g = clamp((mix(vec3(ql), q, 1.65) - 0.5) * 1.25 + 0.5, 0.0, 1.0);\n" +
+                "    }\n" +
+                "  } else {\n" +
+                "    g = c * uGain + uLift;\n" +
+                "    float luma = dot(g, vec3(0.299, 0.587, 0.114));\n" +
+                "    g = mix(vec3(luma), g, uLookSat);\n" +
+                "    g = (g - 0.5) * uLookContrast + 0.5;\n" +
+                "  }\n" +
+                "  return mix(c, clamp(g, 0.0, 1.0), clamp(uLookIntensity, 0.0, 1.0));\n" +
                 "}\n" +
                 "vec3 sampleBlurred(vec2 uv) {\n" +
                 "  if (uBlurIntensity <= 0.001) return applyLookGrade(texture2D(uTexSampler, resolveUv(uv)).rgb);\n" +

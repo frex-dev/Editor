@@ -2,6 +2,7 @@ package com.projectmediapro.app.editor
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -297,8 +298,17 @@ fun EditorLandscapeWorkspace(
     val isOverlayLayerSelected = selectedTrackType == TrackType.OVERLAY ||
         selectedTrackType == TrackType.TEXT ||
         loaded.selectedNewsOverlayId != null
-    // Slightly wider right panel towards the left per Fantom Studio v2 workspace spec
-    val rightPaneWidth = (maxWidthDp * 0.31f).coerceIn(218.dp, 296.dp)
+    // Roomier right contextual options panel when a clip/layer is selected; compact radial wheel otherwise
+    val targetRightPaneWidth = if (hasSelection) {
+        (maxWidthDp * 0.42f).coerceIn(290.dp, 400.dp)
+    } else {
+        (maxWidthDp * 0.31f).coerceIn(218.dp, 296.dp)
+    }
+    val rightPaneWidth by animateDpAsState(
+        targetValue = targetRightPaneWidth,
+        animationSpec = tween(180, easing = MediaProMotionEasing.SmoothOut),
+        label = "right_pane_width",
+    )
     val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
@@ -420,6 +430,7 @@ fun EditorLandscapeWorkspace(
                     cropEditClipId = cropEditClipId,
                     externalLiveOverride = transformDraftOverride,
                     eyedropperRequest = activeEyedropperRequest,
+                    snapEnabled = magneticSnapEnabled,
                 )
             }
 

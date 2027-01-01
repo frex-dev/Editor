@@ -341,29 +341,30 @@ class StudioPlaybackEngine(
         if (released || _isPlaying.value || videoPlayer.mediaItemCount <= 0) return
         val now = nowMs()
         val elapsed = now - lastPausedGradeRefreshMs
-        if (!forceImmediate && (elapsed < 40L || videoPlayer.isLoading)) {
+        if (!forceImmediate && (elapsed < 65L || videoPlayer.isLoading)) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, (42L - elapsed).coerceIn(18L, 45L))
+                handler.postDelayed(deferredPausedRedrawRunnable, (68L - elapsed).coerceIn(24L, 70L))
             }
             return
         }
         if (videoPlayer.isLoading || videoPlayer.playbackState != Player.STATE_READY) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, 35L)
+                handler.postDelayed(deferredPausedRedrawRunnable, 45L)
             }
             return
         }
         val curIdx = videoPlayer.currentMediaItemIndex
         if (curIdx !in 0 until videoPlayer.mediaItemCount) return
         val curPos = videoPlayer.currentPosition.coerceAtLeast(0L)
-        val dur = videoPlayer.duration.takeIf { it > 1L } ?: Long.MAX_VALUE
+        val dur = videoPlayer.duration.takeIf { it > 2L } ?: Long.MAX_VALUE
         val nudgedPos = if (pausedRedrawToggle) {
             (curPos + 1L).coerceAtMost(dur - 1L)
         } else {
             (curPos - 1L).coerceAtLeast(0L)
         }
+        if (nudgedPos == curPos) return
         pausedRedrawToggle = !pausedRedrawToggle
         lastPausedGradeRefreshMs = now
         handler.removeCallbacks(deferredPausedRedrawRunnable)
@@ -1620,6 +1621,27 @@ class StudioPlaybackEngine(
         val now = nowMs()
         val videoCooldownReady = label != "Video" || lastVideoRetryAtMs == 0L || (now - lastVideoRetryAtMs) >= VIDEO_RETRY_COOLDOWN_MS
         val detail = formatPlaybackErrorDetail(error)
+        val isVideoQueueRace = label == "Video" && (
+            error.cause is NoSuchElementException ||
+                detail.contains("NoSuchElementException", ignoreCase = true)
+            )
+        if (isVideoQueueRace && retries < 2) {
+            retryCounts[label] = retries + 1
+            lastVideoRetryAtMs = now
+            // Transient Media3 1.4.1 CompositingVideoSinkProvider frame-queue race: rebuild the
+            // video player cleanly (without surfacing a fatal error banner). On a second consecutive
+            // race, fall back to passthrough effects so playback never stalls.
+            val targetEffects = if (retries == 0) desiredVideoEffects() else emptyList()
+            if (retries > 0) {
+                val failedEffects = mountedEffectNames()
+                if (failedEffects.isNotEmpty()) failedEffectSignatures.add(failedEffects)
+            }
+            if (swapVideoPlayer(targetEffects, deferPrepare = false, resetRetries = false)) {
+                for (lane in lanes.values) lane.seekToTimeline(_playheadMs.value)
+                scheduleTick()
+                return false
+            }
+        }
         if (label == "Video" && error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {
             val failedEffects = mountedEffectNames()
             if (failedEffects.isNotEmpty()) {

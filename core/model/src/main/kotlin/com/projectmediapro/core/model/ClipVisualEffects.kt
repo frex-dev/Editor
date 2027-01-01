@@ -33,6 +33,15 @@ enum class VideoFilterPreset {
     MINT_FRESH,
     AURORA_GLOW,
     MOODY_FOREST,
+    SEPIA,
+    POSTERIZE,
+    NEGATIVE,
+    SOLARIZE,
+    DUOTONE_CYBER,
+    DUOTONE_SUNSET,
+    THERMAL,
+    XRAY,
+    POP_ART,
 }
 
 @Serializable
