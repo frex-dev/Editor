@@ -46,7 +46,7 @@ object PlaybackSanitize {
 
 
     fun frameRate(value: Float): Float =
-        if (value.isFinite()) value.coerceIn(1f, 120f) else 60f
+        if (value.isFinite()) value.coerceIn(1f, 120f) else 30f
 
 
 
