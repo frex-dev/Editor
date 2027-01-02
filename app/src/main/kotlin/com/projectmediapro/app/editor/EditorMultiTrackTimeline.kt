@@ -958,19 +958,30 @@ private fun TimelineWaveformLayer(
         val stickW = 0.85.dp.toPx().coerceAtLeast(1f)
         val stickCount = (size.width / stickPitchPx).toInt().coerceIn(8, 3600)
         val step = size.width / stickCount.toFloat()
-        val lastPeakIdx = (fullPeaks.size - 1).coerceAtLeast(0)
+        val n = fullPeaks.size
+        val lastPeakIdx = (n - 1).coerceAtLeast(0)
         val spanFrac = (endFrac - startFrac).coerceAtLeast(0.0001f)
+        fun samplePeak(stickIdx: Int): Float {
+            val f0 = (startFrac + (stickIdx.toFloat() / stickCount.toFloat()) * spanFrac) * n
+            val f1 = (startFrac + ((stickIdx + 1).toFloat() / stickCount.toFloat()) * spanFrac) * n
+            val i0 = f0.toInt().coerceIn(0, lastPeakIdx)
+            val i1 = f1.toInt().coerceIn(i0, lastPeakIdx)
+            if (i1 > i0) {
+                var peak = 0f
+                for (j in i0..i1) {
+                    val v = fullPeaks[j]
+                    if (v > peak) peak = v
+                }
+                return peak.coerceIn(0f, 1f)
+            }
+            return fullPeaks[i0].coerceIn(0f, 1f)
+        }
         if (bottomAligned) {
             val bottomY = size.height - 0.8.dp.toPx()
             val maxH = (size.height - 1.6.dp.toPx()).coerceAtLeast(2.dp.toPx())
             for (i in 0 until stickCount) {
-                val u = (i + 0.5f) / stickCount.toFloat()
-                val fIdx = (startFrac + u * spanFrac) * lastPeakIdx
-                val i0 = fIdx.toInt().coerceIn(0, lastPeakIdx)
-                val i1 = (i0 + 1).coerceIn(0, lastPeakIdx)
-                val frac = (fIdx - i0).coerceIn(0f, 1f)
-                val amp = (fullPeaks[i0] * (1f - frac) + fullPeaks[i1] * frac).coerceIn(0f, 1f)
-                val stickH = (amp * maxH).coerceAtLeast(1.2.dp.toPx())
+                val amp = samplePeak(i)
+                val stickH = (amp * maxH).coerceAtLeast(1.0.dp.toPx())
                 val x = i * step + step * 0.5f
                 drawLine(
                     color = drawColor,
@@ -983,13 +994,8 @@ private fun TimelineWaveformLayer(
         } else {
             val maxHalfH = (size.height * 0.40f).coerceAtLeast(1.5.dp.toPx())
             for (i in 0 until stickCount) {
-                val u = (i + 0.5f) / stickCount.toFloat()
-                val fIdx = (startFrac + u * spanFrac) * lastPeakIdx
-                val i0 = fIdx.toInt().coerceIn(0, lastPeakIdx)
-                val i1 = (i0 + 1).coerceIn(0, lastPeakIdx)
-                val frac = (fIdx - i0).coerceIn(0f, 1f)
-                val amp = (fullPeaks[i0] * (1f - frac) + fullPeaks[i1] * frac).coerceIn(0f, 1f)
-                val halfH = (amp * maxHalfH).coerceAtLeast(1.0.dp.toPx())
+                val amp = samplePeak(i)
+                val halfH = (amp * maxHalfH).coerceAtLeast(0.9.dp.toPx())
                 val x = i * step + step * 0.5f
                 drawLine(
                     color = drawColor,

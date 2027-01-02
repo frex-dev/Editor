@@ -123,8 +123,8 @@ object TimelineMediaCaches {
     private const val THUMB_HEIGHT_PX = 144
     private const val MAX_THUMB_CACHE_ENTRIES = 160
     private const val MAX_WAVEFORM_CACHE_ENTRIES = 64
-    private const val WAVEFORM_BUCKETS = 96
-    private const val MAX_DECODE_BUFFERS = 900
+    private const val WAVEFORM_BUCKETS = 1024
+    private const val MAX_DECODE_BUFFERS = 12_000
 
     private val decodeSemaphore = Semaphore(permits = 2)
 
@@ -376,8 +376,8 @@ object TimelineMediaCaches {
             var channels = 1
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
 
-            // For long files, seek-sample across buckets instead of decoding every frame.
-            val useSeekSampling = durationUs > 15_000_000L
+            // Decode sequentially up to 2 minutes for exact per-frame peaks; only seek-sample very long files.
+            val useSeekSampling = durationUs > 120_000_000L
 
             while (!outputDone && decodeIterations < MAX_DECODE_BUFFERS) {
                 decodeIterations++
@@ -396,12 +396,18 @@ object TimelineMediaCaches {
                                 if (useSeekSampling && ptsUs >= nextSeekUs) {
                                     nextSeekUs = ptsUs + stepUs
                                     if (nextSeekUs < durationUs) {
-                                        extractor.seekTo(nextSeekUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                                        extractor.seekTo(nextSeekUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
+                                        val landedUs = extractor.sampleTime
+                                        if (landedUs <= ptsUs) {
+                                            if (!extractor.advance()) inputDone = true
+                                        }
                                     } else {
                                         inputDone = true
                                     }
                                 } else {
-                                    extractor.advance()
+                                    if (!extractor.advance()) {
+                                        // Next iteration will queue EOS when readSampleData returns < 0
+                                    }
                                 }
                             }
                         }
@@ -468,13 +474,13 @@ object TimelineMediaCaches {
                 }
             }
 
-            // Fill sparse seek-sampled gaps linearly so waveform bars look continuous.
             val maxPeak = buckets.maxOrNull() ?: 0f
             if (maxPeak <= 0.001f) return FloatArray(0)
+            // Only bridge tiny 1–2 bucket jitter gaps; never draw long straight ramps across silence.
             var lastNonZero = -1
             for (i in buckets.indices) {
                 if (buckets[i] > 0.001f) {
-                    if (lastNonZero >= 0 && i - lastNonZero > 1) {
+                    if (lastNonZero >= 0 && (i - lastNonZero) in 2..3) {
                         val a = buckets[lastNonZero]
                         val b = buckets[i]
                         for (k in (lastNonZero + 1) until i) {
@@ -485,10 +491,10 @@ object TimelineMediaCaches {
                     lastNonZero = i
                 }
             }
-            // Normalize gently to make quiet speech/voiceovers visually readable.
-            val norm = maxPeak.coerceAtLeast(0.15f)
+            // Normalize against file peak without flattening quiet passages into uniform bars.
+            val norm = maxPeak.coerceAtLeast(0.05f)
             for (i in buckets.indices) {
-                buckets[i] = (buckets[i] / norm).coerceIn(0.06f, 1f)
+                buckets[i] = (buckets[i] / norm).coerceIn(0f, 1f)
             }
             return buckets
         } catch (cancelled: CancellationException) {

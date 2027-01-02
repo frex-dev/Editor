@@ -130,9 +130,10 @@ class StudioPlaybackEngine(
                 .setBufferDurationsMs(
                     memoryBudget.videoBufferMinMs,
                     memoryBudget.videoBufferMaxMs,
-                    500,
-                    1_000,
+                    100,
+                    200,
                 )
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build(),
         ).build()
         built.playWhenReady = false
@@ -925,9 +926,10 @@ class StudioPlaybackEngine(
                 .setBufferDurationsMs(
                     memoryBudget.videoBufferMinMs,
                     memoryBudget.videoBufferMaxMs,
-                    500,
-                    1_000,
+                    100,
+                    200,
                 )
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build(),
         ).build().apply {
             playWhenReady = false
@@ -1162,26 +1164,24 @@ class StudioPlaybackEngine(
 
 
     private fun rebuildVideoItems(initialTimelineMs: Long = _playheadMs.value) {
-        val items = ArrayList<MediaItem>(clock.playableCount)
-        for (entry in clock.entries) {
-            if (entry.playerIndex == null) continue
-            val segment = entry.segment
-            val uri = mediaReferenceUri(segment.path)
-            val item = if (segment.isStillImage) {
+        val items = ArrayList<MediaItem>(clock.playerItems.size)
+        for (pItem in clock.playerItems) {
+            val uri = mediaReferenceUri(pItem.path)
+            val item = if (pItem.isStillImage) {
                 MediaItem.Builder().setUri(uri)
-                    .setImageDurationMs(segment.stillDurationMs.coerceAtLeast(1L))
+                    .setImageDurationMs(pItem.stillDurationMs.coerceAtLeast(1L))
                     .build()
             } else {
-                val safeStart = segment.trimStartMs.coerceAtLeast(0L)
+                val safeStart = pItem.trimStartMs.coerceAtLeast(0L)
                 val hasStartTrim = safeStart > 0L
-                val hasEndTrim = segment.trimEndMs > safeStart &&
-                    (segment.sourceDurationMs <= 0L || segment.trimEndMs < segment.sourceDurationMs)
+                val hasEndTrim = pItem.trimEndMs > safeStart &&
+                    (pItem.sourceDurationMs <= 0L || pItem.trimEndMs < pItem.sourceDurationMs)
                 val builder = MediaItem.Builder().setUri(uri)
                 if (hasStartTrim || hasEndTrim) {
                     val clipBuilder = MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(safeStart)
                     if (hasEndTrim) {
-                        clipBuilder.setEndPositionMs(segment.trimEndMs)
+                        clipBuilder.setEndPositionMs(pItem.trimEndMs)
                     }
                     builder.setClippingConfiguration(clipBuilder.build())
                 }

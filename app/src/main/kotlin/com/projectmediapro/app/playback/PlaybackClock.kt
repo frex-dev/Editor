@@ -3,6 +3,7 @@ package com.projectmediapro.app.playback
 
 import com.projectmediapro.core.model.SpeedRampEvaluator
 import com.projectmediapro.core.model.SpeedRampPreset
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 
@@ -11,6 +12,11 @@ import kotlin.math.roundToLong
  * Timeline domain honors per-segment speed + ramps; player domain is source-media milliseconds
  * relative to each item's clip start. Missing segments keep their timeline extent but have no
  * player index, so seeks through a gap clamp to the nearest playable boundary.
+ *
+ * Contiguous split segments of the same non-still, non-reversed video file are coalesced into a
+ * single continuous [PlayerItem] so crossing a `+` split junction in preview never flushes the
+ * hardware decoder or re-seeks to a keyframe, while per-segment speed, grade, Pan & Zoom, masks,
+ * and DSP still switch on the exact boundary millisecond.
  */
 class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
 
@@ -21,10 +27,23 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
         val timelineStartMs: Long,
         val timelineDurationMs: Long,
         val playerIndex: Int?,
+        val playerOffsetInItemMs: Long = 0L,
     ) {
         val timelineEndMs: Long
             get() = PlaybackSanitize.saturatingAdd(timelineStartMs, timelineDurationMs)
     }
+
+
+    /** One MediaItem fed to ExoPlayer (may span 1 or more contiguous split [Entry] segments). */
+    data class PlayerItem(
+        val playerIndex: Int,
+        val path: String,
+        val trimStartMs: Long,
+        val trimEndMs: Long,
+        val sourceDurationMs: Long,
+        val isStillImage: Boolean,
+        val stillDurationMs: Long,
+    )
 
 
     data class VideoSeekTarget(
@@ -35,28 +54,76 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
 
 
     val entries: List<Entry>
+    val playerItems: List<PlayerItem>
     val playableCount: Int
     val totalTimelineMs: Long
 
 
-    private val byPlayerIndex: Map<Int, Entry>
+    private val entriesByPlayerIndex: Map<Int, List<Entry>>
 
 
     init {
         val built = ArrayList<Entry>(segments.size)
+        val builtItems = ArrayList<PlayerItem>(segments.size)
         var cursor = 0L
-        var playerIdx = 0
+        var activeRunStartMs = 0L
+        var lastPlayableSeg: PlaybackVideoSegment? = null
+        var lastPlayableItemIdx = -1
+
         for (i in segments.indices) {
             val segment = segments[i]
             val duration = segment.timelineDurationMs
-            val pIdx = if (segment.isPlayable) playerIdx++ else null
-            built.add(Entry(i, segment, cursor, duration, pIdx))
+            if (!segment.isPlayable) {
+                built.add(Entry(i, segment, cursor, duration, playerIndex = null, playerOffsetInItemMs = 0L))
+                lastPlayableSeg = null
+                lastPlayableItemIdx = -1
+            } else {
+                val prev = lastPlayableSeg
+                val canCoalesce = prev != null &&
+                    lastPlayableItemIdx >= 0 &&
+                    !prev.isStillImage &&
+                    !segment.isStillImage &&
+                    !prev.isReversed &&
+                    !segment.isReversed &&
+                    prev.path == segment.path &&
+                    segment.trimStartMs >= prev.trimEndMs - CONTIGUOUS_SPLIT_TOLERANCE_MS &&
+                    abs(segment.trimStartMs - prev.trimEndMs) <= CONTIGUOUS_SPLIT_TOLERANCE_MS
+
+                if (canCoalesce) {
+                    val offsetInItem = (segment.trimStartMs - activeRunStartMs).coerceAtLeast(0L)
+                    built.add(Entry(i, segment, cursor, duration, playerIndex = lastPlayableItemIdx, playerOffsetInItemMs = offsetInItem))
+                    val existing = builtItems[lastPlayableItemIdx]
+                    builtItems[lastPlayableItemIdx] = existing.copy(
+                        trimEndMs = maxOf(existing.trimEndMs, segment.trimEndMs),
+                        sourceDurationMs = maxOf(existing.sourceDurationMs, segment.sourceDurationMs),
+                    )
+                    lastPlayableSeg = segment
+                } else {
+                    val pIdx = builtItems.size
+                    activeRunStartMs = segment.trimStartMs.coerceAtLeast(0L)
+                    built.add(Entry(i, segment, cursor, duration, playerIndex = pIdx, playerOffsetInItemMs = 0L))
+                    builtItems.add(
+                        PlayerItem(
+                            playerIndex = pIdx,
+                            path = segment.path,
+                            trimStartMs = activeRunStartMs,
+                            trimEndMs = segment.trimEndMs,
+                            sourceDurationMs = segment.sourceDurationMs,
+                            isStillImage = segment.isStillImage,
+                            stillDurationMs = segment.stillDurationMs,
+                        ),
+                    )
+                    lastPlayableSeg = segment
+                    lastPlayableItemIdx = pIdx
+                }
+            }
             cursor = PlaybackSanitize.saturatingAdd(cursor, duration)
         }
         entries = built
-        playableCount = playerIdx
+        playerItems = builtItems
+        playableCount = builtItems.size
         totalTimelineMs = cursor
-        byPlayerIndex = built.filter { it.playerIndex != null }.associateBy { requireNotNull(it.playerIndex) }
+        entriesByPlayerIndex = built.filter { it.playerIndex != null }.groupBy { requireNotNull(it.playerIndex) }
     }
 
 
@@ -71,8 +138,6 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
     }
 
 
-
-
     fun timelineToSource(timelineMs: Long): VideoSeekTarget? {
         val active = activeAt(timelineMs) ?: return null
         val target = timelineMs.coerceIn(0L, totalTimelineMs)
@@ -85,14 +150,30 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
         }
         val posInClip = (target - resolved.timelineStartMs).coerceIn(0L, resolved.timelineDurationMs)
         val playerIndex = requireNotNull(resolved.playerIndex)
-        return VideoSeekTarget(playerIndex, toSourcePosition(resolved, posInClip), resolved)
+        val itemPos = PlaybackSanitize.saturatingAdd(resolved.playerOffsetInItemMs, toSourcePosition(resolved, posInClip))
+        return VideoSeekTarget(playerIndex, itemPos, resolved)
     }
 
 
     fun playerToTimeline(playerIndex: Int, sourcePositionMs: Long): Long {
-        val entry = byPlayerIndex[playerIndex] ?: return 0L
-        val posInClip = fromSourcePosition(entry, sourcePositionMs.coerceAtLeast(0L))
-        return PlaybackSanitize.saturatingAdd(entry.timelineStartMs, posInClip)
+        val group = entriesByPlayerIndex[playerIndex] ?: return 0L
+        val rawPos = sourcePositionMs.coerceAtLeast(0L)
+        if (group.size == 1) {
+            val entry = group[0]
+            val posInClip = fromSourcePosition(entry, rawPos)
+            return PlaybackSanitize.saturatingAdd(entry.timelineStartMs, posInClip)
+        }
+        var chosen = group.last()
+        for (entry in group) {
+            val endInItem = PlaybackSanitize.saturatingAdd(entry.playerOffsetInItemMs, entry.segment.sourceSpanMs)
+            if (rawPos < endInItem) {
+                chosen = entry
+                break
+            }
+        }
+        val localSourcePos = (rawPos - chosen.playerOffsetInItemMs).coerceIn(0L, chosen.segment.sourceSpanMs)
+        val posInClip = fromSourcePosition(chosen, localSourcePos)
+        return PlaybackSanitize.saturatingAdd(chosen.timelineStartMs, posInClip)
     }
 
 
@@ -143,6 +224,8 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
 
 
     companion object {
+        private const val CONTIGUOUS_SPLIT_TOLERANCE_MS: Long = 25L
+
         fun frameStepMs(frameRate: Float, frames: Int): Long {
             val perFrame = 1_000f / PlaybackSanitize.frameRate(frameRate)
             return (perFrame * frames).roundToLong()
