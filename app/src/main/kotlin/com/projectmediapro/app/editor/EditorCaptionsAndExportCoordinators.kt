@@ -906,6 +906,11 @@ class EditorExportCoordinator(
             }
             throw cancelled
         } catch (failure: VideoExportException) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                "Export",
+                "Export failed (${failure.reason}): ${failure.message.orEmpty()}",
+                failure,
+            )
             if (activeExportRunId.get() == runId) {
                 val detail = failure.message?.trim()?.takeIf { it.isNotEmpty() }
                 val diagLog = failure.diagnosticLog
@@ -921,6 +926,11 @@ class EditorExportCoordinator(
                 }
             }
         } catch (ignored: Exception) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                "Export",
+                "Unexpected export failure: ${ignored.message.orEmpty()}",
+                ignored,
+            )
             if (activeExportRunId.get() == runId) {
                 val mappedError = if (isNoSpaceError(ignored)) {
                     EditorError.EXPORT_NO_SPACE
@@ -1149,9 +1159,19 @@ class EditorExportCoordinator(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: VideoExportException) {
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                        "BatchExport",
+                        "Batch clip '${range.label}' failed (${failure.reason}): ${failure.message.orEmpty()}",
+                        failure,
+                    )
                     failedLabels.add(range.label)
                     lastError = mapExportError(failure.reason)
                 } catch (ignored: Exception) {
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                        "BatchExport",
+                        "Batch clip '${range.label}' unexpected failure: ${ignored.message.orEmpty()}",
+                        ignored,
+                    )
                     failedLabels.add(range.label)
                     lastError = if (isNoSpaceError(ignored)) EditorError.EXPORT_NO_SPACE else EditorError.EXPORT_SAVE_FAILED
                 } finally {
@@ -1189,6 +1209,11 @@ class EditorExportCoordinator(
             }
             throw cancelled
         } catch (failure: Exception) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                "BatchExport",
+                "Batch export aborted: ${failure.message.orEmpty()}",
+                failure,
+            )
             if (activeExportRunId.get() == runId) {
                 store.updateLoaded {
                     it.copy(

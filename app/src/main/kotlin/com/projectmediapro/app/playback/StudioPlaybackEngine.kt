@@ -206,12 +206,25 @@ class StudioPlaybackEngine(
         }
 
 
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (released || owner !== _videoPlayer.value) return
+            pausedRedrawInFlight = false
+            lastProgressItemIndex = owner.currentMediaItemIndex
+            lastProgressPosMs = owner.currentPosition.coerceAtLeast(0L)
+            lastProgressWallMs = nowMs()
+            readyStallRecoveryCount = 0
+            scheduleTick()
+        }
+
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo,
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
             if (released || owner !== _videoPlayer.value) return
+            lastProgressItemIndex = owner.currentMediaItemIndex
+            lastProgressPosMs = owner.currentPosition.coerceAtLeast(0L)
+            lastProgressWallMs = nowMs()
             scheduleTick()
         }
     }
@@ -514,6 +527,10 @@ class StudioPlaybackEngine(
     private var lastScrubVideoSeekAtMs: Long = 0L
     private var bufferingStallStartMs: Long = 0L
     private var bufferingRecoveryCount: Int = 0
+    private var lastProgressItemIndex: Int = -1
+    private var lastProgressPosMs: Long = -1L
+    private var lastProgressWallMs: Long = 0L
+    private var readyStallRecoveryCount: Int = 0
     private var lifecycleObserver: LifecycleEventObserver? = null
     private var observedLifecycle: Lifecycle? = null
 
@@ -779,9 +796,19 @@ class StudioPlaybackEngine(
         } else if (atEnd) {
             seekInternal(0L, isScrubbing = false)
         }
+        handler.removeCallbacks(deferredPausedRedrawRunnable)
+        pausedRedrawPending = false
+        pausedRedrawInFlight = false
+        if (master === videoPlayer && videoPlayer.playbackState == Player.STATE_READY) {
+            pendingSeekTargetMs = null
+        }
         videoPlayer.setSeekParameters(SeekParameters.EXACT)
         bufferingStallStartMs = 0L
         bufferingRecoveryCount = 0
+        lastProgressItemIndex = -1
+        lastProgressPosMs = -1L
+        lastProgressWallMs = 0L
+        readyStallRecoveryCount = 0
         setTransport(true)
         scheduleTick()
     }
@@ -1045,6 +1072,10 @@ class StudioPlaybackEngine(
         if (!playing) {
             bufferingStallStartMs = 0L
             bufferingRecoveryCount = 0
+            lastProgressItemIndex = -1
+            lastProgressPosMs = -1L
+            lastProgressWallMs = 0L
+            readyStallRecoveryCount = 0
             pipPool.pauseAll()
         }
         var master = masterPlayer() ?: return
@@ -1061,8 +1092,12 @@ class StudioPlaybackEngine(
         }
         val masterReady = master.playbackState == Player.STATE_READY
         val slavesPlaying = playing && masterReady
+        val playheadNow = _playheadMs.value
         for (lane in lanes.values) {
             if (lane.isEnabled && lane.player !== master) {
+                if (slavesPlaying && abs(lane.currentTimelineMs() - playheadNow) > 80L) {
+                    lane.seekToTimeline(playheadNow)
+                }
                 lane.player.playWhenReady = slavesPlaying
             }
         }
@@ -1442,6 +1477,7 @@ class StudioPlaybackEngine(
             if (failure is kotlinx.coroutines.CancellationException) throw failure
             if (failure !is Exception && failure !is LinkageError) throw failure
             val msg = failure.message?.trim()?.takeIf { it.isNotEmpty() } ?: failure.javaClass.simpleName
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError("Playback-EffectSetup", msg, failure)
             _diagnostic.value = PlaybackDiagnostic(
                 id = ++diagnosticCounter,
                 message = "Video player effect setup failed ($msg)",
@@ -1528,6 +1564,10 @@ class StudioPlaybackEngine(
                     bufferingRecoveryCount += 1
                     bufferingStallStartMs = now
                     val resumeAt = _playheadMs.value
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logWarn(
+                        "Playback-Video",
+                        "Buffering stall recovery #$bufferingRecoveryCount at ${resumeAt}ms",
+                    )
                     videoPlayer.stop()
                     seekVideoBeforePrepare(resumeAt)
                     videoPlayer.prepare()
@@ -1536,6 +1576,10 @@ class StudioPlaybackEngine(
                     _isPlaying.value = transportPlaying
                     scheduleTick()
                 } else {
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                        "Playback-Video",
+                        "Video decoder stalled while buffering at ${_playheadMs.value}ms after $MAX_BUFFERING_RECOVERIES retries",
+                    )
                     resumeAfterTransientLoss = false
                     setTransport(false)
                     focus.abandon()
@@ -1549,6 +1593,62 @@ class StudioPlaybackEngine(
         } else if (master == null || master.playbackState != Player.STATE_BUFFERING) {
             bufferingStallStartMs = 0L
             bufferingRecoveryCount = 0
+        }
+        // STATE_READY progress-stall watchdog: recovers Media3 1.4.1 VideoSink freezes when crossing
+        // clip junctions (+) or resuming playback after paused edits.
+        if (transportPlaying &&
+            master === videoPlayer &&
+            master.playbackState == Player.STATE_READY &&
+            master.playWhenReady &&
+            pendingSeekTargetMs == null &&
+            _playheadMs.value < (clock.totalTimelineMs - END_REWIND_THRESHOLD_MS).coerceAtLeast(0L)
+        ) {
+            val now = nowMs()
+            val curItemIdx = videoPlayer.currentMediaItemIndex
+            val curPosMs = videoPlayer.currentPosition.coerceAtLeast(0L)
+            if (curItemIdx != lastProgressItemIndex || curPosMs != lastProgressPosMs) {
+                lastProgressItemIndex = curItemIdx
+                lastProgressPosMs = curPosMs
+                lastProgressWallMs = now
+                readyStallRecoveryCount = 0
+            } else if (lastProgressWallMs > 0L && (now - lastProgressWallMs) >= READY_STALL_TIMEOUT_MS) {
+                if (readyStallRecoveryCount < MAX_READY_STALL_RECOVERIES) {
+                    readyStallRecoveryCount += 1
+                    lastProgressWallMs = now
+                    val curEntry = clock.activeAt(_playheadMs.value)
+                    val nearClipEnd = curEntry != null &&
+                        (curEntry.timelineEndMs - _playheadMs.value) <= JUNCTION_SNAP_WINDOW_MS
+                    val nextItemIdx = curItemIdx + 1
+                    if (nearClipEnd && nextItemIdx in 0 until videoPlayer.mediaItemCount) {
+                        val nextTimelineMs = clock.playerToTimeline(nextItemIdx, 0L)
+                        com.projectmediapro.app.diagnostics.FloraAppLogger.logWarn(
+                            "Playback-Video",
+                            "Recovered clip junction stall at ${_playheadMs.value}ms -> item $nextItemIdx (${nextTimelineMs}ms)",
+                        )
+                        videoPlayer.seekTo(nextItemIdx, 0L)
+                        videoPlayer.playWhenReady = true
+                        for (lane in lanes.values) lane.seekToTimeline(nextTimelineMs)
+                        _playheadMs.value = nextTimelineMs
+                        lastProgressItemIndex = nextItemIdx
+                        lastProgressPosMs = 0L
+                        scheduleTick()
+                    } else {
+                        val resumeAt = _playheadMs.value
+                        com.projectmediapro.app.diagnostics.FloraAppLogger.logWarn(
+                            "Playback-Video",
+                            "Recovered READY frame stall #$readyStallRecoveryCount at ${resumeAt}ms via player swap",
+                        )
+                        if (swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = false)) {
+                            for (lane in lanes.values) lane.seekToTimeline(resumeAt)
+                            scheduleTick()
+                        }
+                    }
+                }
+            }
+        } else {
+            lastProgressItemIndex = -1
+            lastProgressPosMs = -1L
+            lastProgressWallMs = 0L
         }
         val masterReady = master != null && master.playbackState == Player.STATE_READY
         val t = when {
@@ -1882,6 +1982,9 @@ class StudioPlaybackEngine(
         const val END_REWIND_THRESHOLD_MS: Long = 50L
         const val BUFFERING_STALL_TIMEOUT_MS: Long = 1_800L
         const val MAX_BUFFERING_RECOVERIES: Int = 2
+        const val READY_STALL_TIMEOUT_MS: Long = 650L
+        const val MAX_READY_STALL_RECOVERIES: Int = 3
+        const val JUNCTION_SNAP_WINDOW_MS: Long = 280L
         const val VIDEO_RETRY_COOLDOWN_MS: Long = 5_000L
     }
 }

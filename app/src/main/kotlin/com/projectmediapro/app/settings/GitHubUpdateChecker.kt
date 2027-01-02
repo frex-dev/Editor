@@ -272,6 +272,7 @@ class GitHubUpdateChecker(
             }
             return targetFile
         } catch (err: Exception) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError("UpdateDownload", "APK download failed: ${err.message.orEmpty()}", err)
             runCatching { partFile.delete() }
             throw err
         } finally {

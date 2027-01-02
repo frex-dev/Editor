@@ -108,6 +108,7 @@ object FloraUpdateInstaller {
             // PackageInstaller has already streamed the APK into its own session; remove cached APK now.
             runCatching { File(appContext.cacheDir, "flora_updates").deleteRecursively() }
         } catch (err: Exception) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError("UpdateInstall", "Failed to start APK installer session", err)
             runCatching { session?.abandon() }
             runCatching { installer.abandonSession(sessionId) }
             _status.value = FloraInstallStatus.Error(err.message ?: "Could not start APK installer.")
@@ -151,6 +152,10 @@ class FloraUpdateInstallReceiver : BroadcastReceiver() {
                 FloraUpdateInstaller.publishStatus(FloraInstallStatus.Error("Update installation was cancelled."))
             }
             PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                com.projectmediapro.app.diagnostics.FloraAppLogger.logError(
+                    "UpdateInstall",
+                    "PackageInstaller STATUS_FAILURE_CONFLICT (signature mismatch)",
+                )
                 FloraUpdateInstaller.publishStatus(
                     FloraInstallStatus.Error(
                         "Package signature mismatch. Ensure CI caches the same signing keystore between builds.",

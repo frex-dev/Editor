@@ -962,20 +962,28 @@ private fun TimelineWaveformLayer(
         val spanFrac = (endFrac - startFrac).coerceAtLeast(0.0001f)
         if (bottomAligned) {
             val bottomY = size.height - 0.8.dp.toPx()
-            val maxH = (size.height - 1.6.dp.toPx()).coerceAtLeast(2.dp.toPx())
+            val maxH = (size.height - 1.2.dp.toPx()).coerceAtLeast(2.dp.toPx())
+            val startIdx = (startFrac * lastPeakIdx).toInt().coerceIn(0, lastPeakIdx)
+            val endIdx = (endFrac * lastPeakIdx).toInt().coerceIn(startIdx, lastPeakIdx)
+            var windowMax = 0f
+            for (k in startIdx..endIdx) {
+                if (fullPeaks[k] > windowMax) windowMax = fullPeaks[k]
+            }
+            val windowNorm = windowMax.coerceAtLeast(0.15f)
             for (i in 0 until stickCount) {
                 val u = (i + 0.5f) / stickCount.toFloat()
                 val fIdx = (startFrac + u * spanFrac) * lastPeakIdx
                 val i0 = fIdx.toInt().coerceIn(0, lastPeakIdx)
                 val i1 = (i0 + 1).coerceIn(0, lastPeakIdx)
                 val frac = (fIdx - i0).coerceIn(0f, 1f)
-                val amp = (fullPeaks[i0] * (1f - frac) + fullPeaks[i1] * frac).coerceIn(0f, 1f)
+                val rawAmp = (fullPeaks[i0] * (1f - frac) + fullPeaks[i1] * frac)
+                val amp = (rawAmp / windowNorm).coerceIn(0f, 1f)
                 val stickH = (amp * maxH).coerceAtLeast(1.2.dp.toPx())
                 val x = i * step + step * 0.5f
                 drawLine(
                     color = drawColor,
                     start = Offset(x, bottomY),
-                    end = Offset(x, (bottomY - stickH).coerceAtLeast(0.8.dp.toPx())),
+                    end = Offset(x, (bottomY - stickH).coerceAtLeast(0.4.dp.toPx())),
                     strokeWidth = stickW,
                     cap = StrokeCap.Round,
                 )
@@ -1334,8 +1342,8 @@ private fun TimelineTrackRow(
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .height(14.dp)
-                                            .padding(horizontal = 2.dp, vertical = 1.dp)
+                                            .fillMaxHeight(0.60f)
+                                            .padding(horizontal = 2.dp)
                                     } else {
                                         Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
                                     },

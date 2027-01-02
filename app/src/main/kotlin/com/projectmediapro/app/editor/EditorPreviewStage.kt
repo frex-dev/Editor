@@ -330,6 +330,11 @@ fun EditorPreviewStage(
                         livePanZoomOverride = null
                     }
                 }
+                LaunchedEffect(isPlaying) {
+                    if (isPlaying) {
+                        livePanZoomOverride = null
+                    }
+                }
                 LaunchedEffect(project, panZoomEditClipId) {
                     val ov = livePanZoomOverride
                     if (ov != null) {
@@ -438,6 +443,7 @@ fun EditorPreviewStage(
                 MainVideoTransformLayer(
                     project = project,
                     playheadFlow = playheadFlow,
+                    isPlaying = isPlaying,
                     bypassedPreviewEffects = bypassedPreviewEffects,
                     livePanZoomOverride = livePanZoomOverride,
                     panZoomEditClipId = panZoomEditClipId,
@@ -459,6 +465,7 @@ fun EditorPreviewStage(
                     clipFilePaths = loaded.clipFilePaths,
                     engine = engine,
                     playheadFlow = playheadFlow,
+                    isPlaying = isPlaying,
                     canvasColor = canvasColor,
                     stageWidthPx = stageWidthPx,
                     stageHeightPx = stageHeightPx,
@@ -525,7 +532,7 @@ fun EditorPreviewStage(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        panZoomClip != null -> {
+                        panZoomClip != null && !isPlaying -> {
                             PanZoomPreviewGestureOverlay(
                                 clip = panZoomClip,
                                 liveConfig = livePanZoomOverride?.takeIf { it.first == panZoomClip.id }?.second,
@@ -1420,6 +1427,7 @@ private fun PreviewDynamicLayers(
 private fun MainVideoTransformLayer(
     project: Project,
     playheadFlow: StateFlow<Long>,
+    isPlaying: Boolean = false,
     bypassedPreviewEffects: List<String> = emptyList(),
     livePanZoomOverride: Pair<String, PanZoomConfig>? = null,
     panZoomEditClipId: String? = null,
@@ -1446,7 +1454,7 @@ private fun MainVideoTransformLayer(
     } else {
         activeClip?.panZoom
     }
-    val pzEvalProgress = if (panZoomEditClipId != null && panZoomEditClipId == activeClip?.id) {
+    val pzEvalProgress = if (!isPlaying && panZoomEditClipId != null && panZoomEditClipId == activeClip?.id) {
         if (panZoomEditingEnd) 1f else 0f
     } else {
         clipProgress
@@ -1705,6 +1713,7 @@ private fun MainStillImageLayer(
     clipFilePaths: Map<String, String>,
     engine: StudioPlaybackEngine,
     playheadFlow: StateFlow<Long>,
+    isPlaying: Boolean = false,
     canvasColor: Color,
     stageWidthPx: Float,
     stageHeightPx: Float,
@@ -1735,7 +1744,7 @@ private fun MainStillImageLayer(
     } else {
         activeClip.panZoom
     }
-    val stillPzProgress = if (panZoomEditClipId != null && panZoomEditClipId == activeClip.id) {
+    val stillPzProgress = if (!isPlaying && panZoomEditClipId != null && panZoomEditClipId == activeClip.id) {
         if (panZoomEditingEnd) 1f else 0f
     } else {
         stillProgress
