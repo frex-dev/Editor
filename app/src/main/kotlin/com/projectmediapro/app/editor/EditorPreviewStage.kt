@@ -200,6 +200,7 @@ fun EditorPreviewStage(
     // effects set changes (Media3 1.4.1 cannot change effects on an already-prepared player).
     // Collecting the flow recomposes the stage so the preview TextureView rebinds to the fresh
     // player and the first frame renders again instead of a dead black surface.
+    val stageContext = androidx.compose.ui.platform.LocalContext.current
     val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
     val videoSize = activeVideoPlayer.videoSize
     val firstMainClipAspect = remember(project.tracks, loaded.clipFilePaths) {
@@ -1045,7 +1046,7 @@ private fun PreviewDynamicLayers(
                     val scaleFactor = stageWidthPx / 360f
                     val textSizePx = ((style?.fontSizeSp ?: 20f).coerceIn(12f, 64f)) * scaleFactor
                     val fontSp = with(density) { textSizePx.toSp() }
-                    val isBold = style?.isBold != false
+                    val isBold = style?.isBold == true
                     val isItalic = style?.isItalic == true
                     val fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal
                     val fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal
@@ -1097,7 +1098,7 @@ private fun PreviewDynamicLayers(
                         TextAlignment.CENTER -> TextAlign.Center
                         TextAlignment.RIGHT -> TextAlign.End
                     }
-                    val shadow = if (style?.hasShadow != false) {
+                    val shadow = if (style?.hasShadow == true) {
                         val sColor = if (style != null) Color(style.shadowColorArgb.toInt()) else Color(TextOverlayStyle.COLOR_SHADOW_TRANSLUCENT.toInt())
                         val sx = (style?.shadowOffsetX ?: TextOverlayStyle.DEFAULT_SHADOW_OFFSET) * scaleFactor
                         val sy = (style?.shadowOffsetY ?: TextOverlayStyle.DEFAULT_SHADOW_OFFSET) * scaleFactor
@@ -1183,6 +1184,58 @@ private fun PreviewDynamicLayers(
                                         elapsedMs = localOffsetMs,
                                         clipDurationMs = durMs,
                                     )
+                                }
+                            }
+                        } else if (style != null && kotlin.math.abs(style.curveAmount) > 0.01f) {
+                            val txt = textClip.textContent.orEmpty()
+                            val curveAmt = style.curveAmount.coerceIn(-1f, 1f)
+                            val curveHeightDp = with(density) { (textSizePx * (1.8f + kotlin.math.abs(curveAmt) * 2.2f)).toDp() }
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(curveHeightDp),
+                            ) {
+                                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    textSize = textSizePx
+                                    typeface = resolvedAndroidTypeface
+                                    textAlign = android.graphics.Paint.Align.CENTER
+                                    letterSpacing = style.letterSpacingEm
+                                }
+                                val w = size.width.coerceAtLeast(16f)
+                                val h = size.height.coerceAtLeast(16f)
+                                val cy = h * 0.5f + textSizePx * 0.35f
+                                val archDy = -curveAmt * (w * 0.28f)
+                                val path = android.graphics.Path().apply {
+                                    moveTo(w * 0.04f, cy)
+                                    quadTo(w * 0.5f, cy + archDy, w * 0.96f, cy)
+                                }
+                                drawIntoCanvas { composeCanvas ->
+                                    val nc = composeCanvas.nativeCanvas
+                                    if (style.strokeWidthFraction > 0.001f) {
+                                        paint.style = android.graphics.Paint.Style.STROKE
+                                        paint.strokeWidth = strokePx
+                                        paint.strokeJoin = android.graphics.Paint.Join.ROUND
+                                        paint.color = style.strokeColorArgb.toInt()
+                                        nc.drawTextOnPath(txt, path, 0f, 0f, paint)
+                                    }
+                                    paint.style = android.graphics.Paint.Style.FILL
+                                    paint.color = style.textColorArgb.toInt()
+                                    if (style.hasShadow) {
+                                        paint.setShadowLayer(
+                                            (style.shadowBlurRadius * scaleFactor).coerceAtLeast(0.5f),
+                                            style.shadowOffsetX * scaleFactor,
+                                            style.shadowOffsetY * scaleFactor,
+                                            style.shadowColorArgb.toInt(),
+                                        )
+                                    } else if (style.outerGlowEnabled) {
+                                        paint.setShadowLayer(
+                                            (style.outerGlowRadius * scaleFactor * 1.4f).coerceAtLeast(1f),
+                                            0f,
+                                            0f,
+                                            style.outerGlowColorArgb.toInt(),
+                                        )
+                                    }
+                                    nc.drawTextOnPath(txt, path, 0f, 0f, paint)
                                 }
                             }
                         } else {

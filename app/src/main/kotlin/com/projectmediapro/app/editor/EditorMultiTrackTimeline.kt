@@ -1057,31 +1057,23 @@ private fun TimelineTrackRow(
                         var resizeDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
                         var activeTrimEdge by remember(clip.id) { mutableStateOf<TimelineTrimEdge?>(null) }
                         var trimDeltaPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                        // Absolute target timestamps held across async ViewModel persistence (zero snap-back & zero double-delta)
+                        var pendingStartMs by remember(clip.id) { mutableStateOf<Long?>(null) }
+                        var pendingDurMs by remember(clip.id) { mutableStateOf<Long?>(null) }
                         var pendingCommitNonce by remember(clip.id) { mutableIntStateOf(0) }
 
-                        // Hold visual delta seamlessly until persisted clip state updates (eliminates snap-back on release)
                         LaunchedEffect(baseStartMs, durMs, trimStartMs, trimEndMs) {
-                            if (pendingCommitNonce > 0) {
-                                isDragging = false
-                                dragDeltaPx = 0f
-                                dragDeltaYPx = 0f
-                                isResizingStill = false
-                                resizeDeltaPx = 0f
-                                activeTrimEdge = null
-                                trimDeltaPx = 0f
+                            if (pendingStartMs != null || pendingDurMs != null) {
+                                pendingStartMs = null
+                                pendingDurMs = null
                                 pendingCommitNonce = 0
                             }
                         }
                         LaunchedEffect(pendingCommitNonce) {
                             if (pendingCommitNonce > 0) {
-                                kotlinx.coroutines.delay(450L)
-                                isDragging = false
-                                dragDeltaPx = 0f
-                                dragDeltaYPx = 0f
-                                isResizingStill = false
-                                resizeDeltaPx = 0f
-                                activeTrimEdge = null
-                                trimDeltaPx = 0f
+                                kotlinx.coroutines.delay(500L)
+                                pendingStartMs = null
+                                pendingDurMs = null
                                 pendingCommitNonce = 0
                             }
                         }
@@ -1137,11 +1129,14 @@ private fun TimelineTrackRow(
                         } else {
                             0L
                         }
-                        val effectiveWidthDp = when {
-                            isResizingStill -> ((previewStillDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
-                            isTrimmingEdge -> ((previewTrimDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
-                            else -> widthDp
+                        val heldDurMs = pendingDurMs
+                        val displayDurMs = when {
+                            isResizingStill -> previewStillDurMs
+                            isTrimmingEdge -> previewTrimDurMs
+                            heldDurMs != null -> heldDurMs
+                            else -> durMs
                         }
+                        val effectiveWidthDp = ((displayDurMs / 1_000f) * dpPerSecond).dp.coerceAtLeast(minClipWidthDp)
                         val maxAllowedStartMs = if (isFreeTimedLane && maxTimedEndMs != null) {
                             (maxTimedEndMs - durMs).coerceAtLeast(0L)
                         } else {
@@ -1152,18 +1147,21 @@ private fun TimelineTrackRow(
                         } else {
                             baseStartMs
                         }
-                        val visualOffsetDp = if (isDragging) {
-                            if (isFreeTimedLane) {
+                        val visualOffsetDp = when {
+                            isDragging -> if (isFreeTimedLane) {
                                 ((previewStartMs / 1_000f) * dpPerSecond).dp
                             } else {
                                 val baseDp = ((baseStartMs / 1_000f) * dpPerSecond).dp
                                 val deltaDp = with(density) { dragDeltaPx.toDp() }
                                 (baseDp + deltaDp).coerceAtLeast(0.dp)
                             }
-                        } else if (activeTrimEdge == TimelineTrimEdge.LEFT) {
-                            (((baseStartMs + previewTrimLeftShiftMs).coerceAtLeast(0L) / 1_000f) * dpPerSecond).dp
-                        } else {
-                            ((baseStartMs / 1_000f) * dpPerSecond).dp
+                            activeTrimEdge == TimelineTrimEdge.LEFT -> {
+                                (((baseStartMs + previewTrimLeftShiftMs).coerceAtLeast(0L) / 1_000f) * dpPerSecond).dp
+                            }
+                            else -> {
+                                val heldStart = pendingStartMs ?: baseStartMs
+                                ((heldStart.coerceAtLeast(0L) / 1_000f) * dpPerSecond).dp
+                            }
                         }
 
                         val clipCorner = RoundedCornerShape(4.dp)
@@ -1247,6 +1245,8 @@ private fun TimelineTrackRow(
                                                 val newStartMs = (latestBaseStartMs + deltaMs).coerceIn(0L, maxStart)
                                                 if (newStartMs != latestBaseStartMs) {
                                                     committedMove = true
+                                                    pendingStartMs = newStartMs
+                                                    pendingDurMs = latestDurMs
                                                     pendingCommitNonce += 1
                                                     latestMoveTimed?.invoke(clip.id, newStartMs, latestDurMs)
                                                 }
@@ -1259,10 +1259,8 @@ private fun TimelineTrackRow(
                                                     latestReorderVideo?.invoke(clip.id, 1)
                                                 }
                                             }
-                                            if (!committedMove) {
-                                                isDragging = false
-                                                dragDeltaPx = 0f
-                                            }
+                                            isDragging = false
+                                            dragDeltaPx = 0f
                                         },
                                         onDragCancel = {
                                             isDragging = false
@@ -1446,13 +1444,17 @@ private fun TimelineTrackRow(
                                                 }
                                                 val deltaMs = (lastDelta / latestPxPerMs).toLong()
                                                 if (deltaMs != 0L && (canTrimVideo || canTrimTimed)) {
-                                                    pendingCommitNonce += 1
                                                     if (canTrimVideo) {
                                                         val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
                                                             clip = latestClip,
                                                             edge = TimelineTrimEdge.LEFT,
                                                             deltaTimelineMs = deltaMs,
                                                         )
+                                                        val speed = latestClip.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                                        val targetDur = ((ne - ns) / speed).roundToLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                                                        pendingStartMs = (latestBaseStartMs + (latestDurMs - targetDur)).coerceAtLeast(0L)
+                                                        pendingDurMs = targetDur
+                                                        pendingCommitNonce += 1
                                                         latestTrimVideo?.invoke(latestClip.id, ns, ne)
                                                     } else if (canTrimTimed) {
                                                         val (ns, nd) = TimelineEdgeTrimMath.computeTimedTrim(
@@ -1462,12 +1464,14 @@ private fun TimelineTrackRow(
                                                             edge = TimelineTrimEdge.LEFT,
                                                             deltaTimelineMs = deltaMs,
                                                         )
+                                                        pendingStartMs = ns
+                                                        pendingDurMs = nd
+                                                        pendingCommitNonce += 1
                                                         latestMoveTimed?.invoke(latestClip.id, ns, nd)
                                                     }
-                                                } else {
-                                                    activeTrimEdge = null
-                                                    trimDeltaPx = 0f
                                                 }
+                                                activeTrimEdge = null
+                                                trimDeltaPx = 0f
                                             }
                                         },
                                     contentAlignment = Alignment.CenterStart,
@@ -1523,13 +1527,16 @@ private fun TimelineTrackRow(
                                                 }
                                                 val deltaMs = (lastDelta / latestPxPerMs).toLong()
                                                 if (deltaMs != 0L && (canTrimVideo || canTrimTimed)) {
-                                                    pendingCommitNonce += 1
                                                     if (canTrimVideo) {
                                                         val (ns, ne) = TimelineEdgeTrimMath.computeVideoTrim(
                                                             clip = latestClip,
                                                             edge = TimelineTrimEdge.RIGHT,
                                                             deltaTimelineMs = deltaMs,
                                                         )
+                                                        val speed = latestClip.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                                        pendingStartMs = latestBaseStartMs
+                                                        pendingDurMs = ((ne - ns) / speed).roundToLong().coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
+                                                        pendingCommitNonce += 1
                                                         latestTrimVideo?.invoke(latestClip.id, ns, ne)
                                                     } else if (canTrimTimed) {
                                                         val (ns, nd) = TimelineEdgeTrimMath.computeTimedTrim(
@@ -1539,12 +1546,14 @@ private fun TimelineTrackRow(
                                                             edge = TimelineTrimEdge.RIGHT,
                                                             deltaTimelineMs = deltaMs,
                                                         )
+                                                        pendingStartMs = ns
+                                                        pendingDurMs = nd
+                                                        pendingCommitNonce += 1
                                                         latestMoveTimed?.invoke(latestClip.id, ns, nd)
                                                     }
-                                                } else {
-                                                    activeTrimEdge = null
-                                                    trimDeltaPx = 0f
                                                 }
+                                                activeTrimEdge = null
+                                                trimDeltaPx = 0f
                                             }
                                         },
                                     contentAlignment = Alignment.CenterEnd,
@@ -1605,12 +1614,13 @@ private fun TimelineTrackRow(
                                                     maxStill,
                                                 )
                                                 if (targetMs != latestDurMs) {
+                                                    pendingStartMs = latestBaseStartMs
+                                                    pendingDurMs = targetMs
                                                     pendingCommitNonce += 1
                                                     latestResizeStill?.invoke(clip.id, targetMs)
-                                                } else {
-                                                    isResizingStill = false
-                                                    resizeDeltaPx = 0f
                                                 }
+                                                isResizingStill = false
+                                                resizeDeltaPx = 0f
                                             }
                                         },
                                     contentAlignment = Alignment.CenterEnd,

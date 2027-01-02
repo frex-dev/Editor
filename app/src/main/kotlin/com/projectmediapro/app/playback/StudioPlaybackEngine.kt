@@ -183,6 +183,13 @@ class StudioPlaybackEngine(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (released || owner !== _videoPlayer.value) return
+            if (playbackState == Player.STATE_READY && pausedRedrawInFlight) {
+                pausedRedrawInFlight = false
+                if (pausedRedrawPending && !_isPlaying.value) {
+                    handler.removeCallbacks(deferredPausedRedrawRunnable)
+                    handler.postDelayed(deferredPausedRedrawRunnable, 16L)
+                }
+            }
             if (playbackState == Player.STATE_READY && pendingSeekTargetMs != null) {
                 val master = masterPlayer()
                 if (master === owner) {
@@ -296,6 +303,8 @@ class StudioPlaybackEngine(
     private var lastPausedGradeRefreshMs: Long = 0L
     private var pausedRedrawToggle: Boolean = false
     private var pausedRedrawPending: Boolean = false
+    private var pausedRedrawInFlight: Boolean = false
+    private var pausedRedrawInFlightSinceMs: Long = 0L
     private val deferredPausedRedrawRunnable = Runnable {
         pausedRedrawPending = false
         if (!released && !_isPlaying.value) {
@@ -419,20 +428,29 @@ class StudioPlaybackEngine(
      */
     private fun forcePausedFrameRedraw(forceImmediate: Boolean) {
         if (released || _isPlaying.value || videoPlayer.mediaItemCount <= 0) return
+        // Never hijack an active user scrub/seek — that seek already renders a fresh frame.
+        if (pendingSeekTargetMs != null) return
         val now = nowMs()
+        if (pausedRedrawInFlight && (now - pausedRedrawInFlightSinceMs) < 180L) {
+            if (!pausedRedrawPending) {
+                pausedRedrawPending = true
+                handler.postDelayed(deferredPausedRedrawRunnable, 60L)
+            }
+            return
+        }
         val elapsed = now - lastPausedGradeRefreshMs
-        val minIntervalMs = if (forceImmediate) 14L else 33L
+        val minIntervalMs = if (forceImmediate) 55L else 75L
         if (elapsed < minIntervalMs || videoPlayer.isLoading) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, (minIntervalMs - elapsed).coerceIn(12L, 34L))
+                handler.postDelayed(deferredPausedRedrawRunnable, (minIntervalMs - elapsed).coerceIn(24L, 75L))
             }
             return
         }
         if (videoPlayer.playbackState != Player.STATE_READY) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, 28L)
+                handler.postDelayed(deferredPausedRedrawRunnable, 55L)
             }
             return
         }
@@ -449,6 +467,8 @@ class StudioPlaybackEngine(
         if (nudgedPos == curPos) return
         pausedRedrawToggle = !pausedRedrawToggle
         lastPausedGradeRefreshMs = now
+        pausedRedrawInFlight = true
+        pausedRedrawInFlightSinceMs = now
         handler.removeCallbacks(deferredPausedRedrawRunnable)
         pausedRedrawPending = false
         runCatching {
@@ -1053,19 +1073,21 @@ class StudioPlaybackEngine(
             _playheadMs.value = clamped
             pendingSeekTargetMs = clamped
             pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
-            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= 16L
+            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= 45L
             if (canSeekVideoNow) {
                 lastScrubVideoSeekAtMs = now
+                pausedRedrawInFlight = false
                 videoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 val target = clock.timelineToSource(clamped)
                 if (target != null && target.playerIndex < videoPlayer.mediaItemCount) {
                     videoPlayer.seekTo(target.playerIndex, target.sourcePositionMs)
                 }
-                tick()
+                tick(allowPausedRedraw = false)
             }
             return
         }
         lastScrubVideoSeekAtMs = 0L
+        pausedRedrawInFlight = false
         pendingSeekTargetMs = clamped
         pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
         videoPlayer.setSeekParameters(SeekParameters.EXACT)
@@ -1076,7 +1098,7 @@ class StudioPlaybackEngine(
         lastAppliedMorphCut = null
         for (lane in lanes.values) lane.seekToTimeline(clamped)
         _playheadMs.value = clamped
-        tick()
+        tick(allowPausedRedraw = false)
     }
 
 
@@ -1453,7 +1475,7 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun tick() {
+    private fun tick(allowPausedRedraw: Boolean = true) {
         if (released) return
         val playing = _isPlaying.value
         val master = masterPlayer()
@@ -1533,7 +1555,7 @@ class StudioPlaybackEngine(
         auditionPlayer?.let { player ->
             if (player.volume != monitor) player.volume = monitor
         }
-        applyVideoAt(t)
+        applyVideoAt(t, allowPausedRedraw = allowPausedRedraw)
         val slavesPlaying = playing && (masterReady || audioTailLane != null)
         for (lane in lanes.values) {
             val lanePlaying = if (lane.player === master) playing else slavesPlaying
@@ -1544,7 +1566,7 @@ class StudioPlaybackEngine(
     }
 
 
-    private fun applyVideoAt(timelineMs: Long) {
+    private fun applyVideoAt(timelineMs: Long, allowPausedRedraw: Boolean = true) {
         val entry = clock.activeAt(timelineMs) ?: return
         val segment = entry.segment
         val segmentChanged = entry.index != lastSegmentIndex
@@ -1639,7 +1661,7 @@ class StudioPlaybackEngine(
             lastAppliedGlow = effectiveGlow
             anyVisualChanged = true
         }
-        if (anyVisualChanged && !_isPlaying.value) {
+        if (allowPausedRedraw && anyVisualChanged && !_isPlaying.value) {
             forcePausedFrameRedraw(forceImmediate = false)
         }
         if (segment.cornerPin != lastAppliedCornerPin) {

@@ -20,7 +20,7 @@ enum class TextAlignment {
 @Serializable
 data class TextOverlayStyle(
     val fontFamily: TextFontFamily = TextFontFamily.SANS,
-    val isBold: Boolean = true,
+    val isBold: Boolean = false,
     val isItalic: Boolean = false,
     val textSizeFraction: Float = DEFAULT_TEXT_SIZE_FRACTION,
     val textColorArgb: Long = COLOR_WHITE,
@@ -30,7 +30,7 @@ data class TextOverlayStyle(
     val hasBackground: Boolean = false,
     val backgroundPaddingHFraction: Float = DEFAULT_BG_PADDING_H_FRACTION,
     val backgroundPaddingVFraction: Float = DEFAULT_BG_PADDING_V_FRACTION,
-    val hasShadow: Boolean = true,
+    val hasShadow: Boolean = false,
     val shadowColorArgb: Long = COLOR_SHADOW_TRANSLUCENT,
     val shadowBlurRadius: Float = DEFAULT_SHADOW_BLUR_RADIUS,
     val shadowOffsetX: Float = DEFAULT_SHADOW_OFFSET,
@@ -54,6 +54,7 @@ data class TextOverlayStyle(
     val color3dArgb: Long = COLOR_DEFAULT_3D,
     val customFontPath: String? = null,
     val rangeAnimator: TextRangeAnimatorConfig? = null,
+    val curveAmount: Float = 0f,
 ) {
     val fontSizeSp: Float
         get() {
@@ -104,6 +105,7 @@ data class TextOverlayStyle(
                 !path.split('/', '\\').any { it == ".." }
         },
         rangeAnimator = rangeAnimator?.sanitized()?.takeIf { it.isActive },
+        curveAmount = if (curveAmount.isFinite()) curveAmount.coerceIn(-1f, 1f) else 0f,
     )
 
     companion object {

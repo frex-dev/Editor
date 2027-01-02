@@ -147,6 +147,8 @@ enum class ContextualSubpage(val title: String) {
     TEXT_GLOW("Glow"),
     TEXT_ALIGNMENT("Alignment"),
     TEXT_3D("3D Text"),
+    TEXT_FONTS("Fonts"),
+    TEXT_CURVE("Curve"),
 }
 
 /**
@@ -3532,5 +3534,158 @@ internal fun ContextualChromaKeySubpage(
                 emitLiveChroma()
             },
         )
+    }
+}
+
+
+@Composable
+internal fun ContextualTextFontsSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var family by remember(clip.id, style.fontFamily) { mutableStateOf(style.fontFamily) }
+    var bold by remember(clip.id, style.isBold) { mutableStateOf(style.isBold) }
+    var italic by remember(clip.id, style.isItalic) { mutableStateOf(style.isItalic) }
+    var spacing by remember(clip.id, style.letterSpacingEm) { mutableFloatStateOf(style.letterSpacingEm) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(
+                fontFamily = family,
+                isBold = bold,
+                isItalic = italic,
+                letterSpacingEm = spacing,
+                customFontPath = null,
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Font Family", fontSize = 10.sp, color = EditorStudioTokens.TextMuted)
+        val families = listOf(
+            TextFontFamily.SANS to "Sans",
+            TextFontFamily.SERIF to "Serif",
+            TextFontFamily.MONOSPACE to "Mono",
+            TextFontFamily.CONDENSED to "Condensed",
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((fam, label) in families) {
+                val sel = family == fam
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (sel) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated)
+                        .border(
+                            1.dp,
+                            if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                            RoundedCornerShape(6.dp),
+                        )
+                        .clickable { family = fam; push() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        fontSize = 10.sp,
+                        color = if (sel) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (bold) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated)
+                    .border(1.dp, if (bold) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+                    .clickable { bold = !bold; push() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Bold", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (bold) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (italic) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f) else EditorStudioTokens.ChromeElevated)
+                    .border(1.dp, if (italic) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+                    .clickable { italic = !italic; push() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Italic", fontSize = 11.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = if (italic) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary)
+            }
+        }
+        CompactMenuSlider(
+            label = "Letter Spacing",
+            valueText = "${(spacing * 100f).roundToInt()}%",
+            value = spacing,
+            range = TextOverlayStyle.MIN_LETTER_SPACING_EM..TextOverlayStyle.MAX_LETTER_SPACING_EM,
+        ) {
+            spacing = it
+            push()
+        }
+    }
+}
+
+@Composable
+internal fun ContextualTextCurveSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val style = clip.textStyle?.sanitized() ?: TextOverlayStyle()
+    var enabled by remember(clip.id, style.curveAmount) { mutableStateOf(kotlin.math.abs(style.curveAmount) > 0.01f) }
+    var curve by remember(clip.id, style.curveAmount) { mutableFloatStateOf(style.curveAmount) }
+
+    fun push() {
+        applyTextStyle(clip, onEvent) {
+            it.copy(curveAmount = if (enabled) curve else 0f)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Enable Curve", fontSize = 11.sp, color = EditorStudioTokens.TextPrimary)
+            Switch(
+                checked = enabled,
+                onCheckedChange = { on ->
+                    enabled = on
+                    if (on && kotlin.math.abs(curve) < 0.05f) curve = 0.35f
+                    push()
+                },
+            )
+        }
+        if (enabled) {
+            CompactMenuSlider(
+                label = "Curve Arch",
+                valueText = "${(curve * 100f).roundToInt()}%",
+                value = curve,
+                range = -1f..1f,
+            ) {
+                curve = it
+                push()
+            }
+        }
     }
 }

@@ -256,11 +256,17 @@ class EditorViewModel(
             EditorEvent.OpenOverlayPosition -> openClipDialog(TrackType.OVERLAY) { EditorDialog.OverlayPosition(it) }
             EditorEvent.OpenOverlayTiming -> openClipDialog(TrackType.OVERLAY) { EditorDialog.OverlayTiming(it) }
             EditorEvent.OpenAddText -> {
-                openGlobalDialog(EditorDialog.TextEdit(clipId = null))
+                launchSerial {
+                    timelineCoordinator.applyText(
+                        text = "Text",
+                        style = TextOverlayStyle(),
+                        playheadMs = playback.currentPositionMs(),
+                        editingClipId = null,
+                    )
+                }
                 viewModelScope.launch { refreshCustomFonts() }
             }
             EditorEvent.OpenEditText -> {
-                openClipDialog(TrackType.TEXT) { EditorDialog.TextEdit(it) }
                 viewModelScope.launch { refreshCustomFonts() }
             }
             EditorEvent.OpenAddMorphShape -> openGlobalDialog(EditorDialog.MorphShapeEdit(clipId = null))

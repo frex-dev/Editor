@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -353,20 +356,22 @@ fun EditorContextualPanel(
                         add(ContextualToolItem("delete", "Delete", Icons.Rounded.Delete, EditorStudioTokens.AccentDestructive) { onEvent(EditorEvent.RequestRemoveClip(clip.id)) })
                     } else if (selected.trackType == TrackType.TEXT) {
                         val tStyle = clip.textStyle?.sanitized()
-                        add(ContextualToolItem("edit_text", "Edit Text", Icons.Rounded.Title, EditorStudioTokens.TrackText) { onEvent(EditorEvent.OpenEditText) })
                         add(ContextualToolItem("text_color", "Color", Icons.Rounded.ColorLens, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.TEXT_COLOR })
-                        add(ContextualToolItem("text_shadow", "Shadows", Icons.Rounded.FilterBAndW, EditorStudioTokens.TextSecondary, tStyle?.hasShadow == true) { activeSubpage = ContextualSubpage.TEXT_SHADOW })
+                        add(ContextualToolItem("text_border", "Border", Icons.Rounded.BorderColor, EditorStudioTokens.TextPrimary, (tStyle?.strokeWidthFraction ?: 0f) > 0.001f) { activeSubpage = ContextualSubpage.TEXT_BORDER })
                         add(ContextualToolItem("text_background", "Background", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, tStyle?.hasBackground == true) { activeSubpage = ContextualSubpage.TEXT_BACKGROUND })
                         add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.TextPrimary) { activeSubpage = ContextualSubpage.TEXT_TRANSFORM })
-                        add(ContextualToolItem("text_border", "Border", Icons.Rounded.BorderColor, EditorStudioTokens.TextPrimary, (tStyle?.strokeWidthFraction ?: 0f) > 0.001f) { activeSubpage = ContextualSubpage.TEXT_BORDER })
-                        add(ContextualToolItem("text_glow", "Glow", Icons.Rounded.WbSunny, EditorStudioTokens.SelectionGold, tStyle?.outerGlowEnabled == true || tStyle?.innerGlowEnabled == true) { activeSubpage = ContextualSubpage.TEXT_GLOW })
-                        add(ContextualToolItem("text_alignment", "Alignment", Icons.Rounded.Tune, EditorStudioTokens.TrackText) { activeSubpage = ContextualSubpage.TEXT_ALIGNMENT })
                         add(ContextualToolItem("text_3d", "3D Text", Icons.Rounded.Category, EditorStudioTokens.SelectionGold, tStyle?.is3dEnabled == true) { activeSubpage = ContextualSubpage.TEXT_3D })
+                        add(ContextualToolItem("mask", "Mask", Icons.Rounded.Crop, EditorStudioTokens.TrackOverlay, clip.hasActiveMask) { onEvent(EditorEvent.OpenMask) })
+                        add(ContextualToolItem("text_curve", "Curve", Icons.Rounded.AutoFixHigh, EditorStudioTokens.TrackText, kotlin.math.abs(tStyle?.curveAmount ?: 0f) > 0.01f) { activeSubpage = ContextualSubpage.TEXT_CURVE })
+                        add(ContextualToolItem("text_alignment", "Alignment", Icons.Rounded.Tune, EditorStudioTokens.TrackText) { activeSubpage = ContextualSubpage.TEXT_ALIGNMENT })
+                        add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
+                        add(ContextualToolItem("text_glow", "Glow", Icons.Rounded.WbSunny, EditorStudioTokens.SelectionGold, tStyle?.outerGlowEnabled == true || tStyle?.innerGlowEnabled == true) { activeSubpage = ContextualSubpage.TEXT_GLOW })
+                        add(ContextualToolItem("text_shadow", "Shadows", Icons.Rounded.FilterBAndW, EditorStudioTokens.TextSecondary, tStyle?.hasShadow == true) { activeSubpage = ContextualSubpage.TEXT_SHADOW })
+                        add(ContextualToolItem("text_fonts", "Fonts", Icons.Rounded.Title, EditorStudioTokens.TrackText, tStyle?.isBold == true || tStyle?.isItalic == true || (tStyle?.fontFamily != null && tStyle.fontFamily != com.projectmediapro.core.model.TextFontFamily.SANS)) { activeSubpage = ContextualSubpage.TEXT_FONTS })
                         add(ContextualToolItem("animate", "Animation", Icons.Rounded.AutoAwesome, EditorStudioTokens.TrackVoice, clip.hasActiveAnimation) { activeSubpage = ContextualSubpage.ANIMATION })
                         add(ContextualToolItem("opacity", "Opacity", Icons.Rounded.Opacity, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.SHAPE_OPACITY })
                         add(ContextualToolItem("blending", "Blending", Icons.Rounded.Layers, EditorStudioTokens.TrackOverlay) { activeSubpage = ContextualSubpage.SHAPE_BLEND })
                         add(ContextualToolItem("trim", "Trim", Icons.Rounded.ContentCut, EditorStudioTokens.SelectionGold) { activeSubpage = ContextualSubpage.TRIM })
-                        add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
                         add(ContextualToolItem("keyframes", "Keyframes", Icons.Rounded.AutoFixHigh, EditorStudioTokens.SelectionGold, clip.hasKeyframes) { onEvent(EditorEvent.OpenKeyframes) })
                         add(
                             ContextualToolItem(
@@ -640,6 +645,101 @@ fun EditorContextualPanel(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (selected?.trackType == TrackType.TEXT && clip != null) {
+                            item(key = "inline_text_editor_preview", span = { GridItemSpan(3) }) {
+                                val style = clip.textStyle?.sanitized() ?: com.projectmediapro.core.model.TextOverlayStyle()
+                                var draftText by remember(clip.id) { mutableStateOf(clip.textContent) }
+                                LaunchedEffect(clip.textContent) {
+                                    if (clip.textContent != draftText) {
+                                        draftText = clip.textContent
+                                    }
+                                }
+                                val previewFont = when (style.fontFamily) {
+                                    com.projectmediapro.core.model.TextFontFamily.SANS -> androidx.compose.ui.text.font.FontFamily.SansSerif
+                                    com.projectmediapro.core.model.TextFontFamily.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
+                                    com.projectmediapro.core.model.TextFontFamily.MONOSPACE -> androidx.compose.ui.text.font.FontFamily.Monospace
+                                    com.projectmediapro.core.model.TextFontFamily.CONDENSED -> androidx.compose.ui.text.font.FontFamily.SansSerif
+                                }
+                                val previewAlign = when (style.alignment) {
+                                    com.projectmediapro.core.model.TextAlignment.LEFT -> TextAlign.Start
+                                    com.projectmediapro.core.model.TextAlignment.CENTER -> TextAlign.Center
+                                    com.projectmediapro.core.model.TextAlignment.RIGHT -> TextAlign.End
+                                }
+                                val previewShadow = when {
+                                    style.outerGlowEnabled -> androidx.compose.ui.graphics.Shadow(
+                                        color = Color(style.outerGlowColorArgb.toInt()).copy(alpha = style.outerGlowStrength.coerceIn(0.15f, 1f)),
+                                        offset = androidx.compose.ui.geometry.Offset.Zero,
+                                        blurRadius = (style.outerGlowRadius * 1.4f).coerceIn(2f, 28f),
+                                    )
+                                    style.hasShadow -> androidx.compose.ui.graphics.Shadow(
+                                        color = Color(style.shadowColorArgb.toInt()),
+                                        offset = androidx.compose.ui.geometry.Offset(style.shadowOffsetX, style.shadowOffsetY),
+                                        blurRadius = style.shadowBlurRadius.coerceAtLeast(0f),
+                                    )
+                                    else -> null
+                                }
+                                val borderColor = if (style.strokeWidthFraction > 0.001f) {
+                                    Color(style.strokeColorArgb.toInt())
+                                } else {
+                                    EditorStudioTokens.Hairline
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp, max = 96.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (style.hasBackground) Color(style.backgroundColorArgb.toInt())
+                                            else EditorStudioTokens.ChromeElevated,
+                                        )
+                                        .border(
+                                            width = if (style.strokeWidthFraction > 0.001f) 1.5.dp else 1.dp,
+                                            color = borderColor,
+                                            shape = RoundedCornerShape(10.dp),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BasicTextField(
+                                        value = draftText,
+                                        onValueChange = { next ->
+                                            draftText = next
+                                            onEvent(
+                                                EditorEvent.ApplyText(
+                                                    text = next,
+                                                    style = style,
+                                                    clipId = clip.id,
+                                                ),
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textStyle = androidx.compose.ui.text.TextStyle(
+                                            color = Color(style.textColorArgb.toInt()),
+                                            fontSize = 15.sp,
+                                            fontFamily = previewFont,
+                                            fontWeight = if (style.isBold) FontWeight.Bold else FontWeight.Normal,
+                                            fontStyle = if (style.isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                                            textAlign = previewAlign,
+                                            letterSpacing = (style.letterSpacingEm * 12f).sp,
+                                            shadow = previewShadow,
+                                        ),
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(EditorStudioTokens.SelectionGold),
+                                        decorationBox = { innerTextField ->
+                                            if (draftText.isEmpty()) {
+                                                Text(
+                                                    text = "Type text here...",
+                                                    fontSize = 13.sp,
+                                                    color = EditorStudioTokens.TextMuted,
+                                                    textAlign = previewAlign,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                            innerTextField()
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         items(items = tools, key = { it.id }) { item ->
                             Column(
                                 modifier = Modifier
@@ -726,6 +826,8 @@ fun EditorContextualPanel(
                         ContextualSubpage.TEXT_GLOW -> ContextualTextGlowSubpage(clip, onEvent)
                         ContextualSubpage.TEXT_ALIGNMENT -> ContextualTextAlignmentSubpage(clip, onEvent)
                         ContextualSubpage.TEXT_3D -> ContextualText3dSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_FONTS -> ContextualTextFontsSubpage(clip, onEvent)
+                        ContextualSubpage.TEXT_CURVE -> ContextualTextCurveSubpage(clip, onEvent)
                         ContextualSubpage.ROOT -> Unit
                     }
                 }
