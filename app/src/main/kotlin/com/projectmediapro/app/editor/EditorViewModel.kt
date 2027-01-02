@@ -499,8 +499,12 @@ class EditorViewModel(
                 val durationMs = com.projectmediapro.core.model.TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
                 val localMs = (event.timeMs - clip.startTimeMs).coerceIn(0L, durationMs)
                 val fraction = (localMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val nearest = clip.keyframes.minByOrNull { kotlin.math.abs(it.timeFraction - fraction) } ?: return@launchSerial
-                val remaining = clip.keyframes.filterNot { it === nearest }
+                val target = clip.keyframes.firstOrNull { kf ->
+                    val kfMs = if (kf.timeOffsetMs > 0L) kf.timeOffsetMs else (kf.timeFraction * durationMs).toLong()
+                    kotlin.math.abs(kf.timeFraction - fraction) < 0.02f ||
+                        kotlin.math.abs(kfMs - localMs) <= 80L
+                } ?: return@launchSerial
+                val remaining = clip.keyframes.filterNot { it === target }
                 timelineCoordinator.applyKeyframes(remaining)
             }
             is EditorEvent.ReorderLayerZ -> launchSerial {

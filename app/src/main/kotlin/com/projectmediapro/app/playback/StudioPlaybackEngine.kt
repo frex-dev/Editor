@@ -305,6 +305,8 @@ class StudioPlaybackEngine(
     private var pausedRedrawPending: Boolean = false
     private var pausedRedrawInFlight: Boolean = false
     private var pausedRedrawInFlightSinceMs: Long = 0L
+    private var lastPlayerSwapAtMs: Long = 0L
+    private var lastVideoSeekAtMs: Long = 0L
     private val deferredPausedRedrawRunnable = Runnable {
         pausedRedrawPending = false
         if (!released && !_isPlaying.value) {
@@ -431,19 +433,26 @@ class StudioPlaybackEngine(
         // Never hijack an active user scrub/seek — that seek already renders a fresh frame.
         if (pendingSeekTargetMs != null) return
         val now = nowMs()
-        if (pausedRedrawInFlight && (now - pausedRedrawInFlightSinceMs) < 180L) {
+        if ((now - lastPlayerSwapAtMs) < 260L || (now - lastVideoSeekAtMs) < 140L) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, 60L)
+                handler.postDelayed(deferredPausedRedrawRunnable, 120L)
+            }
+            return
+        }
+        if (pausedRedrawInFlight && (now - pausedRedrawInFlightSinceMs) < 240L) {
+            if (!pausedRedrawPending) {
+                pausedRedrawPending = true
+                handler.postDelayed(deferredPausedRedrawRunnable, 90L)
             }
             return
         }
         val elapsed = now - lastPausedGradeRefreshMs
-        val minIntervalMs = if (forceImmediate) 55L else 75L
+        val minIntervalMs = if (forceImmediate) 90L else 120L
         if (elapsed < minIntervalMs || videoPlayer.isLoading) {
             if (!pausedRedrawPending) {
                 pausedRedrawPending = true
-                handler.postDelayed(deferredPausedRedrawRunnable, (minIntervalMs - elapsed).coerceIn(24L, 75L))
+                handler.postDelayed(deferredPausedRedrawRunnable, (minIntervalMs - elapsed).coerceIn(45L, 120L))
             }
             return
         }
@@ -1073,9 +1082,11 @@ class StudioPlaybackEngine(
             _playheadMs.value = clamped
             pendingSeekTargetMs = clamped
             pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
-            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= 45L
+            val scrubThrottleMs = if (hasEverMountedEffects) 65L else 45L
+            val canSeekVideoNow = (now - lastScrubVideoSeekAtMs) >= scrubThrottleMs
             if (canSeekVideoNow) {
                 lastScrubVideoSeekAtMs = now
+                lastVideoSeekAtMs = now
                 pausedRedrawInFlight = false
                 videoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 val target = clock.timelineToSource(clamped)
@@ -1087,6 +1098,7 @@ class StudioPlaybackEngine(
             return
         }
         lastScrubVideoSeekAtMs = 0L
+        lastVideoSeekAtMs = now
         pausedRedrawInFlight = false
         pendingSeekTargetMs = clamped
         pendingSeekDeadlineMs = now + SEEK_SETTLE_TIMEOUT_MS
@@ -1188,7 +1200,7 @@ class StudioPlaybackEngine(
         val anyLayerStyle = timeline.videoSegments.any { it.layerStyle.isActive }
         val requestedNames = buildList {
             if (anyMorphCut) add("MorphCut")
-            if (anyGrade) add("Grade")
+            if (anyGrade || clock.playableCount > 0) add("Grade")
             if (anyLut) add("Lut")
             if (anyDepthBlur) add("DepthBlur")
             if (anyFaceBlur) add("FaceBlur")
@@ -1383,6 +1395,7 @@ class StudioPlaybackEngine(
         previousListener?.let { listener -> runCatching { previous.removeListener(listener) } }
         activeVideoListener = freshListener
         _videoPlayer.value = fresh
+        lastPlayerSwapAtMs = nowMs()
         runCatching { previous.clearVideoSurface() }
         previous.release()
         if (resetRetries) {
@@ -1745,21 +1758,18 @@ class StudioPlaybackEngine(
             error.cause is NoSuchElementException ||
                 detail.contains("NoSuchElementException", ignoreCase = true)
             )
-        if (isVideoQueueRace && retries < 2) {
-            retryCounts[label] = retries + 1
-            lastVideoRetryAtMs = now
-            // Transient Media3 1.4.1 CompositingVideoSinkProvider frame-queue race: rebuild the
-            // video player cleanly (without surfacing a fatal error banner). On a second consecutive
-            // race, fall back to passthrough effects so playback never stalls.
-            val targetEffects = if (retries == 0) desiredVideoEffects() else emptyList()
-            if (retries > 0) {
-                val failedEffects = mountedEffectNames()
-                if (failedEffects.isNotEmpty()) failedEffectSignatures.add(failedEffects)
-            }
-            if (swapVideoPlayer(targetEffects, deferPrepare = false, resetRetries = false)) {
-                for (lane in lanes.values) lane.seekToTimeline(_playheadMs.value)
-                scheduleTick()
-                return false
+        if (isVideoQueueRace) {
+            val effectiveRetries = if (lastVideoRetryAtMs > 0L && (now - lastVideoRetryAtMs) >= 10_000L) 0 else retries
+            if (effectiveRetries < 5) {
+                retryCounts[label] = effectiveRetries + 1
+                lastVideoRetryAtMs = now
+                // Transient Media3 1.4.1 CompositingVideoSinkProvider frame-queue race: rebuild the
+                // video player cleanly while preserving active effects (never blacklist shaders on a queue race).
+                if (swapVideoPlayer(desiredVideoEffects(), deferPrepare = false, resetRetries = false)) {
+                    for (lane in lanes.values) lane.seekToTimeline(_playheadMs.value)
+                    scheduleTick()
+                    return false
+                }
             }
         }
         if (label == "Video" && error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {

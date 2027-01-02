@@ -302,7 +302,7 @@ fun EditorLandscapeWorkspace(
         loaded.selectedNewsOverlayId != null
     // Fixed right menu pane width so selecting/deselecting layers never stretches the menu box
     // or forces AndroidViewHolder/TextureView relayout stalls on the preview surface.
-    val rightPaneWidth = (maxWidthDp * 0.36f).coerceIn(264.dp, 344.dp)
+    val rightPaneWidth = (maxWidthDp * 0.42f).coerceIn(296.dp, 408.dp)
     val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
@@ -826,10 +826,29 @@ private fun EditorLeftVerticalToolbar(
             )
         }
         if (hasKeyframeTarget) {
+            val currentPlayheadMs by playheadFlow.collectAsStateWithLifecycle()
+            val selectedClip = loaded.selectedLocation()?.clip
+            val clipDurMs = selectedClip?.let {
+                com.projectmediapro.core.model.TimelineSanitizer.effectiveDurationMs(it).coerceAtLeast(1L)
+            } ?: 1L
+            val clipStartMs = selectedClip?.startTimeMs ?: 0L
+            val isInsideClip = selectedClip != null &&
+                currentPlayheadMs >= clipStartMs &&
+                currentPlayheadMs <= clipStartMs + clipDurMs
+            val localMs = (currentPlayheadMs - clipStartMs).coerceIn(0L, clipDurMs)
+            val playheadFrac = (localMs.toFloat() / clipDurMs.toFloat()).coerceIn(0f, 1f)
+            val hasKeyAtPlayhead = isInsideClip && selectedClip != null && selectedClip.keyframes.any { kf ->
+                val kfMs = if (kf.timeOffsetMs > 0L) kf.timeOffsetMs else (kf.timeFraction * clipDurMs).toLong()
+                kotlin.math.abs(kf.timeFraction - playheadFrac) < 0.02f ||
+                    kotlin.math.abs(kfMs - localMs) <= 80L
+            }
+            val canAddKey = isInsideClip && !hasKeyAtPlayhead
+            val canRemoveKey = isInsideClip && hasKeyAtPlayhead
             LeftToolbarLabeledAction(
                 label = "+ Key",
                 contentDescription = "Add keyframe",
-                color = EditorStudioTokens.TextSecondary,
+                color = if (canAddKey) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
+                enabled = canAddKey,
                 onClick = onAddKeyframe,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
@@ -842,7 +861,8 @@ private fun EditorLeftVerticalToolbar(
             LeftToolbarLabeledAction(
                 label = "− Key",
                 contentDescription = "Remove keyframe",
-                color = EditorStudioTokens.TextSecondary,
+                color = if (canRemoveKey) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextMuted.copy(alpha = 0.35f),
+                enabled = canRemoveKey,
                 onClick = onRemoveKeyframe,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
@@ -1138,8 +1158,8 @@ private fun LeftToolbarLiveStereoMeter(
                 LiveAudioMeterBus.readLevels()
             }
             // Fast attack on transients, natural ballistic decay to 0 on silence
-            smoothL = if (rawL > smoothL) smoothL + (rawL - smoothL) * 0.68f else smoothL + (rawL - smoothL) * 0.28f
-            smoothR = if (rawR > smoothR) smoothR + (rawR - smoothR) * 0.68f else smoothR + (rawR - smoothR) * 0.28f
+            smoothL = if (rawL > smoothL) smoothL + (rawL - smoothL) * 0.48f else smoothL + (rawL - smoothL) * 0.22f
+            smoothR = if (rawR > smoothR) smoothR + (rawR - smoothR) * 0.48f else smoothR + (rawR - smoothR) * 0.22f
             leftLevel = if (smoothL < 0.005f) 0f else smoothL.coerceIn(0f, 1f)
             rightLevel = if (smoothR < 0.005f) 0f else smoothR.coerceIn(0f, 1f)
             delay(24L)

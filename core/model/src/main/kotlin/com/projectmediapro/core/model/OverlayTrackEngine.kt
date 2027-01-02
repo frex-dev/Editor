@@ -1,11 +1,23 @@
 package com.projectmediapro.core.model
 
 object OverlayTrackEngine {
+    private fun defaultBoundaryKeyframes(
+        durationMs: Long,
+        centerX: Float = 0.5f,
+        centerY: Float = 0.5f,
+    ): List<OverlayKeyframe> {
+        val safeDur = durationMs.coerceAtLeast(1L)
+        return listOf(
+            OverlayKeyframe(timeFraction = 0f, timeOffsetMs = 0L, centerX = centerX, centerY = centerY, scale = 1f, rotationDegrees = 0f, opacity = 1f),
+            OverlayKeyframe(timeFraction = 1f, timeOffsetMs = safeDur, centerX = centerX, centerY = centerY, scale = 1f, rotationDegrees = 0f, opacity = 1f),
+        )
+    }
+
     fun addImageClip(project: Project, clipId: String, mediaUri: String, newTrackId: String, displayName: String = ""): Project {
         if (mediaUri.isBlank()) return project
         val totalVideoMs = videoDurationMs(project)
         val initialDurationMs = if (totalVideoMs > 0L) minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, totalVideoMs) else TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS
-        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS), displayName = displayName)
+        val safeDur = initialDurationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS); val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, displayName = displayName, keyframes = defaultBoundaryKeyframes(safeDur))
         return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
     }
 
@@ -16,7 +28,7 @@ object OverlayTrackEngine {
         else minOf(TimelineSanitizer.DEFAULT_OVERLAY_DURATION_MS, sourceDurationMs)
         val minDur = minOf(TimelineSanitizer.MIN_CLIP_DURATION_MS, sourceDurationMs)
         val safeDur = initialDurationMs.coerceIn(minDur, sourceDurationMs)
-        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, trimStartMs = 0L, trimEndMs = safeDur, sourceDurationMs = sourceDurationMs, isVideo = true, muted = true, volumeBeforeMute = 1.0f, volume = 0f, displayName = displayName)
+        val overlayClip = Clip(id = clipId, mediaUri = mediaUri, startTimeMs = 0L, durationMs = safeDur, trimStartMs = 0L, trimEndMs = safeDur, sourceDurationMs = sourceDurationMs, isVideo = true, muted = true, volumeBeforeMute = 1.0f, volume = 0f, displayName = displayName, keyframes = defaultBoundaryKeyframes(safeDur))
         return TrackMutations.appendClip(project, overlayClip, newTrackId, TrackType.OVERLAY)
     }
 
@@ -50,6 +62,7 @@ object OverlayTrackEngine {
             overlayWidthFraction = 0.34f,
             displayName = resolvedName,
             morphShape = clean,
+            keyframes = defaultBoundaryKeyframes(initialDurationMs, centerX = 0.5f, centerY = 0.5f),
         )
         return TrackMutations.appendClip(project, shapeClip, newTrackId, TrackType.OVERLAY)
     }
@@ -102,6 +115,7 @@ object OverlayTrackEngine {
             overlayWidthFraction = 1.0f,
             displayName = resolvedName,
             brushStroke = clean,
+            keyframes = defaultBoundaryKeyframes(initialDurationMs, centerX = 0.5f, centerY = 0.5f),
         )
         return TrackMutations.appendClip(project, brushClip, newTrackId, TrackType.OVERLAY)
     }

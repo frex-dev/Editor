@@ -152,7 +152,7 @@ object FloraAppLogger {
         sb.append('[').append(timestamp).append("] [").append(level).append("] [").append(tag).append("] ")
         sb.append(message.trim()).append('\n')
         if (throwable != null) {
-            sb.append(throwable.stackTraceToString()).append('\n')
+            appendFullStackTrace(sb, throwable)
         }
         val entry = sb.toString()
         synchronized(lock) {
@@ -167,6 +167,36 @@ object FloraAppLogger {
                     file.writeText(trimmed, Charsets.UTF_8)
                 }
             }
+        }
+    }
+
+    private fun appendFullStackTrace(sb: StringBuilder, root: Throwable) {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        var current: Throwable? = root
+        var isCause = false
+        while (current != null && seen.add(current)) {
+            if (isCause) sb.append("Caused by: ")
+            sb.append(current.javaClass.name)
+            val msg = current.message
+            if (!msg.isNullOrBlank()) {
+                sb.append(": ").append(msg)
+            }
+            sb.append('\n')
+            for (frame in current.stackTrace) {
+                sb.append("\tat ").append(frame.toString()).append('\n')
+            }
+            for (sup in current.suppressed) {
+                if (seen.add(sup)) {
+                    sb.append("\tSuppressed: ").append(sup.javaClass.name)
+                    if (!sup.message.isNullOrBlank()) sb.append(": ").append(sup.message)
+                    sb.append('\n')
+                    for (frame in sup.stackTrace) {
+                        sb.append("\t\tat ").append(frame.toString()).append('\n')
+                    }
+                }
+            }
+            current = current.cause
+            isCause = true
         }
     }
 

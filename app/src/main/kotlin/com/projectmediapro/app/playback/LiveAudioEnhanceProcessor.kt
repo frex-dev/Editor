@@ -64,11 +64,18 @@ object LiveAudioMeterBus {
         if (count > 0) {
             val rmsL = sqrt((sumSqL / count).toFloat())
             val rmsR = sqrt((sumSqR / count).toFloat())
-            // Perceptual loudness curve: blend RMS and peak so quiet speech and loud beats both read clearly
-            leftRms = ((rmsL * 1.45f + peakL * 0.45f)).coerceIn(0f, 1f)
-            rightRms = ((rmsR * 1.45f + peakR * 0.45f)).coerceIn(0f, 1f)
+            // Calibrated dBFS VU meter curve (-48 dB floor to 0 dBFS) so normal audio sits in green/lime and only true 0 dB peaks hit red
+            leftRms = toMeterLevel(rmsL, peakL)
+            rightRms = toMeterLevel(rmsR, peakR)
             lastSampleAtNs = System.nanoTime()
         }
+    }
+
+    private fun toMeterLevel(rms: Float, peak: Float): Float {
+        val linear = (rms * 0.72f + peak * 0.28f).coerceIn(0f, 1f)
+        if (linear < 0.002f) return 0f
+        val db = (20.0 * kotlin.math.log10(linear.toDouble())).toFloat()
+        return ((db + 48f) / 48f).coerceIn(0f, 1f)
     }
 
     fun clear() {

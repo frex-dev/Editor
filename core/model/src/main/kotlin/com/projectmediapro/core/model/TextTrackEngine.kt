@@ -15,7 +15,11 @@ object TextTrackEngine {
             startTimeMs.coerceAtLeast(0L) to durationMs.coerceAtLeast(TimelineSanitizer.MIN_CLIP_DURATION_MS)
         }
         val (clampedX, clampedY, clampedWidth) = TimelineSanitizer.sanitizeOverlayTransform(centerX, centerY, widthFraction, Clip.DEFAULT_TEXT_CENTER_X, Clip.DEFAULT_TEXT_CENTER_Y, Clip.DEFAULT_TEXT_WIDTH_FRACTION)
-        val textClip = Clip(id = clipId, mediaUri = "", startTimeMs = clampedStartMs, durationMs = clampedDurationMs, overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, textContent = cleanedText, textStyle = style.sanitized())
+        val defaultKeys = listOf(
+            OverlayKeyframe(timeFraction = 0f, timeOffsetMs = 0L, centerX = clampedX, centerY = clampedY, scale = 1f, rotationDegrees = 0f, opacity = 1f),
+            OverlayKeyframe(timeFraction = 1f, timeOffsetMs = clampedDurationMs.coerceAtLeast(1L), centerX = clampedX, centerY = clampedY, scale = 1f, rotationDegrees = 0f, opacity = 1f),
+        )
+        val textClip = Clip(id = clipId, mediaUri = "", startTimeMs = clampedStartMs, durationMs = clampedDurationMs, overlayCenterX = clampedX, overlayCenterY = clampedY, overlayWidthFraction = clampedWidth, textContent = cleanedText, textStyle = style.sanitized(), keyframes = defaultKeys)
         return TrackMutations.appendClip(project, textClip, newTrackId, TrackType.TEXT)
     }
 

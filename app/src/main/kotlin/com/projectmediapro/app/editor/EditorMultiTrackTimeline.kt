@@ -59,11 +59,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -916,6 +915,7 @@ private fun TimelineWaveformLayer(
     clipWidthDp: Dp,
     waveColor: Color,
     isMuted: Boolean,
+    bottomAligned: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (filePath.isNullOrBlank()) return
@@ -929,7 +929,7 @@ private fun TimelineWaveformLayer(
     val density = LocalDensity.current
     val clipWidthPx = with(density) { clipWidthDp.toPx() }
     val barCount = remember(clipWidthPx) {
-        (clipWidthPx / with(density) { 4.dp.toPx() }).toInt().coerceIn(4, 180)
+        (clipWidthPx / with(density) { 2.5.dp.toPx() }).toInt().coerceIn(8, 480)
     }
     val bars = remember(fullPeaks, sourceDurationMs, trimStartMs, trimEndMs, barCount) {
         TimelineWaveformMath.sliceAndResample(
@@ -944,27 +944,46 @@ private fun TimelineWaveformLayer(
         val midY = size.height / 2f
         val drawColor = if (isMuted) waveColor.copy(alpha = 0.25f) else waveColor
         if (bars.isEmpty()) {
+            val baseY = if (bottomAligned) size.height - 1.5.dp.toPx() else midY
             drawLine(
                 color = drawColor.copy(alpha = 0.35f),
-                start = Offset(0f, midY),
-                end = Offset(size.width, midY),
+                start = Offset(0f, baseY),
+                end = Offset(size.width, baseY),
                 strokeWidth = 1.dp.toPx(),
             )
             return@Canvas
         }
         val step = size.width / bars.size.toFloat()
-        val barW = (step * 0.58f).coerceAtLeast(1.2.dp.toPx())
-        val maxHalfH = (size.height * 0.44f).coerceAtLeast(1.5.dp.toPx())
-        for (i in bars.indices) {
-            val amp = bars[i]
-            val halfH = (amp * maxHalfH).coerceAtLeast(1.dp.toPx())
-            val x = i * step + (step - barW) * 0.5f
-            drawRoundRect(
-                color = drawColor,
-                topLeft = Offset(x, midY - halfH),
-                size = Size(barW, halfH * 2f),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
+        val stickW = 1.15.dp.toPx().coerceAtMost((step * 0.55f).coerceAtLeast(1f))
+        if (bottomAligned) {
+            val bottomY = size.height - 1.dp.toPx()
+            val maxH = (size.height - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
+            for (i in bars.indices) {
+                val amp = bars[i].coerceIn(0f, 1f)
+                val stickH = (amp * maxH).coerceAtLeast(1.5.dp.toPx())
+                val x = i * step + step * 0.5f
+                drawLine(
+                    color = drawColor,
+                    start = Offset(x, bottomY),
+                    end = Offset(x, (bottomY - stickH).coerceAtLeast(1.dp.toPx())),
+                    strokeWidth = stickW,
+                    cap = StrokeCap.Round,
+                )
+            }
+        } else {
+            val maxHalfH = (size.height * 0.44f).coerceAtLeast(1.5.dp.toPx())
+            for (i in bars.indices) {
+                val amp = bars[i].coerceIn(0f, 1f)
+                val halfH = (amp * maxHalfH).coerceAtLeast(1.2.dp.toPx())
+                val x = i * step + step * 0.5f
+                drawLine(
+                    color = drawColor,
+                    start = Offset(x, midY - halfH),
+                    end = Offset(x, midY + halfH),
+                    strokeWidth = stickW,
+                    cap = StrokeCap.Round,
+                )
+            }
         }
     }
 }
@@ -1290,11 +1309,12 @@ private fun TimelineTrackRow(
                                     trimEndMs = trimEndMs,
                                     clipWidthDp = widthDp,
                                     waveColor = if (isVideoWaveform) {
-                                        EditorStudioTokens.TrackVideo.copy(alpha = 0.55f)
+                                        Color(0xFF7DD3FC).copy(alpha = 0.78f)
                                     } else {
-                                        EditorStudioTokens.TrackAudio.copy(alpha = 0.85f)
+                                        EditorStudioTokens.TrackAudio.copy(alpha = 0.90f)
                                     },
                                     isMuted = clip.muted,
+                                    bottomAligned = isVideoWaveform,
                                     modifier = if (isVideoWaveform) {
                                         Modifier
                                             .align(Alignment.BottomCenter)
@@ -1393,8 +1413,8 @@ private fun TimelineTrackRow(
                                         .fillMaxSize()
                                         .padding(horizontal = if (showLeftTrimHandle) handleW else 4.dp),
                                 ) {
-                                    val cy = size.height - 7.dp.toPx()
-                                    val r = 4.2.dp.toPx()
+                                    val cy = size.height * 0.5f
+                                    val r = 4.5.dp.toPx()
                                     for (kf in clip.keyframes) {
                                         val cx = (kf.timeFraction.coerceIn(0f, 1f) * size.width).coerceIn(r, (size.width - r).coerceAtLeast(r))
                                         val diamond = androidx.compose.ui.graphics.Path().apply {
@@ -1404,11 +1424,11 @@ private fun TimelineTrackRow(
                                             lineTo(cx - r, cy)
                                             close()
                                         }
-                                        drawPath(path = diamond, color = EditorStudioTokens.SelectionGold)
+                                        drawPath(path = diamond, color = Color(0xFFFFFFFF))
                                         drawPath(
                                             path = diamond,
-                                            color = Color.Black.copy(alpha = 0.75f),
-                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                                            color = Color(0xFF0F172A).copy(alpha = 0.90f),
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.25.dp.toPx()),
                                         )
                                     }
                                 }
