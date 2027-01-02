@@ -302,7 +302,7 @@ fun EditorLandscapeWorkspace(
         loaded.selectedNewsOverlayId != null
     // Fixed right menu pane width so selecting/deselecting layers never stretches the menu box
     // or forces AndroidViewHolder/TextureView relayout stalls on the preview surface.
-    val rightPaneWidth = (maxWidthDp * 0.42f).coerceIn(296.dp, 408.dp)
+    val rightPaneWidth = (maxWidthDp * 0.31f).coerceIn(218.dp, 296.dp)
     val clampedTimelineFraction = timelineFraction.coerceIn(0.24f, 0.64f)
     var magneticSnapEnabled by remember { mutableStateOf(true) }
     var topLayersExpanded by remember { mutableStateOf(false) }
