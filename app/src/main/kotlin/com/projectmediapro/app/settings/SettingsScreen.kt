@@ -19,8 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import android.content.ClipData
@@ -36,7 +34,6 @@ import com.projectmediapro.app.diagnostics.FloraAppLogger
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.foundation.background
@@ -274,7 +271,7 @@ class SettingsViewModel(
                         throw cancelled
                     } catch (err: Exception) {
                         val msg = err.message?.takeIf { it.isNotBlank() }
-                            ?: "Could not reach GitHub. Check your internet connection."
+                            ?: "Could not check for updates. Check your internet connection."
                         _uiState.update { it.copy(updateCheckState = AppUpdateCheckState.Error(msg)) }
                     }
                 }
@@ -285,7 +282,7 @@ class SettingsViewModel(
                     _uiState.update {
                         it.copy(
                             updateDownloadState = AppUpdateDownloadState.Error(
-                                "Direct APK download isn't published for this build yet. Use the GitHub link below.",
+                                "This update package isn't ready for download yet. Please check again shortly.",
                             ),
                         )
                     }
@@ -700,7 +697,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 5. App Updates (GitHub Actions)
+            // 5. App Updates
             val settingsContext = LocalContext.current
             SettingsSectionCard(title = "App Updates") {
                 Row(
@@ -714,7 +711,7 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                         )
                         Text(
-                            text = "Checks latest GitHub Actions build",
+                            text = "Check for the latest Flora Studio release",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -776,13 +773,7 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         val sizeText = info.sizeBytes?.let { formatBytes(it) } ?: "Size unavailable"
-                        val buildTag = buildString {
-                            if (info.latestRunNumber > 0) append("Build #${info.latestRunNumber}")
-                            if (info.commitSha.isNotBlank()) {
-                                if (isNotEmpty()) append(" · ")
-                                append(info.commitSha)
-                            }
-                        }
+                        val buildTag = if (info.latestRunNumber > 0) "Build #${info.latestRunNumber}" else ""
                         Text(
                             text = "Package: ${info.artifactName} · Size: $sizeText",
                             style = MaterialTheme.typography.bodySmall,
@@ -795,15 +786,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (info.commitSummary.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Changes: ${info.commitSummary}",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Installing over Flora preserves all projects, edits, and imported media.",
@@ -901,20 +884,11 @@ fun SettingsScreen(
                                             Text("Download & Install Update")
                                         }
                                     } else {
-                                        OutlinedButton(
-                                            onClick = {
-                                                runCatching {
-                                                    settingsContext.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadPageUrl)),
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Open GitHub Download (${info.artifactName})")
-                                        }
+                                        Text(
+                                            text = "Update package is being prepared. Please check again shortly.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
                                 AppUpdateDownloadState.Idle -> {
@@ -930,20 +904,11 @@ fun SettingsScreen(
                                             Text("Download & Install Update (${info.artifactName})")
                                         }
                                     } else {
-                                        OutlinedButton(
-                                            onClick = {
-                                                runCatching {
-                                                    settingsContext.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadPageUrl)),
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Open GitHub Download (${info.artifactName})")
-                                        }
+                                        Text(
+                                            text = "Update package is being prepared. Please check again shortly.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
                             }

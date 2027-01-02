@@ -158,7 +158,7 @@ class FloraUpdateInstallReceiver : BroadcastReceiver() {
                 )
                 FloraUpdateInstaller.publishStatus(
                     FloraInstallStatus.Error(
-                        "Package signature mismatch. Ensure CI caches the same signing keystore between builds.",
+                        "Update package signature does not match the installed app.",
                     ),
                 )
             }

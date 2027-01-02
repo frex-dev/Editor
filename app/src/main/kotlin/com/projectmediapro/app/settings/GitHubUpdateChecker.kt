@@ -94,7 +94,7 @@ class GitHubUpdateChecker(
             ?.getJSONObject(0)
 
         if (releaseMatch == null && latestRun == null) {
-            throw IOException("No successful GitHub builds or releases found yet.")
+            throw IOException("No update releases are available right now.")
         }
 
         val actionsRunNumber = latestRun?.optInt("run_number", 0)?.coerceAtLeast(0) ?: 0
@@ -361,7 +361,7 @@ class GitHubUpdateChecker(
         return try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IOException("GitHub API returned HTTP $code")
+                throw IOException("Update server returned HTTP $code")
             }
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
