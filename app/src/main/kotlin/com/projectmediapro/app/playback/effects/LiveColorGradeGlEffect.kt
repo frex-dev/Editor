@@ -701,7 +701,7 @@ void main() {
   vec3 scrim = mix(vec3(0.0), vec3(1.0), uScrimWhite);
   c = mix(c, scrim, clamp(uScrimAlpha, 0.0, 1.0));
   if (scopedFx) {
-    vec3 origCol = texture2D(uTexSampler, vTexCoord).rgb;
+    vec3 origCol = texture2D(uTexSampler, resolveUv(uv)).rgb * inBounds * glTransMask;
     c = mix(origCol, c, fxMask);
   }
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);

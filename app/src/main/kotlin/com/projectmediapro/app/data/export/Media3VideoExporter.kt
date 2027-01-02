@@ -582,8 +582,18 @@ class Media3VideoExporter(
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
         }
+        val pzSummary = exportVideoIntervals.joinToString("; ") { (s, e, c) ->
+            val pz = c.panZoom?.sanitized()
+            if (pz == null) "${c.id}[$s..$e]=null"
+            else "${c.id}[$s..$e]=s:${pz.startScale}->${pz.endScale},x:${pz.startOffsetX}->${pz.endOffsetX},y:${pz.startOffsetY}->${pz.endOffsetY},lnk:${pz.linked},id:${pz.isIdentity}"
+        }
+        com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
+            "Export",
+            "buildComp ${spec.width}x${spec.height} hasPanZoom=$hasAnyPanZoom hasGrade=$hasAnyColorGrade hasFx=$hasAnyFxLayers hasMask=$hasAnyMask hasOverlays=$hasOverlays | $pzSummary",
+        )
         if (hasAnyColorGrade) {
             val gradeIntervals = exportVideoIntervals.toList()
+            val loggedFirstGradeFrame = AtomicBoolean(false)
             val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
                 { ptsUs ->
                     EditorPlaybackMapper.evaluateBeatFx(project, (ptsUs / 1_000L).coerceAtLeast(0L))
@@ -631,7 +641,7 @@ class Media3VideoExporter(
                         graded
                     }
                 }
-                if (activeFx != null && !fxRegion.isFullFrame) {
+                val finalParams = if (activeFx != null && !fxRegion.isFullFrame) {
                     baseParams.copy(
                         fxRegionLeft = fxRegion.left,
                         fxRegionTop = fxRegion.top,
@@ -641,6 +651,13 @@ class Media3VideoExporter(
                 } else {
                     baseParams
                 }
+                if (loggedFirstGradeFrame.compareAndSet(false, true)) {
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
+                        "Export",
+                        "gradeFirstFrame ptsUs=$ptsUs tMs=$timelineMs scale=${finalParams.transitionScale} off=(${finalParams.transitionOffsetX},${finalParams.transitionOffsetY}) fxReg=(${finalParams.fxRegionLeft},${finalParams.fxRegionTop},${finalParams.fxRegionRight},${finalParams.fxRegionBottom})",
+                    )
+                }
+                finalParams
             }
             compositionVideoEffects.add(
                 LiveColorGradeGlEffect(
@@ -1327,10 +1344,9 @@ class Media3VideoExporter(
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     if (!finished.compareAndSet(false, true)) return
                     mainHandler.removeCallbacksAndMessages(null)
-                    log?.add(
-                        "TRANSFORMER_DONE",
-                        "$passLabel completed | durationMs=${exportResult.durationMs} fileSize=${exportResult.fileSizeBytes} videoFrames=${exportResult.videoFrameCount} videoEncoder=${exportResult.videoEncoderName} audioEncoder=${exportResult.audioEncoderName}",
-                    )
+                    val doneMsg = "$passLabel completed | durationMs=${exportResult.durationMs} fileSize=${exportResult.fileSizeBytes} videoFrames=${exportResult.videoFrameCount} videoEncoder=${exportResult.videoEncoderName} audioEncoder=${exportResult.audioEncoderName}"
+                    log?.add("TRANSFORMER_DONE", doneMsg)
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo("Export", doneMsg)
                     if (cont.isActive) {
                         onProgress(100)
                         cont.resume(Unit)
