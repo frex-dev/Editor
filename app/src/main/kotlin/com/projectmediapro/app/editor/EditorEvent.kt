@@ -127,6 +127,7 @@ sealed interface EditorEvent {
         val speed: Float,
         val speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
         val preservePitch: Boolean = true,
+        val customSpeedCurve: List<Float> = emptyList(),
     ) : EditorEvent
     data class ApplyTransform(
         val rotationDegrees: Int,

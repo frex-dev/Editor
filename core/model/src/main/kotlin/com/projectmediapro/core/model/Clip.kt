@@ -49,6 +49,7 @@ data class Clip(
     val isReversed: Boolean = false,
     val loopEnabled: Boolean = false,
     val panZoom: PanZoomConfig? = null,
+    val customSpeedCurve: List<Float> = emptyList(),
 ) {
     val hasActiveTransform: Boolean get() = (rotationDegrees % 360) != 0 || flipHorizontal || flipVertical
     val hasActiveAnimation: Boolean get() = animation != null && !animation.isIdentity

@@ -18,7 +18,8 @@ data class PanZoomConfig(
     val linked: Boolean = false,
 ) {
     val isIdentity: Boolean
-        get() = abs(startScale - 1f) < EPSILON &&
+        get() = !linked &&
+            abs(startScale - 1f) < EPSILON &&
             abs(endScale - 1f) < EPSILON &&
             abs(startOffsetX) < EPSILON &&
             abs(startOffsetY) < EPSILON &&

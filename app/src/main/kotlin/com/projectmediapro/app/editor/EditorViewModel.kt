@@ -366,7 +366,7 @@ class EditorViewModel(
                 }
             }
             is EditorEvent.ApplySpeed -> launchSerial {
-                timelineCoordinator.applySpeed(event.speed, event.speedRamp, event.preservePitch)
+                timelineCoordinator.applySpeed(event.speed, event.speedRamp, event.preservePitch, event.customSpeedCurve)
             }
             is EditorEvent.ApplyTransform -> launchSerial {
                 timelineCoordinator.applyTransform(

@@ -275,57 +275,84 @@ data class ColorGradeParams(
 
     fun lookLift(): FloatArray = when (look) {
         StudioLook.NONE -> floatArrayOf(0f, 0f, 0f)
-        StudioLook.CINEMA -> floatArrayOf(0.010f, 0.012f, 0.030f)
-        StudioLook.VINTAGE -> floatArrayOf(0.045f, 0.030f, 0.010f)
-        StudioLook.NOIR -> floatArrayOf(0.020f, 0.020f, 0.020f)
-        StudioLook.CYBER_NEON -> floatArrayOf(0.015f, 0.000f, 0.045f)
-        StudioLook.MOODY -> floatArrayOf(0.005f, 0.010f, 0.025f)
-        StudioLook.WARM -> floatArrayOf(0.030f, 0.015f, 0.000f)
-        StudioLook.COOL -> floatArrayOf(0.000f, 0.012f, 0.035f)
-        StudioLook.VIVID -> floatArrayOf(0.005f, 0.005f, 0.005f)
-        StudioLook.MATTE -> floatArrayOf(0.060f, 0.060f, 0.065f)
+        StudioLook.CINEMA -> floatArrayOf(0.015f, 0.025f, 0.065f)
+        StudioLook.VINTAGE -> floatArrayOf(0.080f, 0.055f, 0.015f)
+        StudioLook.NOIR -> floatArrayOf(0.015f, 0.015f, 0.015f)
+        StudioLook.CYBER_NEON -> floatArrayOf(0.060f, 0.000f, 0.110f)
+        StudioLook.MOODY -> floatArrayOf(0.005f, 0.020f, 0.055f)
+        StudioLook.WARM -> floatArrayOf(0.075f, 0.035f, -0.015f)
+        StudioLook.COOL -> floatArrayOf(-0.015f, 0.030f, 0.085f)
+        StudioLook.VIVID -> floatArrayOf(0.015f, 0.015f, 0.015f)
+        StudioLook.MATTE -> floatArrayOf(0.095f, 0.095f, 0.105f)
+        StudioLook.SEPIA -> floatArrayOf(0.090f, 0.055f, 0.005f)
+        StudioLook.POSTERIZE -> floatArrayOf(0.020f, 0.020f, 0.020f)
+        StudioLook.SOLARIZE -> floatArrayOf(0.040f, 0.010f, 0.080f)
+        StudioLook.DUOTONE_CYBER -> floatArrayOf(0.090f, 0.010f, 0.140f)
+        StudioLook.DUOTONE_SUNSET -> floatArrayOf(0.140f, 0.045f, 0.010f)
+        StudioLook.THERMAL -> floatArrayOf(0.120f, 0.020f, -0.040f)
+        StudioLook.XRAY -> floatArrayOf(-0.040f, 0.060f, 0.120f)
+        StudioLook.POP_ART -> floatArrayOf(0.030f, 0.015f, 0.030f)
         else -> floatArrayOf(0f, 0f, 0f)
     }
 
 
     fun lookGain(): FloatArray = when (look) {
         StudioLook.NONE -> floatArrayOf(1f, 1f, 1f)
-        StudioLook.CINEMA -> floatArrayOf(1.02f, 1.00f, 0.96f)
-        StudioLook.VINTAGE -> floatArrayOf(1.06f, 0.98f, 0.86f)
-        StudioLook.NOIR -> floatArrayOf(1.05f, 1.05f, 1.05f)
-        StudioLook.CYBER_NEON -> floatArrayOf(0.98f, 1.02f, 1.12f)
-        StudioLook.MOODY -> floatArrayOf(0.94f, 0.97f, 1.05f)
-        StudioLook.WARM -> floatArrayOf(1.08f, 1.00f, 0.90f)
-        StudioLook.COOL -> floatArrayOf(0.92f, 1.00f, 1.10f)
-        StudioLook.VIVID -> floatArrayOf(1.04f, 1.04f, 1.04f)
-        StudioLook.MATTE -> floatArrayOf(0.92f, 0.92f, 0.92f)
+        StudioLook.CINEMA -> floatArrayOf(1.10f, 1.00f, 0.90f)
+        StudioLook.VINTAGE -> floatArrayOf(1.14f, 1.00f, 0.78f)
+        StudioLook.NOIR -> floatArrayOf(1.08f, 1.08f, 1.08f)
+        StudioLook.CYBER_NEON -> floatArrayOf(1.05f, 0.94f, 1.24f)
+        StudioLook.MOODY -> floatArrayOf(0.86f, 0.94f, 1.12f)
+        StudioLook.WARM -> floatArrayOf(1.18f, 1.02f, 0.80f)
+        StudioLook.COOL -> floatArrayOf(0.82f, 1.02f, 1.20f)
+        StudioLook.VIVID -> floatArrayOf(1.08f, 1.08f, 1.08f)
+        StudioLook.MATTE -> floatArrayOf(0.88f, 0.88f, 0.88f)
+        StudioLook.SEPIA -> floatArrayOf(1.16f, 0.98f, 0.72f)
+        StudioLook.POSTERIZE -> floatArrayOf(1.14f, 1.14f, 1.14f)
+        StudioLook.SOLARIZE -> floatArrayOf(1.12f, 0.92f, 1.22f)
+        StudioLook.DUOTONE_CYBER -> floatArrayOf(1.18f, 0.82f, 1.28f)
+        StudioLook.DUOTONE_SUNSET -> floatArrayOf(1.26f, 0.96f, 0.70f)
+        StudioLook.THERMAL -> floatArrayOf(1.32f, 0.95f, 0.65f)
+        StudioLook.XRAY -> floatArrayOf(0.65f, 1.10f, 1.32f)
+        StudioLook.POP_ART -> floatArrayOf(1.16f, 1.12f, 1.16f)
         else -> floatArrayOf(1f, 1f, 1f)
     }
 
 
     fun lookSaturation(): Float = when (look) {
         StudioLook.NONE -> 1f
-        StudioLook.CINEMA -> 0.92f
-        StudioLook.VINTAGE -> 0.80f
+        StudioLook.CINEMA -> 0.88f
+        StudioLook.VINTAGE -> 0.72f
         StudioLook.NOIR -> 0f
-        StudioLook.CYBER_NEON -> 1.25f
-        StudioLook.MOODY -> 0.85f
-        StudioLook.WARM -> 1.05f
-        StudioLook.COOL -> 0.95f
-        StudioLook.VIVID -> 1.35f
-        StudioLook.MATTE -> 0.88f
-        StudioLook.POP_ART -> 1.55f
+        StudioLook.CYBER_NEON -> 1.45f
+        StudioLook.MOODY -> 0.74f
+        StudioLook.WARM -> 1.18f
+        StudioLook.COOL -> 0.92f
+        StudioLook.VIVID -> 1.55f
+        StudioLook.MATTE -> 0.78f
+        StudioLook.SEPIA -> 0.35f
+        StudioLook.POSTERIZE -> 1.45f
+        StudioLook.SOLARIZE -> 1.35f
+        StudioLook.DUOTONE_CYBER -> 1.50f
+        StudioLook.DUOTONE_SUNSET -> 1.45f
+        StudioLook.THERMAL -> 1.60f
+        StudioLook.XRAY -> 0.40f
+        StudioLook.POP_ART -> 1.70f
         else -> 1f
     }
 
 
     fun lookContrast(): Float = when (look) {
-        StudioLook.NOIR -> 1.22f
-        StudioLook.CINEMA -> 1.10f
-        StudioLook.MOODY -> 1.08f
-        StudioLook.MATTE -> 0.88f
-        StudioLook.VIVID -> 1.06f
-        StudioLook.POP_ART -> 1.28f
+        StudioLook.NOIR -> 1.32f
+        StudioLook.CINEMA -> 1.18f
+        StudioLook.MOODY -> 1.16f
+        StudioLook.MATTE -> 0.82f
+        StudioLook.VIVID -> 1.15f
+        StudioLook.POSTERIZE -> 1.35f
+        StudioLook.SOLARIZE -> 1.30f
+        StudioLook.THERMAL -> 1.35f
+        StudioLook.XRAY -> 1.28f
+        StudioLook.POP_ART -> 1.38f
         else -> 1f
     }
 

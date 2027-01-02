@@ -41,7 +41,13 @@ object SpeedRampEvaluator {
     private val HERO_FREEZE_CURVE = floatArrayOf(2.0f, 1.6f, 0.35f, 0.25f, 0.25f, 0.35f, 1.8f, 2.4f)
     private val WAVE_FLOW_CURVE = floatArrayOf(0.6f, 1.0f, 1.6f, 1.0f, 0.6f, 1.0f, 1.6f, 1.0f)
 
-    fun segmentSpeeds(preset: SpeedRampPreset): FloatArray = when (preset) {
+    fun segmentSpeeds(preset: SpeedRampPreset, customCurve: List<Float> = emptyList()): FloatArray {
+        if (customCurve.size >= 2) {
+            return FloatArray(customCurve.size) { i ->
+                customCurve[i].coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED)
+            }
+        }
+        return when (preset) {
         SpeedRampPreset.NONE -> floatArrayOf(Clip.DEFAULT_PLAYBACK_SPEED)
         SpeedRampPreset.MONTAGE -> MONTAGE_CURVE.copyOf()
         SpeedRampPreset.HERO -> HERO_CURVE.copyOf()
@@ -58,6 +64,7 @@ object SpeedRampEvaluator {
         SpeedRampPreset.SMOOTH_BOUNCE -> SMOOTH_BOUNCE_CURVE.copyOf()
         SpeedRampPreset.HERO_FREEZE -> HERO_FREEZE_CURVE.copyOf()
         SpeedRampPreset.WAVE_FLOW -> WAVE_FLOW_CURVE.copyOf()
+        }
     }
 
     fun speedAt(
@@ -105,15 +112,16 @@ object SpeedRampEvaluator {
         sourceSpanMs: Long,
         baseSpeed: Float,
         preset: SpeedRampPreset,
+        customCurve: List<Float> = emptyList(),
     ): Long {
         if (sourceSpanMs <= 0L) return 0L
         val sourceRational = RationalTime.fromMilliseconds(sourceSpanMs)
-        if (preset == SpeedRampPreset.NONE) {
+        if (preset == SpeedRampPreset.NONE && customCurve.size < 2) {
             val safeSpeed = TimelineSanitizer.sanitizeSpeed(baseSpeed)
             if (safeSpeed == Clip.DEFAULT_PLAYBACK_SPEED) return sourceSpanMs
             return (sourceRational / RationalTime.fromSpeed(safeSpeed)).toMilliseconds().coerceAtLeast(1L)
         }
-        val speeds = segmentSpeeds(preset)
+        val speeds = segmentSpeeds(preset, customCurve)
         val segSource = sourceRational / RationalTime.of(speeds.size.toLong())
         var total = RationalTime.ZERO
         for (s in speeds) {

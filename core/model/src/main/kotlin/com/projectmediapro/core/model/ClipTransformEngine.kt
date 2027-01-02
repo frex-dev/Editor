@@ -7,15 +7,21 @@ object ClipTransformEngine {
         speed: Float,
         speedRamp: SpeedRampPreset = SpeedRampPreset.NONE,
         preservePitch: Boolean = true,
+        customSpeedCurve: List<Float> = emptyList(),
     ): Project {
-        val safeSpeed = if (speedRamp == SpeedRampPreset.NONE) TimelineSanitizer.sanitizeSpeed(speed) else Clip.DEFAULT_PLAYBACK_SPEED
+        val cleanCurve = if (customSpeedCurve.size >= 2) {
+            customSpeedCurve.map { it.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED) }
+        } else {
+            emptyList()
+        }
+        val safeSpeed = if (speedRamp == SpeedRampPreset.NONE && cleanCurve.isEmpty()) TimelineSanitizer.sanitizeSpeed(speed) else Clip.DEFAULT_PLAYBACK_SPEED
         return TrackMutations.modifyClipTrack(project = project, clipId = clipId, trackFilter = { it == TrackType.VIDEO || it == TrackType.AUDIO }) { clips, clipIndex ->
             val clip = clips[clipIndex]
             val sourceDurationMs = TimelineSanitizer.effectiveSourceDurationMs(clip)
             val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
             val trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
             val trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip)
-            val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, speedRamp)
+            val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, speedRamp, cleanCurve)
             val updatedEffects = clip.visualEffects?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
             val updatedAnimation = clip.animation?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
             if (clip.playbackSpeed == safeSpeed && clip.speedRamp == speedRamp && clip.preservePitch == preservePitch && clip.durationMs == newDurationMs && clip.visualEffects == updatedEffects && clip.animation == updatedAnimation) return@modifyClipTrack null

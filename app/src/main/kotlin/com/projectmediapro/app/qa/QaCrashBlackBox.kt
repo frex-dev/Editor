@@ -94,7 +94,7 @@ object QaCrashBlackBox {
         val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
         val trail = sanitizeForShare(recentBreadcrumbsSnapshot())
         val payload = buildString {
-            appendLine("=== Zygma Crash Black Box ===")
+            appendLine("=== Flora Crash Black Box ===")
             appendLine("Time: $timestamp")
             appendLine("App: $appVersionName | Device: ${Build.MANUFACTURER} ${Build.MODEL} | API ${Build.VERSION.SDK_INT} | MaxHeap: ${maxHeapMb}MB")
             appendLine("Thread: $safeThread")

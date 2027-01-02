@@ -127,13 +127,14 @@ class EditorTimelineCoordinator(
         speed: Float,
         speedRamp: SpeedRampPreset,
         preservePitch: Boolean = true,
+        customSpeedCurve: List<Float> = emptyList(),
     ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
             val updated = when (selected.trackType) {
                 TrackType.OVERLAY -> OverlayTrackEngine.setPipSpeed(project, selected.clip.id, speed)
                 TrackType.VIDEO, TrackType.AUDIO ->
-                    ClipTransformEngine.setSpeed(project, selected.clip.id, speed, speedRamp, preservePitch)
+                    ClipTransformEngine.setSpeed(project, selected.clip.id, speed, speedRamp, preservePitch, customSpeedCurve)
                 TrackType.TEXT -> project
             }
             updated.takeIf { it != project }

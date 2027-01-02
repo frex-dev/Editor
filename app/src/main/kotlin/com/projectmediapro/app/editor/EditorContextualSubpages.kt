@@ -1166,13 +1166,13 @@ internal fun ContextualAnimationSubpage(
                 }
             }
 
-            LazyHorizontalGrid(
-                rows = GridCells.Fixed(2),
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 when (tab) {
                     0 -> items(ClipInAnimation.entries, key = { "in_${it.name}" }) { preset ->
@@ -1254,9 +1254,9 @@ private fun AnimationPresetCard(
 ) {
     Box(
         modifier = Modifier
-            .width(70.dp)
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(6.dp))
             .background(
                 if (selected) EditorStudioTokens.TrackVoice.copy(alpha = 0.24f)
                 else EditorStudioTokens.ChromeElevated,
@@ -1290,14 +1290,30 @@ internal fun ContextualSpeedSubpage(
 ) {
     var speed by remember(clip.id, clip.playbackSpeed) { mutableFloatStateOf(clip.playbackSpeed) }
     var ramp by remember(clip.id, clip.speedRamp) { mutableStateOf(clip.speedRamp) }
+    var customPoints by remember(clip.id, clip.customSpeedCurve, clip.speedRamp, clip.playbackSpeed) {
+        val initPts = if (clip.customSpeedCurve.size >= 2) {
+            clip.customSpeedCurve
+        } else if (clip.speedRamp != SpeedRampPreset.NONE) {
+            SpeedRampEvaluator.segmentSpeeds(clip.speedRamp).toList()
+        } else {
+            List(8) { clip.playbackSpeed.coerceIn(0.25f, 4.0f) }
+        }
+        mutableStateOf(initPts)
+    }
+    var activeNodeIdx by remember(clip.id) { mutableIntStateOf(-1) }
     val presets = remember { listOf(0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f) }
 
-    fun push(nextSpeed: Float = speed, nextRamp: SpeedRampPreset = ramp) {
+    fun push(
+        nextSpeed: Float = speed,
+        nextRamp: SpeedRampPreset = ramp,
+        nextCurve: List<Float> = emptyList(),
+    ) {
         onEvent(
             EditorEvent.ApplySpeed(
                 speed = nextSpeed.coerceIn(Clip.MIN_PLAYBACK_SPEED, Clip.MAX_PLAYBACK_SPEED),
                 speedRamp = nextRamp,
                 preservePitch = clip.preservePitch,
+                customSpeedCurve = nextCurve,
             ),
         )
     }
@@ -1309,34 +1325,108 @@ internal fun ContextualSpeedSubpage(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Live speed curve graph
-        Canvas(
+        // Taller interactive editable speed curve graph (drag nodes vertically to reshape speed)
+        val latestPts by rememberUpdatedState(customPoints)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .height(104.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(EditorStudioTokens.ChromeBar)
-                .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp)),
-        ) {
-            val segs = SpeedRampEvaluator.segmentSpeeds(ramp).map { (it * speed).coerceIn(0.25f, 8f) }
-            val baseY = size.height * 0.78f
-            drawLine(
-                color = EditorStudioTokens.Hairline,
-                start = androidx.compose.ui.geometry.Offset(0f, baseY),
-                end = androidx.compose.ui.geometry.Offset(size.width, baseY),
-                strokeWidth = 1.dp.toPx(),
-            )
-            if (segs.isNotEmpty()) {
-                val path = Path()
-                val stepX = if (segs.size > 1) size.width / (segs.size - 1) else size.width
-                segs.forEachIndexed { idx, v ->
-                    val x = idx * stepX
-                    val norm = ((v - 0.25f) / 4.25f).coerceIn(0.06f, 0.94f)
-                    val y = size.height - norm * size.height
-                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp))
+                .pointerInput(clip.id) {
+                    detectTapGestures { pos ->
+                        val pts = latestPts.toMutableList()
+                        if (pts.size >= 2 && size.width > 0 && size.height > 0) {
+                            val idx = ((pos.x / size.width.toFloat()) * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
+                            val norm = (1f - pos.y / size.height.toFloat()).coerceIn(0.04f, 0.96f)
+                            val nextVal = (0.25f + norm * 3.75f).coerceIn(0.25f, 4.0f)
+                            pts[idx] = nextVal
+                            activeNodeIdx = idx
+                            customPoints = pts
+                            ramp = SpeedRampPreset.NONE
+                            push(nextSpeed = 1f, nextRamp = SpeedRampPreset.NONE, nextCurve = pts)
+                        }
+                    }
                 }
-                drawPath(path, EditorStudioTokens.TrackVideo, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+                .pointerInput(clip.id) {
+                    detectVerticalDragGestures(
+                        onDragStart = { pos ->
+                            val count = latestPts.size.coerceAtLeast(2)
+                            activeNodeIdx = ((pos.x / size.width.toFloat().coerceAtLeast(1f)) * (count - 1))
+                                .roundToInt().coerceIn(0, count - 1)
+                        },
+                        onDragEnd = {
+                            push(nextSpeed = 1f, nextRamp = SpeedRampPreset.NONE, nextCurve = latestPts)
+                            activeNodeIdx = -1
+                        },
+                        onDragCancel = { activeNodeIdx = -1 },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val idx = activeNodeIdx
+                            val pts = latestPts.toMutableList()
+                            if (idx in pts.indices && size.height > 0) {
+                                val norm = (1f - change.position.y / size.height.toFloat()).coerceIn(0.04f, 0.96f)
+                                val nextVal = (0.25f + norm * 3.75f).coerceIn(0.25f, 4.0f)
+                                pts[idx] = nextVal
+                                customPoints = pts
+                                ramp = SpeedRampPreset.NONE
+                            }
+                        },
+                    )
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
+                val guideSpeeds = listOf(0.5f, 1.0f, 2.0f, 3.0f)
+                guideSpeeds.forEach { gs ->
+                    val norm = ((gs - 0.25f) / 3.75f).coerceIn(0.04f, 0.96f)
+                    val gy = size.height - norm * size.height
+                    drawLine(
+                        color = if (gs == 1.0f) EditorStudioTokens.SelectionGold.copy(alpha = 0.45f) else EditorStudioTokens.Hairline.copy(alpha = 0.6f),
+                        start = Offset(0f, gy),
+                        end = Offset(size.width, gy),
+                        strokeWidth = if (gs == 1.0f) 1.2.dp.toPx() else 0.7.dp.toPx(),
+                    )
+                }
+                val segs = customPoints
+                if (segs.size >= 2) {
+                    val path = Path()
+                    val stepX = size.width / (segs.size - 1)
+                    val coords = segs.mapIndexed { idx, v ->
+                        val x = idx * stepX
+                        val norm = ((v - 0.25f) / 3.75f).coerceIn(0.04f, 0.96f)
+                        val y = size.height - norm * size.height
+                        Offset(x, y)
+                    }
+                    coords.forEachIndexed { idx, pt ->
+                        if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                    }
+                    drawPath(path, EditorStudioTokens.TrackVideo, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
+                    coords.forEachIndexed { idx, pt ->
+                        val isHot = idx == activeNodeIdx
+                        drawCircle(
+                            color = if (isHot) EditorStudioTokens.SelectionGold else Color.White,
+                            radius = if (isHot) 5.5.dp.toPx() else 3.8.dp.toPx(),
+                            center = pt,
+                        )
+                        drawCircle(
+                            color = EditorStudioTokens.TrackVideo,
+                            radius = if (isHot) 3.dp.toPx() else 2.dp.toPx(),
+                            center = pt,
+                        )
+                    }
+                }
             }
+            Text(
+                text = if (activeNodeIdx in customPoints.indices) {
+                    String.format(Locale.US, "Point %d: %.2fx", activeNodeIdx + 1, customPoints[activeNodeIdx])
+                } else {
+                    "Drag curve points to edit speed (1x = gold line)"
+                },
+                fontSize = 8.sp,
+                color = EditorStudioTokens.TextMuted,
+                modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 6.dp, vertical = 3.dp),
+            )
         }
 
         // Piecewise Speed Slider: 0..0.25 maps 0.125x..1.0x (1x at exact 1/4 mark), 0.25..1.0 maps 1.0x..8.0x

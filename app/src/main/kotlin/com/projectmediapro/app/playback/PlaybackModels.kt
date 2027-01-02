@@ -16,6 +16,7 @@ import com.projectmediapro.app.playback.effects.ShapeMaskParams
 import com.projectmediapro.app.playback.effects.TrackMatteParams
 import com.projectmediapro.core.model.ClipAnimationConfig
 import com.projectmediapro.core.model.ClipVisualEffects
+import com.projectmediapro.core.model.PanZoomConfig
 import com.projectmediapro.core.model.FloraFxRegion
 import com.projectmediapro.core.model.SpeechWindowMs
 import com.projectmediapro.core.model.SpeedRampEvaluator
@@ -88,6 +89,7 @@ data class PlaybackVideoSegment(
     val glow: GlowParams = GlowParams.DISABLED,
     val lut: CubeLutParams = CubeLutParams.DISABLED,
     val cornerPin: CornerPinParams = CornerPinParams.DISABLED,
+    val panZoom: PanZoomConfig? = null,
 ) {
     val hasTransitions: Boolean
         get() = visualEffects?.hasGradeTransitions == true || (animation != null && !animation.isIdentity)

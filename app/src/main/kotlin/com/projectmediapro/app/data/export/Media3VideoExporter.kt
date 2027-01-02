@@ -32,6 +32,7 @@ import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
 import com.projectmediapro.core.model.CanvasBackground
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
@@ -558,7 +559,8 @@ class Media3VideoExporter(
             project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasGlow == true }
         val hasAnyFxRain = project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasRainGlass == true }
         // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
-        val hasGlVideoEffects = hasBeatFx || hasAnyFxLayers || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyFxRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
+        val hasAnyPanZoom = exportVideoIntervals.any { it.third.panZoom?.sanitized()?.isIdentity == false }
+        val hasGlVideoEffects = hasBeatFx || hasAnyFxLayers || hasAnyPanZoom || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyFxRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
             clip.visualEffects?.hasFades == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -748,6 +750,29 @@ class Media3VideoExporter(
                     },
                     runSynchronously = true,
                 ),
+            )
+        }
+        if (hasAnyPanZoom) {
+            val pzIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, clip.panZoom?.sanitized()?.takeUnless { it.isIdentity })
+            }
+            compositionVideoEffects.add(
+                MatrixTransformation { ptsUs ->
+                    val tMs = ptsUs / 1_000L
+                    val active = pzIntervals.firstOrNull { (s, e, _) -> tMs in s..e }
+                        ?: pzIntervals.lastOrNull { (s, _, _) -> tMs >= s }
+                    val pz = active?.third
+                    val m = android.graphics.Matrix()
+                    if (pz != null) {
+                        val span = (active.second - active.first).coerceAtLeast(1L)
+                        val progress = ((tMs - active.first).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                        val eval = pz.evaluateAt(progress)
+                        m.postScale(eval.scale, eval.scale)
+                        // OpenGL NDC spans [-1, +1] (width=2, height=2) with Y pointing up
+                        m.postTranslate(eval.offsetXFraction * 2f, -eval.offsetYFraction * 2f)
+                    }
+                    m
+                },
             )
         }
         if (hasAnyMask) {

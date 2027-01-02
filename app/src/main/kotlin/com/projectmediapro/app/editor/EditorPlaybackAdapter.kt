@@ -138,6 +138,7 @@ object EditorPlaybackMapper {
                     glow = toGlowParams(clip.visualEffects?.glow),
                     lut = toCubeLutParams(clip.visualEffects?.customLut),
                     cornerPin = CornerPinParams.fromConfig(clip.visualEffects?.cornerPin),
+                    panZoom = clip.panZoom,
                 )
                 val singleSourceSpan = (sourceDuration - trimStart).coerceAtLeast(1L)
                 val requestedSourceSpan = (trimEnd - trimStart).coerceAtLeast(1L)

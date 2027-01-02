@@ -31,7 +31,7 @@ sealed interface FloraInstallStatus {
  */
 object FloraUpdateInstaller {
     private const val ACTION_INSTALL_RESULT = "com.projectmediapro.app.action.FLORA_UPDATE_INSTALL_RESULT"
-    private const val SESSION_ENTRY_NAME = "flora_update.apk"
+    private const val SESSION_ENTRY_NAME = "Flora"
 
     private val _status = MutableStateFlow<FloraInstallStatus>(FloraInstallStatus.Idle)
     val status: StateFlow<FloraInstallStatus> = _status.asStateFlow()
@@ -73,6 +73,7 @@ object FloraUpdateInstaller {
         val installer = appContext.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(appContext.packageName)
+            setAppLabel("Flora")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
@@ -178,8 +179,9 @@ class FloraUpdateInstallReceiver : BroadcastReceiver() {
 class FloraPackageReplacedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        // Clean up any cached update APK left over from the install
+        // Clean up any cached update APK and clear previous-version diagnostic logs
         runCatching { File(context.cacheDir, "flora_updates").deleteRecursively() }
+        runCatching { File(context.filesDir, "flora_logs/flora_diagnostics.txt").delete() }
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: Intent(context, MainActivity::class.java)
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

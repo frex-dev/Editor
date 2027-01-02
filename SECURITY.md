@@ -1,6 +1,6 @@
 # Security Policy
 
-Zygma is an offline-first Android video editor designed to keep all user media, voiceovers, projects, and machine-learning inference strictly on-device.
+Flora is an offline-first Android video editor designed to keep all user media, voiceovers, projects, and machine-learning inference strictly on-device.
 
 ---
 
@@ -21,7 +21,7 @@ Security fixes are released on the active `1.0.x` codebase (`arm64-v8a`).
 
 1. Open a private report via **[GitHub Security Advisories](https://github.com/kxzyte01-cloud/Project-Media-Pro/security/advisories/new)**.
 2. Include the affected branch or commit SHA, Android version/device, reproduction steps, and a minimal proof-of-concept file or crash trace.
-3. Zygma is maintained independently on a best-effort basis. Please allow reasonable time for triage and a verified patch before public disclosure.
+3. Flora is maintained independently on a best-effort basis. Please allow reasonable time for triage and a verified patch before public disclosure.
 
 <details>
 <summary>Recommended Report Template</summary>

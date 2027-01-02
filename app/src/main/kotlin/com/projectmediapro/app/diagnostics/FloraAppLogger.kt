@@ -49,9 +49,13 @@ object FloraAppLogger {
         logFile = file
         runCatching {
             val prefs = application.getSharedPreferences("flora_logger_prefs", Context.MODE_PRIVATE)
-            val currentStamp = "${BuildConfig.VERSION_CODE}_${BuildConfig.CI_RUN_NUMBER}_${BuildConfig.VERSION_NAME}"
+            val updateTime = runCatching {
+                @Suppress("DEPRECATION")
+                application.packageManager.getPackageInfo(application.packageName, 0).lastUpdateTime
+            }.getOrDefault(0L)
+            val currentStamp = "${BuildConfig.VERSION_CODE}_${BuildConfig.CI_RUN_NUMBER}_${BuildConfig.VERSION_NAME}_$updateTime"
             val savedStamp = prefs.getString("last_version_stamp", null)
-            if (savedStamp != null && savedStamp != currentStamp && file.exists()) {
+            if (savedStamp != currentStamp && file.exists()) {
                 file.writeText("", Charsets.UTF_8)
             }
             if (savedStamp != currentStamp) {

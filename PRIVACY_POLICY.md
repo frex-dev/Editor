@@ -1,12 +1,12 @@
-# Zygma — Privacy Policy
+# Flora — Privacy Policy
 
 
 **Effective:** December 2026
-**Summary:** Zygma is an offline-first video editor. Your media never leaves your device.
+**Summary:** Flora is an offline-first video editor. Your media never leaves your device.
 
 
 ## What we collect
-**Nothing.** Zygma has no accounts, no analytics, no telemetry, no crash
+**Nothing.** Flora has no accounts, no analytics, no telemetry, no crash
 reporting, no advertising identifiers, and no background network activity. We do not
 collect, transmit, sell, or share any personal data.
 

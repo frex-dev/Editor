@@ -1,6 +1,8 @@
 package com.projectmediapro.app.editor
 
 import android.os.SystemClock
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -595,6 +597,7 @@ fun EditorMultiTrackTimeline(
             // Fixed Center Playhead Line Overlay (tap cap to toggle marker at playhead)
             CenterFixedPlayheadBeam(
                 playheadFlow = playheadFlow,
+                beatMarkers = project.beatMarkers,
                 onToggleMarker = {
                     onEvent(EditorEvent.ToggleMarkerAtPlayhead(playheadFlow.value))
                 },
@@ -606,6 +609,7 @@ fun EditorMultiTrackTimeline(
 @Composable
 private fun CenterFixedPlayheadBeam(
     playheadFlow: StateFlow<Long>,
+    beatMarkers: List<BeatMarker>,
     onToggleMarker: () -> Unit,
 ) {
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
@@ -615,6 +619,14 @@ private fun CenterFixedPlayheadBeam(
     val secs = totalSec % 60L
     val tenths = (safeMs % 1_000L) / 100L
     val stampText = "%02d:%02d.%d".format(mins, secs, tenths)
+    val onMarker = remember(safeMs, beatMarkers) {
+        beatMarkers.any { abs(it.timeMs - safeMs) <= 130L }
+    }
+    val beamColor by animateColorAsState(
+        targetValue = if (onMarker) EditorStudioTokens.TrackFx else EditorStudioTokens.PlayheadRed,
+        animationSpec = tween(durationMillis = if (onMarker) 70 else 260),
+        label = "playhead_marker_pink",
+    )
 
     Box(
         modifier = Modifier
@@ -626,7 +638,7 @@ private fun CenterFixedPlayheadBeam(
             val x = size.width / 2f
             val capHeight = 16.dp.toPx()
             val capHalfW = 5.dp.toPx()
-            val red = EditorStudioTokens.PlayheadRed
+            val red = beamColor
 
             drawLine(
                 color = Color.Black.copy(alpha = 0.55f),
@@ -653,7 +665,7 @@ private fun CenterFixedPlayheadBeam(
                 .align(Alignment.TopCenter)
                 .padding(top = 1.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(EditorStudioTokens.PlayheadRed.copy(alpha = 0.94f))
+                .background(beamColor.copy(alpha = 0.94f))
                 .border(0.75.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
                 .clickable(onClick = onToggleMarker)
                 .padding(horizontal = 6.dp, vertical = 1.5.dp),

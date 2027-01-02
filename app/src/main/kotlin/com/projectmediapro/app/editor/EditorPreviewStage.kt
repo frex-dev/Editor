@@ -752,7 +752,7 @@ private fun PreviewDynamicLayers(
                 }
         }
         for (window in overlayWindows) {
-            if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
+            if (playheadMs < window.startMs || playheadMs > window.endMs) continue
             val overlay = window.clip
             key(overlay.id) {
                 val startMs = window.startMs
@@ -1033,7 +1033,7 @@ private fun PreviewDynamicLayers(
             }
         }
         for (window in textWindows) {
-            if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
+            if (playheadMs < window.startMs || playheadMs > window.endMs) continue
             val textClip = window.clip
             key(textClip.id) {
                 val startMs = window.startMs
@@ -1951,6 +1951,20 @@ private fun buildColorMatrixValues(params: ColorGradeParams): FloatArray? {
     )
     toneMatrix.timesAssign(hueMatrix)
     toneMatrix.timesAssign(satMatrix)
+    if (hasLook && (params.look == StudioLook.NEGATIVE || params.look == StudioLook.XRAY)) {
+        val invAmt = lookAmt.coerceIn(0f, 1f)
+        val diag = 1f - 2f * invAmt
+        val shift = 255f * invAmt
+        val invertMatrix = ColorMatrix(
+            floatArrayOf(
+                diag, 0f, 0f, 0f, shift,
+                0f, diag, 0f, 0f, shift,
+                0f, 0f, diag, 0f, shift,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        )
+        toneMatrix.timesAssign(invertMatrix)
+    }
     return toneMatrix.values
 }
 

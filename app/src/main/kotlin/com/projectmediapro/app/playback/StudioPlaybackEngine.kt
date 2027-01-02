@@ -1195,7 +1195,8 @@ class StudioPlaybackEngine(
         val anyAutoCutout = timeline.videoSegments.any { it.autoCutout.isActive }
         // Parity with Media3VideoExporter's `hasAnyMask` gate (still-image clips included): a mask
         // applied to any video or still clip must mount ShapeMaskGlEffect in preview exactly as in export.
-        val anyMask = timeline.videoSegments.any { it.mask.enabled }
+        // Keep ShapeMaskGlEffect permanently mounted (no-op when DISABLED) so adding/editing masks never freezes ExoPlayer.
+        val anyMask = true
         val anyTrackMatte = timeline.videoSegments.any { it.trackMatte.isActive }
         val anyLayerStyle = timeline.videoSegments.any { it.layerStyle.isActive }
         val requestedNames = buildList {
@@ -1674,6 +1675,30 @@ class StudioPlaybackEngine(
             lastAppliedGlow = effectiveGlow
             anyVisualChanged = true
         }
+        val resolvedMask = if (segment.mask.enabled && segment.panZoom != null && !segment.panZoom.isIdentity) {
+            val durMs = segment.timelineDurationMs.coerceAtLeast(1L)
+            val progress = (positionInClipMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+            val pz = segment.panZoom.evaluateAt(progress)
+            val invScale = (1f / pz.scale.coerceAtLeast(0.05f))
+            segment.mask.copy(
+                layers = segment.mask.layers.map { l ->
+                    l.copy(
+                        centerX = (0.5f + (l.centerX - 0.5f - pz.offsetXFraction) * invScale).coerceIn(-0.5f, 1.5f),
+                        centerY = (0.5f + (l.centerY - 0.5f - pz.offsetYFraction) * invScale).coerceIn(-0.5f, 1.5f),
+                        widthFraction = (l.widthFraction * invScale).coerceIn(0.02f, 2.5f),
+                        heightFraction = (l.heightFraction * invScale).coerceIn(0.02f, 2.5f),
+                        feather = (l.feather * invScale).coerceIn(0f, 0.5f),
+                    )
+                },
+            )
+        } else {
+            segment.mask
+        }
+        if (resolvedMask != lastAppliedMask) {
+            maskEffect.update(resolvedMask)
+            lastAppliedMask = resolvedMask
+            anyVisualChanged = true
+        }
         if (allowPausedRedraw && anyVisualChanged && !_isPlaying.value) {
             forcePausedFrameRedraw(forceImmediate = false)
         }
@@ -1684,10 +1709,6 @@ class StudioPlaybackEngine(
         if (segment.autoCutout != lastAppliedAutoCutout) {
             autoCutoutEffect.update(segment.autoCutout)
             lastAppliedAutoCutout = segment.autoCutout
-        }
-        if (segment.mask != lastAppliedMask) {
-            maskEffect.update(segment.mask)
-            lastAppliedMask = segment.mask
         }
         if (segment.trackMatte != lastAppliedTrackMatte) {
             trackMatteEffect.update(segment.trackMatte)
