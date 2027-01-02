@@ -1677,7 +1677,7 @@ class StudioPlaybackEngine(
         }
         val resolvedMask = if (segment.mask.enabled && segment.panZoom != null && !segment.panZoom.isIdentity) {
             val durMs = segment.timelineDurationMs.coerceAtLeast(1L)
-            val progress = (positionInClipMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+            val progress = (posInClip.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
             val pz = segment.panZoom.evaluateAt(progress)
             val invScale = (1f / pz.scale.coerceAtLeast(0.05f))
             segment.mask.copy(
