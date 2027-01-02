@@ -783,7 +783,7 @@ private fun RadialSmartSizePanel(
     val sourceSizeMb = remember(videoClips, durationSec) {
         var totalBytes = 0L
         for (c in videoClips) {
-            val uri = c.sourceUri
+            val uri = c.mediaUri
             if (uri.startsWith("/") || uri.startsWith("file://")) {
                 val path = uri.removePrefix("file://")
                 runCatching {
