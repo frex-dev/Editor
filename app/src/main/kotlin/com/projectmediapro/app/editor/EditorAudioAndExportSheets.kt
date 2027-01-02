@@ -1124,10 +1124,19 @@ internal fun ExportQualitySheet(
             Text("Resolution", style = MaterialTheme.typography.labelMedium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items = ExportQuality.entries, key = { it.name }) { q ->
+                    val qLabel = when (q) {
+                        ExportQuality.SD_360P -> "360p"
+                        ExportQuality.SD_480P -> "480p"
+                        ExportQuality.HD_720P -> "720p"
+                        ExportQuality.FULL_HD_1080P -> "1080p"
+                        ExportQuality.QHD_1440P -> "1440p"
+                        ExportQuality.UHD_4K -> "4K"
+                        ExportQuality.CUSTOM -> "Custom"
+                    }
                     FilterChip(
                         selected = quality == q,
                         onClick = { quality = q },
-                        label = { Text(q.name.replace('_', ' ')) },
+                        label = { Text(qLabel) },
                     )
                 }
             }
@@ -1171,13 +1180,13 @@ internal fun ExportQualitySheet(
                     )
                 }
             }
-            val displayedBitrateMbps = if (customBitrateMbps < 0.1f) presetMbps else customBitrateMbps
-            val bitrateLabel = String.format(Locale.US, "%.1f Mbps", displayedBitrateMbps.coerceIn(1f, 50f))
+            val displayedBitrateMbps = if (customBitrateMbps < 0.05f) presetMbps else customBitrateMbps
+            val bitrateLabel = String.format(Locale.US, "%.2f Mbps", displayedBitrateMbps.coerceIn(0.25f, 50f))
             LabeledSlider(
                 label = "Bitrate",
                 valueText = bitrateLabel,
-                value = displayedBitrateMbps.coerceIn(1f, 50f),
-                range = 1f..50f,
+                value = displayedBitrateMbps.coerceIn(0.25f, 50f),
+                range = 0.25f..50f,
                 onValueChange = { customBitrateMbps = it },
             )
 

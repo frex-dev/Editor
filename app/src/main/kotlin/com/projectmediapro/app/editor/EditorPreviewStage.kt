@@ -1147,6 +1147,33 @@ private fun PreviewDynamicLayers(
                     } else {
                         4.dp
                     }
+                    val textMaskModifier = if (textClip.hasActiveMask) {
+                        val maskStack = textClip.mask
+                        Modifier
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                val maskImg = ClipMaskBitmapHelper.getOrCreateImageBitmap(
+                                    stack = maskStack,
+                                    targetWidthPx = size.width,
+                                    targetHeightPx = size.height,
+                                )
+                                if (maskImg != null) {
+                                    drawImage(
+                                        image = maskImg,
+                                        dstSize = IntSize(
+                                            size.width.roundToInt().coerceAtLeast(1),
+                                            size.height.roundToInt().coerceAtLeast(1),
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            }
+                    } else {
+                        Modifier
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -1158,6 +1185,7 @@ private fun PreviewDynamicLayers(
                                 rotationZ = effTextRotation
                                 alpha = resolved.opacity
                             }
+                            .then(textMaskModifier)
                             .then(
                                 if (style?.hasBackground == true) {
                                     Modifier.background(

@@ -848,11 +848,14 @@ class EditorMediaCoordinator(
             } else {
                 frameSnapshotSaver.savePngToGallery(sourcePng, loaded.project.title)
             }
+            emitEffect(EditorEffect.ShowMessage("Snapshot saved to Gallery"))
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (ignored: IOException) {
+        } catch (err: IOException) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError("Snapshot", "Snapshot IO failure", err)
             store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
-        } catch (ignored: Exception) {
+        } catch (err: Exception) {
+            com.projectmediapro.app.diagnostics.FloraAppLogger.logError("Snapshot", "Snapshot failed", err)
             store.updateLoaded { it.copy(error = EditorError.SNAPSHOT_FAILED) }
         } finally {
             preCapturedFile?.delete()

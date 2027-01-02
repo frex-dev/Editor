@@ -61,7 +61,7 @@ object EditorStudioTokens {
     val TrackAudio = Color(0xFFF9A8D4)
     val TrackOverlay = Color(0xFFEF4444)
     val TrackText = Color(0xFFFFFFFF)
-    val TrackFx = Color(0xFF22C55E)
+    val TrackFx = Color(0xFFF472B6)
     val MarkerPink = Color(0xFFF9A8D4)
     val TrackCaptions = Color(0xFFF472B6)
     val TrackNews = Color(0xFFEF5350)

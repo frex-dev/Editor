@@ -131,10 +131,10 @@ fun EditorMultiTrackTimeline(
     }
     val totalDurationMs = remember(project) {
         val newsEnd = project.newsOverlays.maxOfOrNull { it.endTimeMs } ?: 0L
-        TimelineSanitizer.latestClipEndMs(project.tracks)
-            .coerceAtLeast(project.durationMs)
+        val latest = TimelineSanitizer.latestClipEndMs(project.tracks)
+            .coerceAtLeast(TimelineSanitizer.videoDurationMs(project))
             .coerceAtLeast(newsEnd)
-            .coerceAtLeast(5_000L)
+        if (latest > 0L) latest else 5_000L
     }
 
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(48f) }
@@ -147,7 +147,7 @@ fun EditorMultiTrackTimeline(
     val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
-    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp + 240.dp
+    val contentWidthDp = (totalSec * effectiveDpPerSecond).dp
     val latestOnEvent by rememberUpdatedState(onEvent)
 
     val isProgrammaticScroll = remember { booleanArrayOf(false) }
@@ -926,55 +926,58 @@ private fun TimelineWaveformLayer(
     ) {
         value = TimelineMediaCaches.loadWaveformPeaks(filePath, context = appContext)
     }
-    val density = LocalDensity.current
-    val clipWidthPx = with(density) { clipWidthDp.toPx() }
-    val barCount = remember(clipWidthPx) {
-        (clipWidthPx / with(density) { 2.5.dp.toPx() }).toInt().coerceIn(8, 480)
-    }
-    val bars = remember(fullPeaks, sourceDurationMs, trimStartMs, trimEndMs, barCount) {
-        TimelineWaveformMath.sliceAndResample(
-            fullPeaks = fullPeaks,
-            sourceDurationMs = sourceDurationMs,
-            trimStartMs = trimStartMs,
-            trimEndMs = trimEndMs,
-            targetBars = barCount,
-        )
-    }
+    val safeSrcDur = sourceDurationMs.coerceAtLeast(1L)
+    val startFrac = (trimStartMs.coerceIn(0L, safeSrcDur).toFloat() / safeSrcDur.toFloat()).coerceIn(0f, 1f)
+    val endFrac = (trimEndMs.coerceIn(trimStartMs, safeSrcDur).toFloat() / safeSrcDur.toFloat()).coerceIn(startFrac, 1f)
     Canvas(modifier = modifier.fillMaxSize()) {
         val midY = size.height / 2f
         val drawColor = if (isMuted) waveColor.copy(alpha = 0.25f) else waveColor
-        if (bars.isEmpty()) {
+        if (fullPeaks.isEmpty() || size.width <= 1f) {
             val baseY = if (bottomAligned) size.height - 1.5.dp.toPx() else midY
             drawLine(
                 color = drawColor.copy(alpha = 0.35f),
                 start = Offset(0f, baseY),
                 end = Offset(size.width, baseY),
-                strokeWidth = 1.dp.toPx(),
+                strokeWidth = 0.85.dp.toPx(),
             )
             return@Canvas
         }
-        val step = size.width / bars.size.toFloat()
-        val stickW = 1.15.dp.toPx().coerceAtMost((step * 0.55f).coerceAtLeast(1f))
+        val stickPitchPx = 1.65.dp.toPx().coerceAtLeast(2f)
+        val stickW = 0.85.dp.toPx().coerceAtLeast(1f)
+        val stickCount = (size.width / stickPitchPx).toInt().coerceIn(8, 3600)
+        val step = size.width / stickCount.toFloat()
+        val lastPeakIdx = (fullPeaks.size - 1).coerceAtLeast(0)
+        val spanFrac = (endFrac - startFrac).coerceAtLeast(0.0001f)
         if (bottomAligned) {
-            val bottomY = size.height - 1.dp.toPx()
-            val maxH = (size.height - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
-            for (i in bars.indices) {
-                val amp = bars[i].coerceIn(0f, 1f)
-                val stickH = (amp * maxH).coerceAtLeast(1.5.dp.toPx())
+            val bottomY = size.height - 0.8.dp.toPx()
+            val maxH = (size.height - 1.6.dp.toPx()).coerceAtLeast(2.dp.toPx())
+            for (i in 0 until stickCount) {
+                val u = (i + 0.5f) / stickCount.toFloat()
+                val fIdx = (startFrac + u * spanFrac) * lastPeakIdx
+                val i0 = fIdx.toInt().coerceIn(0, lastPeakIdx)
+                val i1 = (i0 + 1).coerceIn(0, lastPeakIdx)
+                val frac = (fIdx - i0).coerceIn(0f, 1f)
+                val amp = (fullPeaks[i0] * (1f - frac) + fullPeaks[i1] * frac).coerceIn(0f, 1f)
+                val stickH = (amp * maxH).coerceAtLeast(1.2.dp.toPx())
                 val x = i * step + step * 0.5f
                 drawLine(
                     color = drawColor,
                     start = Offset(x, bottomY),
-                    end = Offset(x, (bottomY - stickH).coerceAtLeast(1.dp.toPx())),
+                    end = Offset(x, (bottomY - stickH).coerceAtLeast(0.8.dp.toPx())),
                     strokeWidth = stickW,
                     cap = StrokeCap.Round,
                 )
             }
         } else {
             val maxHalfH = (size.height * 0.44f).coerceAtLeast(1.5.dp.toPx())
-            for (i in bars.indices) {
-                val amp = bars[i].coerceIn(0f, 1f)
-                val halfH = (amp * maxHalfH).coerceAtLeast(1.2.dp.toPx())
+            for (i in 0 until stickCount) {
+                val u = (i + 0.5f) / stickCount.toFloat()
+                val fIdx = (startFrac + u * spanFrac) * lastPeakIdx
+                val i0 = fIdx.toInt().coerceIn(0, lastPeakIdx)
+                val i1 = (i0 + 1).coerceIn(0, lastPeakIdx)
+                val frac = (fIdx - i0).coerceIn(0f, 1f)
+                val amp = (fullPeaks[i0] * (1f - frac) + fullPeaks[i1] * frac).coerceIn(0f, 1f)
+                val halfH = (amp * maxHalfH).coerceAtLeast(1.0.dp.toPx())
                 val x = i * step + step * 0.5f
                 drawLine(
                     color = drawColor,

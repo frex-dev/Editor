@@ -144,14 +144,14 @@ object ExportResolutionPlanner {
             ExportCodec.VP9 -> 0.75f
             ExportCodec.AV1 -> 0.68f
         }
-        val bitrateBps = if (project.customVideoBitrateMbps > 0.1f) {
+        val bitrateBps = if (project.customVideoBitrateMbps > 0.05f) {
             (project.customVideoBitrateMbps * 1_000_000f)
                 .roundToInt()
-                .coerceIn(1_000_000, 80_000_000)
+                .coerceIn(220_000, 80_000_000)
         } else {
             (baseBps * fpsMultiplier * bitrateMultiplier * codecEfficiency)
                 .roundToInt()
-                .coerceIn(1_000_000, 80_000_000)
+                .coerceIn(600_000, 80_000_000)
         }
 
         val primaryMime = when (project.exportCodec) {

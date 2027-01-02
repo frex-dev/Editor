@@ -45,7 +45,19 @@ object FloraAppLogger {
     fun install(application: Application) {
         if (!installed.compareAndSet(false, true)) return
         val dir = File(application.filesDir, LOG_DIR_NAME).apply { mkdirs() }
-        logFile = File(dir, LOG_FILE_NAME)
+        val file = File(dir, LOG_FILE_NAME)
+        logFile = file
+        runCatching {
+            val prefs = application.getSharedPreferences("flora_logger_prefs", Context.MODE_PRIVATE)
+            val currentStamp = "${BuildConfig.VERSION_CODE}_${BuildConfig.CI_RUN_NUMBER}_${BuildConfig.VERSION_NAME}"
+            val savedStamp = prefs.getString("last_version_stamp", null)
+            if (savedStamp != null && savedStamp != currentStamp && file.exists()) {
+                file.writeText("", Charsets.UTF_8)
+            }
+            if (savedStamp != currentStamp) {
+                prefs.edit().putString("last_version_stamp", currentStamp).apply()
+            }
+        }
 
         logInfo(
             "App",

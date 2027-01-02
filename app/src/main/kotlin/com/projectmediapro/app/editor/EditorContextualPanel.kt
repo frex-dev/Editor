@@ -361,7 +361,7 @@ fun EditorContextualPanel(
                         add(ContextualToolItem("text_background", "Background", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, tStyle?.hasBackground == true) { activeSubpage = ContextualSubpage.TEXT_BACKGROUND })
                         add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform, EditorStudioTokens.TextPrimary) { activeSubpage = ContextualSubpage.TEXT_TRANSFORM })
                         add(ContextualToolItem("text_3d", "3D Text", Icons.Rounded.Category, EditorStudioTokens.SelectionGold, tStyle?.is3dEnabled == true) { activeSubpage = ContextualSubpage.TEXT_3D })
-                        add(ContextualToolItem("mask", "Mask", Icons.Rounded.Crop, EditorStudioTokens.TrackOverlay, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
+                        add(ContextualToolItem("mask", "Mask", Icons.Rounded.Crop, EditorStudioTokens.TrackOverlay, clip.hasActiveMask) { activeSubpage = ContextualSubpage.MASK })
                         add(ContextualToolItem("text_curve", "Curve", Icons.Rounded.AutoFixHigh, EditorStudioTokens.TrackText, kotlin.math.abs(tStyle?.curveAmount ?: 0f) > 0.01f) { activeSubpage = ContextualSubpage.TEXT_CURVE })
                         add(ContextualToolItem("text_alignment", "Alignment", Icons.Rounded.Tune, EditorStudioTokens.TrackText) { activeSubpage = ContextualSubpage.TEXT_ALIGNMENT })
                         add(ContextualToolItem("copy", "Copy", Icons.Rounded.ContentCopy, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.COPY })
@@ -414,7 +414,7 @@ fun EditorContextualPanel(
                             }
                             add(ContextualToolItem("crop", "Crop", Icons.Rounded.Crop, EditorStudioTokens.TextPrimary, clip.hasActiveCrop) { activeSubpage = ContextualSubpage.CROP })
                             add(ContextualToolItem("transform", "Transform", Icons.Rounded.Transform) { activeSubpage = ContextualSubpage.TRANSFORM })
-                            add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { onEvent(EditorEvent.OpenClipMask) })
+                            add(ContextualToolItem("mask", "Mask", Icons.Rounded.CropFree, EditorStudioTokens.TrackVideo, clip.hasActiveMask) { activeSubpage = ContextualSubpage.MASK })
                         }
                         if (selected.trackType == TrackType.OVERLAY || selected.trackType == TrackType.TEXT) {
                             add(ContextualToolItem("opacity", "Opacity", Icons.Rounded.Opacity, EditorStudioTokens.TrackVideo) { activeSubpage = ContextualSubpage.SHAPE_OPACITY })
@@ -797,6 +797,7 @@ fun EditorContextualPanel(
                         ContextualSubpage.ANIMATION -> ContextualAnimationSubpage(clip, onEvent)
                         ContextualSubpage.SPEED -> ContextualSpeedSubpage(clip, onEvent)
                         ContextualSubpage.CROP -> ContextualCropSubpage(clip, onEvent)
+                        ContextualSubpage.MASK -> ContextualMaskSubpage(clip, onEvent)
                         ContextualSubpage.PAN_ZOOM -> ContextualPanZoomSubpage(
                             clip = clip,
                             editingEnd = panZoomEditingEnd,

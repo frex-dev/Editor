@@ -31,8 +31,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -61,10 +64,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -89,8 +94,18 @@ import androidx.compose.ui.unit.sp
 import com.projectmediapro.app.settings.StudioRadialStyle
 import com.projectmediapro.app.settings.StudioUiPreferences
 import com.projectmediapro.core.designsystem.theme.MediaProMotionEasing
+import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportCodec
+import com.projectmediapro.core.model.ExportContainer
+import com.projectmediapro.core.model.ExportFrameRate
+import com.projectmediapro.core.model.ExportQuality
+import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.audioClips
 import com.projectmediapro.core.model.videoClips
+import java.io.File
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Navigation state inside the KineMaster-inspired right-side circular editing menu.
@@ -101,6 +116,7 @@ enum class RadialMenuPage(val title: String) {
     FX_LAYERS("FX Effects"),
     AUDIO("Audio"),
     PROJECT("Project"),
+    SMART_SIZE("Smart Size"),
 }
 
 private data class RadialSubmenuItem(
@@ -175,7 +191,11 @@ fun EditorRadialMenu(
     }
 
     BackHandler(enabled = activePage != RadialMenuPage.MAIN) {
-        activePage = if (activePage == RadialMenuPage.FX_LAYERS) RadialMenuPage.LAYER else RadialMenuPage.MAIN
+        activePage = when (activePage) {
+            RadialMenuPage.FX_LAYERS -> RadialMenuPage.LAYER
+            RadialMenuPage.SMART_SIZE -> RadialMenuPage.PROJECT
+            else -> RadialMenuPage.MAIN
+        }
     }
 
     Surface(
@@ -355,6 +375,9 @@ fun EditorRadialMenu(
                                 activePage = RadialMenuPage.MAIN
                                 onSaveAsTemplate()
                             },
+                            RadialSubmenuItem("proj_smart_size", "Smart Size", Icons.Rounded.DataUsage, EditorStudioTokens.TrackAudio, !isBusy && hasVideo) {
+                                activePage = RadialMenuPage.SMART_SIZE
+                            },
                             RadialSubmenuItem("proj_export", "Export", Icons.Rounded.FileUpload, EditorStudioTokens.AccentExport, !isBusy) {
                                 activePage = RadialMenuPage.MAIN
                                 onEvent(EditorEvent.OpenExportQuality)
@@ -366,6 +389,27 @@ fun EditorRadialMenu(
                         accentColor = EditorStudioTokens.AccentExport,
                         items = items,
                         onBack = { activePage = RadialMenuPage.MAIN },
+                    )
+                }
+
+                RadialMenuPage.SMART_SIZE -> {
+                    RadialSmartSizePanel(
+                        loaded = loaded,
+                        onBack = { activePage = RadialMenuPage.PROJECT },
+                        onStartExport = { quality, fps, videoMbps, audioKbps ->
+                            activePage = RadialMenuPage.MAIN
+                            onEvent(
+                                EditorEvent.StartExport(
+                                    quality = quality,
+                                    frameRate = fps,
+                                    bitrate = ExportBitrate.STANDARD,
+                                    container = ExportContainer.MP4,
+                                    customVideoBitrateMbps = videoMbps,
+                                    audioBitrateKbps = audioKbps,
+                                    codec = ExportCodec.H264,
+                                ),
+                            )
+                        },
                     )
                 }
             }
@@ -399,11 +443,10 @@ private fun RadialMainWheel(
         val neonRingBrush = remember {
             Brush.sweepGradient(
                 colors = listOf(
-                    Color(0xFF10B981),
-                    Color(0xFF38BDF8),
-                    Color(0xFF818CF8),
-                    Color(0xFFF59E0B),
-                    Color(0xFF10B981),
+                    Color(0xFF3B82F6),
+                    Color(0xFF22C55E),
+                    Color(0xFFEF4444),
+                    Color(0xFF3B82F6),
                 ),
             )
         }
@@ -722,3 +765,287 @@ private fun RadialSubmenuSheet(
         }
     }
 }
+
+@Composable
+private fun RadialSmartSizePanel(
+    loaded: EditorUiState.Loaded,
+    onBack: () -> Unit,
+    onStartExport: (ExportQuality, ExportFrameRate, Float, Int) -> Unit,
+) {
+    val videoClips = remember(loaded.project) { loaded.project.videoClips() }
+    val durationMs = remember(videoClips, loaded.project.durationMs) {
+        val mainEnd = videoClips.maxOfOrNull { it.startTimeMs + TimelineSanitizer.effectiveDurationMs(it) } ?: 0L
+        (if (mainEnd > 0L) mainEnd else loaded.project.durationMs).coerceAtLeast(1_000L)
+    }
+    val durationSec = (durationMs / 1000f).coerceAtLeast(1f)
+
+    // Estimate source size from local files when accessible, else 10 Mbps reference baseline
+    val sourceSizeMb = remember(videoClips, durationSec) {
+        var totalBytes = 0L
+        for (c in videoClips) {
+            val uri = c.sourceUri
+            if (uri.startsWith("/") || uri.startsWith("file://")) {
+                val path = uri.removePrefix("file://")
+                runCatching {
+                    val f = File(path)
+                    if (f.exists() && f.isFile) totalBytes += f.length()
+                }
+            }
+        }
+        if (totalBytes > 0L) {
+            totalBytes / (1024f * 1024f)
+        } else {
+            (durationSec * 10f / 8f).coerceAtLeast(2f)
+        }
+    }
+
+    // Hard compression floors: >= 220 kbps video + 48 kbps audio, and max 25x compression vs source
+    val minByBitrateMb = ((268f * durationSec) / 8_000f) * 1.06f
+    val minByRatioMb = sourceSizeMb / 25f
+    val hardMinMb = (ceil(maxOf(minByBitrateMb, minByRatioMb, 1f) * 10f) / 10f)
+    val hardMaxMb = maxOf(hardMinMb + 40f, (sourceSizeMb * 1.5f).coerceAtMost(1500f), 250f)
+
+    var targetMb by remember(loaded.project.id, hardMinMb) {
+        mutableFloatStateOf(20f.coerceIn(hardMinMb, hardMaxMb))
+    }
+    var blockedPresetHint by remember(loaded.project.id) { mutableStateOf<String?>(null) }
+
+    // Auto-balanced encoder settings for targetMb (reserve 4% MP4 mux overhead)
+    val usableTotalKbps = ((targetMb * 0.96f) * 8_000f) / durationSec
+    val audioKbps = when {
+        usableTotalKbps < 600f -> 64
+        usableTotalKbps < 1_400f -> 96
+        usableTotalKbps < 3_500f -> 128
+        else -> 192
+    }
+    val videoKbps = (usableTotalKbps - audioKbps).coerceAtLeast(220f)
+    val videoMbps = (videoKbps / 1_000f).coerceIn(0.22f, 50f)
+    val (plannedQuality, resLabel, plannedFps, fpsLabel) = when {
+        videoKbps < 700f -> QuadSmartSize(ExportQuality.SD_360P, "360p", ExportFrameRate.FPS_30, "30fps")
+        videoKbps < 1_500f -> QuadSmartSize(ExportQuality.SD_480P, "480p", ExportFrameRate.FPS_30, "30fps")
+        videoKbps < 4_000f -> QuadSmartSize(ExportQuality.HD_720P, "720p", ExportFrameRate.FPS_30, "30fps")
+        videoKbps < 9_000f -> QuadSmartSize(ExportQuality.FULL_HD_1080P, "1080p", ExportFrameRate.FPS_30, "30fps")
+        else -> QuadSmartSize(ExportQuality.FULL_HD_1080P, "1080p", ExportFrameRate.FPS_60, "60fps")
+    }
+
+    val compressionRatio = if (sourceSizeMb > 0.1f) sourceSizeMb / targetMb.coerceAtLeast(0.1f) else 1f
+    val heavyLoss = videoKbps < 750f || compressionRatio >= 8f
+    val moderateLoss = !heavyLoss && (videoKbps < 1_800f || compressionRatio >= 3.5f)
+
+    val presets = remember {
+        listOf(
+            "Discord 10M" to 10f,
+            "WhatsApp 16M" to 16f,
+            "Discord 20M" to 20f,
+            "Email 25M" to 25f,
+            "Telegram 50M" to 50f,
+            "HD 100M" to 100f,
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .background(EditorStudioTokens.ChromeBar)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to Project menu",
+                    tint = EditorStudioTokens.TextPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(2.dp))
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(EditorStudioTokens.TrackAudio),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Smart Size Export",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = EditorStudioTokens.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        HorizontalDivider(color = EditorStudioTokens.Hairline)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Presets 2x3 grid
+            presets.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    rowItems.forEach { (label, mb) ->
+                        val allowed = mb >= hardMinMb
+                        val selected = allowed && kotlin.math.abs(targetMb - mb) < 0.6f
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    when {
+                                        selected -> EditorStudioTokens.TrackAudio.copy(alpha = 0.25f)
+                                        !allowed -> EditorStudioTokens.ChromeElevated.copy(alpha = 0.45f)
+                                        else -> EditorStudioTokens.ChromeElevated
+                                    },
+                                )
+                                .border(
+                                    width = if (selected) 1.2.dp else 0.7.dp,
+                                    color = if (selected) EditorStudioTokens.TrackAudio else EditorStudioTokens.Hairline,
+                                    shape = RoundedCornerShape(6.dp),
+                                )
+                                .alpha(if (allowed) 1f else 0.45f)
+                                .clickable {
+                                    if (allowed) {
+                                        targetMb = mb.coerceIn(hardMinMb, hardMaxMb)
+                                        blockedPresetHint = null
+                                    } else {
+                                        targetMb = hardMinMb
+                                        blockedPresetHint = String.format(
+                                            Locale.US,
+                                            "%s is below safe limit (min %.1f MB for this video).",
+                                            label,
+                                            hardMinMb,
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 9.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) EditorStudioTokens.TrackAudio else EditorStudioTokens.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Custom target size slider
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Target Size",
+                    fontSize = 9.5.sp,
+                    color = EditorStudioTokens.TextSecondary,
+                )
+                Text(
+                    text = String.format(Locale.US, "%.1f MB", targetMb),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EditorStudioTokens.TrackAudio,
+                )
+            }
+            Slider(
+                value = targetMb.coerceIn(hardMinMb, hardMaxMb),
+                onValueChange = {
+                    targetMb = (it * 10f).roundToInt() / 10f
+                    blockedPresetHint = null
+                },
+                valueRange = hardMinMb..hardMaxMb,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+            )
+
+            // Auto-balanced profile readout
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(EditorStudioTokens.ChromeElevated)
+                    .border(0.7.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 5.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Auto Profile: $resLabel · $fpsLabel · ${String.format(Locale.US, "%.2f", videoMbps)} Mbps · ${audioKbps}k audio",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EditorStudioTokens.TextPrimary,
+                    )
+                    Text(
+                        text = String.format(Locale.US, "Safe range: %.1f – %.0f MB", hardMinMb, hardMaxMb),
+                        fontSize = 8.sp,
+                        color = EditorStudioTokens.TextMuted,
+                    )
+                }
+            }
+
+            if (blockedPresetHint != null) {
+                Text(
+                    text = blockedPresetHint.orEmpty(),
+                    fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
+                    color = EditorStudioTokens.AccentDestructive,
+                )
+            } else if (heavyLoss) {
+                Text(
+                    text = "Heavy compression warning: quality & sharpness will drop noticeably.",
+                    fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
+                    color = EditorStudioTokens.AccentDestructive,
+                )
+            } else if (moderateLoss) {
+                Text(
+                    text = "Moderate compression: balanced for fast sharing.",
+                    fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
+                    color = EditorStudioTokens.SelectionGold,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(EditorStudioTokens.AccentExport)
+                    .clickable(enabled = !loaded.isBusy, role = Role.Button) {
+                        onStartExport(plannedQuality, plannedFps, videoMbps, audioKbps)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = String.format(Locale.US, "Export ~%.1f MB", targetMb),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+private data class QuadSmartSize(
+    val quality: ExportQuality,
+    val resLabel: String,
+    val fps: ExportFrameRate,
+    val fpsLabel: String,
+)

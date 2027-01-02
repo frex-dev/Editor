@@ -63,7 +63,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +71,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
@@ -84,8 +82,10 @@ import androidx.compose.ui.unit.sp
 import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipAnimationConfig
-import com.projectmediapro.core.model.ClipAnimationEvaluator
 import com.projectmediapro.core.model.ClipCrop
+import com.projectmediapro.core.model.ClipMaskLayer
+import com.projectmediapro.core.model.ClipMaskShape
+import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipInAnimation
 import com.projectmediapro.core.model.ClipLoopAnimation
 import com.projectmediapro.core.model.ClipOutAnimation
@@ -109,6 +109,7 @@ import com.projectmediapro.core.model.TextOverlayStyle
 import com.projectmediapro.core.model.TextFontFamily
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.VideoFilterPreset
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -130,6 +131,7 @@ enum class ContextualSubpage(val title: String) {
     ANIMATION("Animation"),
     SPEED("Speed"),
     CROP("Crop"),
+    MASK("Mask"),
     PAN_ZOOM("Pan & Zoom"),
     TRANSITION("Transition"),
     TRANSFORM("Transform"),
@@ -823,8 +825,201 @@ internal fun ContextualFxSubpage(
 }
 
 /**
- * Compact Animation subpage strictly inside the right-side menu featuring an auto-playing
- * looping preview card demonstrating the selected In / On (Overall) / Out preset at its duration.
+ * Inline Mask subpage inside the right-side inspector menu (no AI / no popups).
+ * Works across Video, Overlay, and Text layers.
+ */
+@Composable
+internal fun ContextualMaskSubpage(
+    clip: Clip,
+    onEvent: (EditorEvent) -> Unit,
+) {
+    val existing = clip.mask?.sanitized()?.layers?.firstOrNull()
+    var shape by remember(clip.id, existing?.shape) { mutableStateOf(existing?.shape ?: ClipMaskShape.NONE) }
+    var widthFrac by remember(clip.id, existing?.widthFraction) { mutableFloatStateOf(existing?.widthFraction ?: 0.65f) }
+    var heightFrac by remember(clip.id, existing?.heightFraction) { mutableFloatStateOf(existing?.heightFraction ?: 0.65f) }
+    var feather by remember(clip.id, existing?.feather) { mutableFloatStateOf(existing?.feather ?: 0.04f) }
+    var cornerRadius by remember(clip.id, existing?.cornerRadius) { mutableFloatStateOf(existing?.cornerRadius ?: 0.20f) }
+    var centerX by remember(clip.id, existing?.centerX) { mutableFloatStateOf(existing?.centerX ?: 0.50f) }
+    var centerY by remember(clip.id, existing?.centerY) { mutableFloatStateOf(existing?.centerY ?: 0.50f) }
+    var rotation by remember(clip.id, existing?.rotationDegrees) { mutableFloatStateOf(existing?.rotationDegrees ?: 0f) }
+    var inverted by remember(clip.id, existing?.inverted) { mutableStateOf(existing?.inverted ?: false) }
+
+    fun push(
+        nextShape: ClipMaskShape = shape,
+        nextW: Float = widthFrac,
+        nextH: Float = heightFrac,
+        nextFeather: Float = feather,
+        nextCorner: Float = cornerRadius,
+        nextX: Float = centerX,
+        nextY: Float = centerY,
+        nextRot: Float = rotation,
+        nextInv: Boolean = inverted,
+    ) {
+        if (nextShape == ClipMaskShape.NONE) {
+            onEvent(EditorEvent.ApplyClipMask(null))
+        } else {
+            val layer = ClipMaskLayer(
+                shape = nextShape,
+                centerX = nextX,
+                centerY = nextY,
+                widthFraction = nextW,
+                heightFraction = nextH,
+                rotationDegrees = nextRot,
+                cornerRadius = nextCorner,
+                feather = nextFeather,
+                inverted = nextInv,
+            ).sanitized()
+            onEvent(EditorEvent.ApplyClipMask(ClipMaskStack(layers = listOf(layer)).sanitized()))
+        }
+    }
+
+    val shapeOptions = remember {
+        listOf(
+            ClipMaskShape.NONE to "None",
+            ClipMaskShape.CIRCLE to "Circle",
+            ClipMaskShape.ROUNDED_RECT to "Rect",
+            ClipMaskShape.LINEAR_SPLIT to "Split",
+            ClipMaskShape.DIAMOND to "Diamond",
+            ClipMaskShape.HEART to "Heart",
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        shapeOptions.chunked(3).forEach { rowShapes ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                rowShapes.forEach { (itemShape, label) ->
+                    val sel = shape == itemShape
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (sel) EditorStudioTokens.TrackOverlay.copy(alpha = 0.24f)
+                                else EditorStudioTokens.ChromeElevated,
+                            )
+                            .border(
+                                width = if (sel) 1.2.dp else 0.7.dp,
+                                color = if (sel) EditorStudioTokens.TrackOverlay else EditorStudioTokens.Hairline,
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .clickable {
+                                shape = itemShape
+                                push(nextShape = itemShape)
+                            }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 9.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) EditorStudioTokens.TrackOverlay else EditorStudioTokens.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (shape != ClipMaskShape.NONE) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (inverted) EditorStudioTokens.SelectionGold.copy(alpha = 0.22f)
+                            else EditorStudioTokens.ChromeElevated,
+                        )
+                        .border(
+                            width = if (inverted) 1.2.dp else 0.7.dp,
+                            color = if (inverted) EditorStudioTokens.SelectionGold else EditorStudioTokens.Hairline,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .clickable {
+                            inverted = !inverted
+                            push(nextInv = inverted)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (inverted) "Inverted ON" else "Invert Mask",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (inverted) EditorStudioTokens.SelectionGold else EditorStudioTokens.TextPrimary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(EditorStudioTokens.ChromeElevated)
+                        .border(0.7.dp, EditorStudioTokens.Hairline, RoundedCornerShape(6.dp))
+                        .clickable {
+                            widthFrac = 0.65f
+                            heightFrac = 0.65f
+                            feather = 0.04f
+                            cornerRadius = 0.20f
+                            centerX = 0.50f
+                            centerY = 0.50f
+                            rotation = 0f
+                            inverted = false
+                            push()
+                        }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Reset", fontSize = 9.sp, color = EditorStudioTokens.TextSecondary)
+                }
+            }
+
+            CompactMenuSlider("Width", "${(widthFrac * 100f).roundToInt()}%", widthFrac, 0.08f..1.50f) {
+                widthFrac = it; push(nextW = it)
+            }
+            CompactMenuSlider("Height", "${(heightFrac * 100f).roundToInt()}%", heightFrac, 0.08f..1.50f) {
+                heightFrac = it; push(nextH = it)
+            }
+            CompactMenuSlider("Feather", "${(feather * 100f).roundToInt()}%", feather, 0f..0.40f) {
+                feather = it; push(nextFeather = it)
+            }
+            if (shape == ClipMaskShape.ROUNDED_RECT) {
+                CompactMenuSlider("Corner", "${(cornerRadius * 100f).roundToInt()}%", cornerRadius, 0f..0.50f) {
+                    cornerRadius = it; push(nextCorner = it)
+                }
+            }
+            CompactMenuSlider("Pos X", "${(centerX * 100f).roundToInt()}%", centerX, 0f..1f) {
+                centerX = it; push(nextX = it)
+            }
+            CompactMenuSlider("Pos Y", "${(centerY * 100f).roundToInt()}%", centerY, 0f..1f) {
+                centerY = it; push(nextY = it)
+            }
+            CompactMenuSlider("Rotate", "${rotation.roundToInt()}°", rotation, -180f..180f) {
+                rotation = it; push(nextRot = it)
+            }
+        }
+    }
+}
+
+/**
+ * Filters-style two-pane Animation browser inside the right-side inspector menu.
+ * No separate preview box: selecting an In / Overall / Out preset loops the main preview canvas
+ * directly over the relevant clip time window.
  */
 @Composable
 internal fun ContextualAnimationSubpage(
@@ -843,6 +1038,7 @@ internal fun ContextualAnimationSubpage(
     var loopIntensity by remember(clip.id) { mutableFloatStateOf(initial.loopIntensity) }
     var outPreset by remember(clip.id) { mutableStateOf(initial.outPreset) }
     var outDurMs by remember(clip.id) { mutableFloatStateOf(initial.outDurationMs.toFloat()) }
+    val latestOnEvent by rememberUpdatedState(onEvent)
 
     fun push() {
         val next = ClipAnimationConfig(
@@ -854,188 +1050,236 @@ internal fun ContextualAnimationSubpage(
             loopSpeed = loopSpeed,
             loopIntensity = loopIntensity,
         ).sanitized(clipDurMs)
-        onEvent(EditorEvent.ApplyClipAnimation(if (next.isIdentity) null else next))
+        latestOnEvent(EditorEvent.ApplyClipAnimation(if (next.isIdentity) null else next))
     }
 
-    // Auto-playing combined preview demonstrating all active In + Overall + Out animations together
-    val previewSpanMs = (inDurMs.toLong().coerceAtLeast(300L) + outDurMs.toLong().coerceAtLeast(300L) + 1_200L)
-        .coerceIn(1_800L, 4_000L)
-    var previewElapsedMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(inPreset, inDurMs, loopPreset, loopSpeed, loopIntensity, outPreset, outDurMs) {
-        var startNs = 0L
-        while (true) {
-            withFrameNanos { ns ->
-                if (startNs == 0L) startNs = ns
-                previewElapsedMs = ((ns - startNs) / 1_000_000L) % previewSpanMs
+    // Drive the MAIN preview stage in a loop for the currently active animation tab
+    val shouldLoopMainPreview = when (tab) {
+        0 -> inPreset != ClipInAnimation.NONE
+        1 -> loopPreset != ClipLoopAnimation.NONE
+        else -> outPreset != ClipOutAnimation.NONE
+    }
+    LaunchedEffect(
+        clip.id,
+        clip.startTimeMs,
+        clipDurMs,
+        tab,
+        shouldLoopMainPreview,
+        inPreset,
+        inDurMs,
+        loopPreset,
+        outPreset,
+        outDurMs,
+    ) {
+        if (!shouldLoopMainPreview) return@LaunchedEffect
+        val clipStart = clip.startTimeMs
+        val clipEnd = clipStart + clipDurMs
+        val (windowStart, windowSpan) = when (tab) {
+            0 -> clipStart to inDurMs.toLong().coerceIn(200L, clipDurMs)
+            1 -> clipStart to clipDurMs.coerceAtMost(3_000L).coerceAtLeast(400L)
+            else -> {
+                val outSpan = outDurMs.toLong().coerceIn(200L, clipDurMs)
+                (clipEnd - outSpan).coerceAtLeast(clipStart) to outSpan
             }
+        }
+        val holdMs = 220L
+        val cycleMs = (windowSpan + holdMs).coerceAtLeast(320L)
+        val t0 = SystemClock.uptimeMillis()
+        while (true) {
+            val elapsed = (SystemClock.uptimeMillis() - t0) % cycleMs
+            val targetMs = (windowStart + elapsed.coerceAtMost(windowSpan)).coerceIn(clipStart, clipEnd)
+            latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
+            delay(40L)
         }
     }
 
-    val previewConfig = ClipAnimationConfig(
-        inPreset = inPreset,
-        inDurationMs = inDurMs.toLong().coerceAtLeast(150L),
-        loopPreset = loopPreset,
-        loopSpeed = loopSpeed,
-        loopIntensity = loopIntensity,
-        outPreset = outPreset,
-        outDurationMs = outDurMs.toLong().coerceAtLeast(150L),
-    ).sanitized(previewSpanMs)
-    val eval = ClipAnimationEvaluator.evaluate(previewConfig, previewElapsedMs.coerceAtMost(previewSpanMs), previewSpanMs)
+    val categories = listOf(
+        Triple("In", inPreset != ClipInAnimation.NONE, 0),
+        Triple("Overall", loopPreset != ClipLoopAnimation.NONE, 1),
+        Triple("Out", outPreset != ClipOutAnimation.NONE, 2),
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // Live looping combined animation preview box
-        Box(
+        // Two-pane Filters-style layout: Left category list + Right 2-row horizontal preset grid
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(EditorStudioTokens.PreviewVoid)
-                .border(1.dp, EditorStudioTokens.Hairline, RoundedCornerShape(8.dp)),
-            contentAlignment = Alignment.Center,
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
+            LazyColumn(
                 modifier = Modifier
-                    .size(width = 56.dp, height = 28.dp)
-                    .graphicsLayer {
-                        scaleX = eval.scale
-                        scaleY = eval.scale
-                        translationX = eval.translationXFraction * 90f
-                        translationY = eval.translationYFraction * 44f
-                        rotationZ = eval.rotationDegrees
-                        alpha = eval.opacity.coerceIn(0f, 1f)
-                    }
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(EditorStudioTokens.TrackVoice),
-                contentAlignment = Alignment.Center,
+                    .width(70.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("PREVIEW", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        }
-
-        // 3 main animation type buttons — all 3 can be active simultaneously
-        val typeTabs = listOf(
-            Triple("In Anim", inPreset != ClipInAnimation.NONE, 0),
-            Triple("Overall", loopPreset != ClipLoopAnimation.NONE, 1),
-            Triple("Out Anim", outPreset != ClipOutAnimation.NONE, 2),
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            typeTabs.forEach { (label, active, idx) ->
-                val sel = tab == idx
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(
-                            when {
-                                sel -> EditorStudioTokens.TrackVoice.copy(alpha = 0.28f)
-                                active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.14f)
-                                else -> EditorStudioTokens.ChromeElevated
-                            },
+                items(categories, key = { it.third }) { (label, active, idx) ->
+                    val isSelected = tab == idx
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                when {
+                                    isSelected -> EditorStudioTokens.TrackVoice.copy(alpha = 0.24f)
+                                    active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.14f)
+                                    else -> EditorStudioTokens.ChromeElevated
+                                },
+                            )
+                            .border(
+                                width = if (isSelected) 1.2.dp else 0.7.dp,
+                                color = when {
+                                    isSelected -> EditorStudioTokens.TrackVoice
+                                    active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.60f)
+                                    else -> EditorStudioTokens.Hairline
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .clickable { tab = idx }
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (active) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(EditorStudioTokens.AccentConfirmGreen),
+                            )
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 9.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) EditorStudioTokens.TrackVoice else EditorStudioTokens.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        .border(
-                            1.dp,
-                            when {
-                                sel -> EditorStudioTokens.TrackVoice
-                                active -> EditorStudioTokens.AccentConfirmGreen.copy(alpha = 0.65f)
-                                else -> EditorStudioTokens.Hairline
-                            },
-                            RoundedCornerShape(6.dp),
-                        )
-                        .clickable { tab = idx }
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (active) {
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(EditorStudioTokens.AccentConfirmGreen),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
                     }
-                    Text(
-                        text = label,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (sel || active) EditorStudioTokens.TextPrimary else EditorStudioTokens.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                }
+            }
+
+            LazyHorizontalGrid(
+                rows = GridCells.Fixed(2),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                when (tab) {
+                    0 -> items(ClipInAnimation.entries, key = { "in_${it.name}" }) { preset ->
+                        val sel = inPreset == preset
+                        val label = preset.name.replace('_', ' ').lowercase(Locale.US)
+                            .split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                        AnimationPresetCard(label = label, selected = sel) {
+                            inPreset = preset
+                            push()
+                        }
+                    }
+                    1 -> items(ClipLoopAnimation.entries, key = { "loop_${it.name}" }) { preset ->
+                        val sel = loopPreset == preset
+                        val label = preset.name.replace('_', ' ').lowercase(Locale.US)
+                            .split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                        AnimationPresetCard(label = label, selected = sel) {
+                            loopPreset = preset
+                            push()
+                        }
+                    }
+                    else -> items(ClipOutAnimation.entries, key = { "out_${it.name}" }) { preset ->
+                        val sel = outPreset == preset
+                        val label = preset.name.replace('_', ' ').lowercase(Locale.US)
+                            .split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                        AnimationPresetCard(label = label, selected = sel) {
+                            outPreset = preset
+                            push()
+                        }
+                    }
                 }
             }
         }
 
+        // Bottom parameter controls for active tab
         when (tab) {
-            0 -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(98.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(ClipInAnimation.entries, key = { it.name }) { preset ->
-                        MiniPresetChip(
-                            label = preset.name.replace('_', ' '),
-                            selected = inPreset == preset,
-                            accent = EditorStudioTokens.TrackVoice,
-                        ) { inPreset = preset; push() }
-                    }
-                }
-                CompactMenuSlider("In Duration", String.format(Locale.US, "%.1fs", inDurMs / 1000f), inDurMs, 100f..2500f) {
-                    inDurMs = it; push()
-                }
+            0 -> CompactMenuSlider(
+                label = "In Duration",
+                valueText = String.format(Locale.US, "%.1fs", inDurMs / 1000f),
+                value = inDurMs,
+                range = 100f..2500f,
+            ) {
+                inDurMs = it; push()
             }
             1 -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(98.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                CompactMenuSlider(
+                    label = "Speed",
+                    valueText = String.format(Locale.US, "%.1fx", loopSpeed),
+                    value = loopSpeed,
+                    range = 0.25f..3.0f,
                 ) {
-                    items(ClipLoopAnimation.entries, key = { it.name }) { preset ->
-                        MiniPresetChip(
-                            label = preset.name.replace('_', ' '),
-                            selected = loopPreset == preset,
-                            accent = EditorStudioTokens.TrackVoice,
-                        ) { loopPreset = preset; push() }
-                    }
-                }
-                CompactMenuSlider("Speed", String.format(Locale.US, "%.1fx", loopSpeed), loopSpeed, 0.25f..3.0f) {
                     loopSpeed = it; push()
                 }
-                CompactMenuSlider("Strength", "${(loopIntensity * 100f).roundToInt()}%", loopIntensity, 0.1f..1.5f) {
+                CompactMenuSlider(
+                    label = "Strength",
+                    valueText = "${(loopIntensity * 100f).roundToInt()}%",
+                    value = loopIntensity,
+                    range = 0.1f..1.5f,
+                ) {
                     loopIntensity = it; push()
                 }
             }
-            else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(98.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(ClipOutAnimation.entries, key = { it.name }) { preset ->
-                        MiniPresetChip(
-                            label = preset.name.replace('_', ' '),
-                            selected = outPreset == preset,
-                            accent = EditorStudioTokens.TrackVoice,
-                        ) { outPreset = preset; push() }
-                    }
-                }
-                CompactMenuSlider("Out Duration", String.format(Locale.US, "%.1fs", outDurMs / 1000f), outDurMs, 100f..2500f) {
-                    outDurMs = it; push()
-                }
+            else -> CompactMenuSlider(
+                label = "Out Duration",
+                valueText = String.format(Locale.US, "%.1fs", outDurMs / 1000f),
+                value = outDurMs,
+                range = 100f..2500f,
+            ) {
+                outDurMs = it; push()
             }
         }
+    }
+}
+
+@Composable
+private fun AnimationPresetCard(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(70.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(7.dp))
+            .background(
+                if (selected) EditorStudioTokens.TrackVoice.copy(alpha = 0.24f)
+                else EditorStudioTokens.ChromeElevated,
+            )
+            .border(
+                width = if (selected) 1.5.dp else 0.8.dp,
+                color = if (selected) EditorStudioTokens.TrackVoice else EditorStudioTokens.Hairline,
+                shape = RoundedCornerShape(7.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 8.5.sp,
+            lineHeight = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) EditorStudioTokens.TrackVoice else EditorStudioTokens.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
