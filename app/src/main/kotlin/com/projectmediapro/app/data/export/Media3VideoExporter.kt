@@ -32,7 +32,6 @@ import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
 import com.projectmediapro.core.model.CanvasBackground
-import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
@@ -578,7 +577,7 @@ class Media3VideoExporter(
             )
         }
         // Composition-level ColorGrade, LUT, Rain, Glow, CornerPin, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
-        val hasAnyColorGrade = hasBeatFx || hasAnyFxLayers || exportVideoIntervals.any { (_, _, clip) ->
+        val hasAnyColorGrade = hasBeatFx || hasAnyFxLayers || hasAnyPanZoom || exportVideoIntervals.any { (_, _, clip) ->
             clip.visualEffects?.hasGradeTransitions == true ||
                 clip.hasActiveAnimation ||
                 !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
@@ -618,7 +617,19 @@ class Media3VideoExporter(
                     } else {
                         clip.visualEffects
                     }
-                    EditorPlaybackMapper.toColorGradeParamsAt(mergedFx, posInClipMs, durMs, clip.animation)
+                    val graded = EditorPlaybackMapper.toColorGradeParamsAt(mergedFx, posInClipMs, durMs, clip.animation)
+                    val pzCfg = clip.panZoom?.sanitized()?.takeUnless { it.isIdentity }
+                    if (pzCfg != null) {
+                        val progress = (posInClipMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                        val pz = pzCfg.evaluateAt(progress)
+                        graded.copy(
+                            transitionScale = (graded.transitionScale * pz.scale).coerceIn(0.25f, 4.0f),
+                            transitionOffsetX = (graded.transitionOffsetX + pz.offsetXFraction).coerceIn(-1f, 1f),
+                            transitionOffsetY = (graded.transitionOffsetY - pz.offsetYFraction).coerceIn(-1f, 1f),
+                        )
+                    } else {
+                        graded
+                    }
                 }
                 if (activeFx != null && !fxRegion.isFullFrame) {
                     baseParams.copy(
@@ -750,29 +761,6 @@ class Media3VideoExporter(
                     },
                     runSynchronously = true,
                 ),
-            )
-        }
-        if (hasAnyPanZoom) {
-            val pzIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, clip.panZoom?.sanitized()?.takeUnless { it.isIdentity })
-            }
-            compositionVideoEffects.add(
-                MatrixTransformation { ptsUs ->
-                    val tMs = ptsUs / 1_000L
-                    val active = pzIntervals.firstOrNull { (s, e, _) -> tMs in s..e }
-                        ?: pzIntervals.lastOrNull { (s, _, _) -> tMs >= s }
-                    val pz = active?.third
-                    val m = android.graphics.Matrix()
-                    if (pz != null) {
-                        val span = (active.second - active.first).coerceAtLeast(1L)
-                        val progress = ((tMs - active.first).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-                        val eval = pz.evaluateAt(progress)
-                        m.postScale(eval.scale, eval.scale)
-                        // OpenGL NDC spans [-1, +1] (width=2, height=2) with Y pointing up
-                        m.postTranslate(eval.offsetXFraction * 2f, -eval.offsetYFraction * 2f)
-                    }
-                    m
-                },
             )
         }
         if (hasAnyMask) {

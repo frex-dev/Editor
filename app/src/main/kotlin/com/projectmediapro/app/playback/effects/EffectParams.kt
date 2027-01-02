@@ -138,7 +138,7 @@ data class ColorGradeParams(
             0f
         },
         fadeScrimAlpha = clamp01(fadeScrimAlpha),
-        transitionScale = if (transitionScale.isFinite()) transitionScale.coerceIn(0.35f, 2.0f) else 1f,
+        transitionScale = if (transitionScale.isFinite()) transitionScale.coerceIn(0.25f, 4.0f) else 1f,
         transitionOffsetX = clampSigned(transitionOffsetX),
         transitionOffsetY = clampSigned(transitionOffsetY),
         transitionRotationDegrees = if (transitionRotationDegrees.isFinite()) transitionRotationDegrees.coerceIn(-180f, 180f) else 0f,
