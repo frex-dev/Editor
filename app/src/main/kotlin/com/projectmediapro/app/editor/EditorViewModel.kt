@@ -2,6 +2,7 @@ package com.projectmediapro.app.editor
 
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.OverlayKeyframe
+import com.projectmediapro.core.model.TextOverlayStyle
 
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -291,7 +292,7 @@ class EditorViewModel(
             EditorEvent.OpenClipAnimation -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY, TrackType.TEXT) {
                 EditorDialog.ClipAnimation(it)
             }
-            EditorEvent.OpenClipMask -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY) {
+            EditorEvent.OpenClipMask -> openClipDialog(TrackType.VIDEO, TrackType.OVERLAY, TrackType.TEXT) {
                 EditorDialog.ClipMask(it)
             }
             EditorEvent.OpenCaptions -> {
@@ -468,30 +469,25 @@ class EditorViewModel(
                     elapsedTime = localMs,
                     totalDuration = durationMs,
                 )
-                val baseRot = if (clip.keyframes.isEmpty()) clip.rotationDegrees.toFloat() else evaluated.rotationDegrees
                 val existing = clip.keyframes.toMutableList()
-                if (existing.isEmpty()) {
-                    existing.add(
-                        OverlayKeyframe(
-                            timeFraction = 0f,
-                            timeOffsetMs = 0L,
-                            centerX = clip.overlayCenterX,
-                            centerY = clip.overlayCenterY,
-                            scale = 1f,
-                            rotationDegrees = clip.rotationDegrees.toFloat(),
-                            opacity = clip.overlayStyle?.opacity ?: 1f,
-                        ),
-                    )
+                val nearIndex = existing.indexOfFirst {
+                    kotlin.math.abs(it.timeFraction - fraction) < 0.02f ||
+                        (it.timeOffsetMs > 0L && kotlin.math.abs(it.timeOffsetMs - localMs) <= 60L)
                 }
-                val nearIndex = existing.indexOfFirst { kotlin.math.abs(it.timeFraction - fraction) < 0.02f }
+                val prior = existing.getOrNull(nearIndex)
                 val newKf = OverlayKeyframe(
                     timeFraction = fraction,
                     timeOffsetMs = localMs,
-                    centerX = evaluated.centerX,
-                    centerY = evaluated.centerY,
-                    scale = evaluated.scale,
-                    rotationDegrees = baseRot,
-                    opacity = evaluated.opacity,
+                    centerX = if (clip.keyframes.isEmpty()) clip.overlayCenterX else evaluated.centerX,
+                    centerY = if (clip.keyframes.isEmpty()) clip.overlayCenterY else evaluated.centerY,
+                    scale = if (clip.keyframes.isEmpty()) 1f else evaluated.scale,
+                    rotationDegrees = if (clip.keyframes.isEmpty()) clip.rotationDegrees.toFloat() else evaluated.rotationDegrees,
+                    opacity = if (clip.keyframes.isEmpty()) (clip.overlayStyle?.opacity ?: 1f) else evaluated.opacity,
+                    easing = prior?.easing ?: com.projectmediapro.core.model.KeyframeEasing.EASE_IN_OUT,
+                    bezierX1 = prior?.bezierX1 ?: 0.25f,
+                    bezierY1 = prior?.bezierY1 ?: 0.1f,
+                    bezierX2 = prior?.bezierX2 ?: 0.25f,
+                    bezierY2 = prior?.bezierY2 ?: 1.0f,
                 )
                 if (nearIndex >= 0) existing[nearIndex] = newKf else existing.add(newKf)
                 timelineCoordinator.applyKeyframes(existing.sortedBy { it.timeFraction })
@@ -500,8 +496,9 @@ class EditorViewModel(
                 val loaded = store.loadedOrNull ?: return@launchSerial
                 val clip = loaded.selectedLocation()?.clip ?: return@launchSerial
                 if (clip.keyframes.isEmpty()) return@launchSerial
-                val durationMs = clip.durationMs.coerceAtLeast(1L)
-                val fraction = ((event.timeMs - clip.startTimeMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val durationMs = com.projectmediapro.core.model.TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
+                val localMs = (event.timeMs - clip.startTimeMs).coerceIn(0L, durationMs)
+                val fraction = (localMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 val nearest = clip.keyframes.minByOrNull { kotlin.math.abs(it.timeFraction - fraction) } ?: return@launchSerial
                 val remaining = clip.keyframes.filterNot { it === nearest }
                 timelineCoordinator.applyKeyframes(remaining)
@@ -587,6 +584,7 @@ class EditorViewModel(
                     style = event.style,
                     rotationDegrees = event.rotationDegrees,
                     heightFraction = event.heightFraction,
+                    playheadMs = playback.currentPositionMs(),
                 )
             }
             is EditorEvent.ApplyOverlayTiming -> launchSerial {
@@ -632,6 +630,7 @@ class EditorViewModel(
                     centerY = event.centerY,
                     widthFraction = event.widthFraction,
                     rotationDegrees = event.rotationDegrees,
+                    playheadMs = playback.currentPositionMs(),
                 )
             }
             is EditorEvent.ApplyTextTiming -> launchSerial {

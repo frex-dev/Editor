@@ -829,9 +829,7 @@ private fun EditorLeftVerticalToolbar(
             LeftToolbarLabeledAction(
                 label = "+ Key",
                 contentDescription = "Add keyframe",
-                color = accent,
-                highlighted = true,
-                highlightColor = accent,
+                color = EditorStudioTokens.TextSecondary,
                 onClick = onAddKeyframe,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->
@@ -844,9 +842,7 @@ private fun EditorLeftVerticalToolbar(
             LeftToolbarLabeledAction(
                 label = "− Key",
                 contentDescription = "Remove keyframe",
-                color = EditorStudioTokens.AccentDestructive,
-                highlighted = true,
-                highlightColor = EditorStudioTokens.AccentDestructive,
+                color = EditorStudioTokens.TextSecondary,
                 onClick = onRemoveKeyframe,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) { tint ->

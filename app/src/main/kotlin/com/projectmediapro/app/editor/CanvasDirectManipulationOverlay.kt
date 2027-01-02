@@ -682,14 +682,16 @@ private fun buildVisibleHitBoxes(
                 (baseWidthFrac * stageAspect / imgAspect).coerceIn(0.08f, 2.5f)
             }
         }
+        val effectiveScale = if (ov != null) 1f else animScale
+        val resolvedRot = if (overlay.keyframes.isEmpty()) overlay.rotationDegrees.toFloat() else (resolved?.rotationDegrees ?: overlay.rotationDegrees.toFloat())
         boxes.add(
             CanvasHitBox(
                 target = target,
                 centerX = ov?.centerX ?: resolved?.centerX ?: overlay.overlayCenterX,
                 centerY = ov?.centerY ?: resolved?.centerY ?: overlay.overlayCenterY,
-                widthFraction = (baseWidthFrac * animScale).coerceIn(0.04f, 4.0f),
-                heightFraction = (baseHeightFrac * animScale).coerceIn(0.04f, 4.0f),
-                rotationDegrees = ov?.rotationDegrees ?: resolved?.rotationDegrees ?: overlay.rotationDegrees.toFloat(),
+                widthFraction = (baseWidthFrac * effectiveScale).coerceIn(0.04f, 4.0f),
+                heightFraction = (baseHeightFrac * effectiveScale).coerceIn(0.04f, 4.0f),
+                rotationDegrees = ov?.rotationDegrees ?: resolvedRot,
             ),
         )
     }
@@ -701,19 +703,44 @@ private fun buildVisibleHitBoxes(
         if (dur <= 0L || playheadMs < start || playheadMs >= start + dur) continue
         val target = CanvasTransformTarget.TextClip(textClip.id)
         val ov = liveOverride?.takeIf { it.target == target }
-        val widthFrac = (ov?.sizeValue ?: textClip.overlayWidthFraction)
+        val localOffsetMs = (playheadMs - start).coerceIn(0L, dur.coerceAtLeast(1L))
+        val hasDynamicText = textClip.keyframes.isNotEmpty() || textClip.animation != null || textClip.parentLink != null
+        val textResolved = if (!hasDynamicText) {
+            null
+        } else {
+            val baseResolved = KeyframeInterpolator.evaluateAtTime(
+                baseCenterX = textClip.overlayCenterX,
+                baseCenterY = textClip.overlayCenterY,
+                keyframes = textClip.keyframes,
+                elapsedTime = localOffsetMs,
+                totalDuration = dur.coerceAtLeast(1L),
+            )
+            val animatedResolved = ClipAnimationEvaluator.combineWithOverlay(
+                base = baseResolved,
+                anim = ClipAnimationEvaluator.evaluate(textClip.animation, localOffsetMs, dur.coerceAtLeast(1L)),
+            )
+            FaceTrackEvaluator.applyParentLink(
+                project = project,
+                overlayClip = textClip,
+                timelineMs = playheadMs,
+                base = animatedResolved,
+            )
+        }
+        val textScale = if (ov != null) 1f else (textResolved?.scale ?: 1f).coerceIn(0.05f, 6f)
+        val baseWidthFrac = (ov?.sizeValue ?: textClip.overlayWidthFraction)
             .coerceIn(CanvasDirectManipulation.MIN_TEXT_WIDTH_FRAC, CanvasDirectManipulation.MAX_TEXT_WIDTH_FRAC)
         val lineCount = textClip.textContent.orEmpty().lines().size.coerceIn(1, 5)
         val fontSp = (textClip.textStyle?.fontSizeSp ?: 20f).coerceIn(12f, 64f)
-        val heightFrac = ((fontSp / 220f) * lineCount + 0.05f).coerceIn(0.09f, 0.55f)
+        val baseHeightFrac = ((fontSp / 220f) * lineCount + 0.05f).coerceIn(0.09f, 0.55f)
+        val textRot = if (textClip.keyframes.isEmpty()) textClip.rotationDegrees.toFloat() else (textResolved?.rotationDegrees ?: textClip.rotationDegrees.toFloat())
         boxes.add(
             CanvasHitBox(
                 target = target,
-                centerX = ov?.centerX ?: textClip.overlayCenterX,
-                centerY = ov?.centerY ?: textClip.overlayCenterY,
-                widthFraction = widthFrac,
-                heightFraction = heightFrac,
-                rotationDegrees = ov?.rotationDegrees ?: textClip.rotationDegrees.toFloat(),
+                centerX = ov?.centerX ?: textResolved?.centerX ?: textClip.overlayCenterX,
+                centerY = ov?.centerY ?: textResolved?.centerY ?: textClip.overlayCenterY,
+                widthFraction = (baseWidthFrac * textScale).coerceIn(0.04f, 4.0f),
+                heightFraction = (baseHeightFrac * textScale).coerceIn(0.04f, 4.0f),
+                rotationDegrees = ov?.rotationDegrees ?: textRot,
             ),
         )
     }

@@ -349,7 +349,7 @@ class EditorTimelineCoordinator(
 
     suspend fun applyClipMask(mask: ClipMaskStack?): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
-        if (selected.trackType != TrackType.VIDEO && selected.trackType != TrackType.OVERLAY) {
+        if (selected.trackType != TrackType.VIDEO && selected.trackType != TrackType.OVERLAY && selected.trackType != TrackType.TEXT) {
             return EditorEditOutcome.NO_CHANGE
         }
         return store.transition(undoable = true) { project ->
@@ -418,13 +418,28 @@ class EditorTimelineCoordinator(
         style: OverlayVisualStyle?,
         rotationDegrees: Int? = null,
         heightFraction: Float? = null,
+        playheadMs: Long? = null,
     ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.OVERLAY) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
-            var updated = OverlayTrackEngine.updateTransform(
-                project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees, heightFraction,
-            )
+            val clip = project.findClipLocation(selected.clip.id)?.clip ?: return@transition null
+            var updated = if (clip.keyframes.isNotEmpty() && !clip.isFxLayer && playheadMs != null) {
+                val nextKeyframes = upsertKeyframeForTransform(
+                    clip = clip,
+                    playheadMs = playheadMs,
+                    centerX = centerX,
+                    centerY = centerY,
+                    widthFraction = widthFraction,
+                    rotationDegrees = rotationDegrees,
+                    opacityOverride = style?.opacity,
+                )
+                ClipTransformEngine.setKeyframes(project, clip.id, nextKeyframes)
+            } else {
+                OverlayTrackEngine.updateTransform(
+                    project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees, heightFraction,
+                )
+            }
             if (style != null) {
                 updated = OverlayTrackEngine.updateStyle(updated, selected.clip.id, style)
             }
@@ -530,15 +545,76 @@ class EditorTimelineCoordinator(
         centerY: Float,
         widthFraction: Float,
         rotationDegrees: Int? = null,
+        playheadMs: Long? = null,
     ): EditorEditOutcome {
         val selected = store.loadedOrNull?.selectedLocation() ?: return EditorEditOutcome.NO_CHANGE
         if (selected.trackType != TrackType.TEXT) return EditorEditOutcome.NO_CHANGE
         return store.transition(undoable = true) { project ->
-            val updated = TextTrackEngine.updateTransform(
-                project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees,
-            )
+            val clip = project.findClipLocation(selected.clip.id)?.clip ?: return@transition null
+            val updated = if (clip.keyframes.isNotEmpty() && playheadMs != null) {
+                val nextKeyframes = upsertKeyframeForTransform(
+                    clip = clip,
+                    playheadMs = playheadMs,
+                    centerX = centerX,
+                    centerY = centerY,
+                    widthFraction = widthFraction,
+                    rotationDegrees = rotationDegrees,
+                    opacityOverride = null,
+                )
+                ClipTransformEngine.setKeyframes(project, clip.id, nextKeyframes)
+            } else {
+                TextTrackEngine.updateTransform(
+                    project, selected.clip.id, centerX, centerY, widthFraction, rotationDegrees,
+                )
+            }
             updated.takeIf { it != project }
         }
+    }
+
+    private fun upsertKeyframeForTransform(
+        clip: com.projectmediapro.core.model.Clip,
+        playheadMs: Long,
+        centerX: Float,
+        centerY: Float,
+        widthFraction: Float,
+        rotationDegrees: Int?,
+        opacityOverride: Float?,
+    ): List<OverlayKeyframe> {
+        val durationMs = TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
+        val localMs = (playheadMs - clip.startTimeMs).coerceIn(0L, durationMs)
+        val fraction = (localMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        val evaluated = com.projectmediapro.core.model.KeyframeInterpolator.evaluateAtTime(
+            baseCenterX = clip.overlayCenterX,
+            baseCenterY = clip.overlayCenterY,
+            keyframes = clip.keyframes,
+            elapsedTime = localMs,
+            totalDuration = durationMs,
+        )
+        val baseW = clip.overlayWidthFraction.coerceAtLeast(0.05f)
+        val kfScale = (widthFraction / baseW).coerceIn(OverlayKeyframe.MIN_SCALE, OverlayKeyframe.MAX_SCALE)
+        val existing = clip.keyframes.toMutableList()
+        val nearIndex = existing.indexOfFirst {
+            kotlin.math.abs(it.timeFraction - fraction) < 0.02f ||
+                (it.timeOffsetMs > 0L && kotlin.math.abs(it.timeOffsetMs - localMs) <= 60L)
+        }
+        val prior = existing.getOrNull(nearIndex)
+        val nextKf = OverlayKeyframe(
+            timeFraction = fraction,
+            timeOffsetMs = localMs,
+            centerX = centerX.coerceIn(0f, 1f),
+            centerY = centerY.coerceIn(0f, 1f),
+            scale = kfScale,
+            rotationDegrees = (rotationDegrees?.toFloat() ?: evaluated.rotationDegrees)
+                .coerceIn(OverlayKeyframe.MIN_ROTATION_DEG, OverlayKeyframe.MAX_ROTATION_DEG),
+            opacity = (opacityOverride ?: evaluated.opacity).coerceIn(0f, 1f),
+            easing = prior?.easing ?: com.projectmediapro.core.model.KeyframeEasing.EASE_IN_OUT,
+            bezierX1 = prior?.bezierX1 ?: 0.25f,
+            bezierY1 = prior?.bezierY1 ?: 0.1f,
+            bezierX2 = prior?.bezierX2 ?: 0.25f,
+            bezierY2 = prior?.bezierY2 ?: 1.0f,
+        )
+        if (nearIndex >= 0) existing[nearIndex] = nextKf else existing.add(nextKf)
+        return existing.sortedBy { it.timeFraction }
     }
 
     suspend fun resetSelectedTransform(): EditorEditOutcome {

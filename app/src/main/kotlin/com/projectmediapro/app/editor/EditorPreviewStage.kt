@@ -200,7 +200,6 @@ fun EditorPreviewStage(
     // effects set changes (Media3 1.4.1 cannot change effects on an already-prepared player).
     // Collecting the flow recomposes the stage so the preview TextureView rebinds to the fresh
     // player and the first frame renders again instead of a dead black surface.
-    val stageContext = androidx.compose.ui.platform.LocalContext.current
     val activeVideoPlayer by engine.videoPlayerFlow.collectAsStateWithLifecycle()
     val videoSize = activeVideoPlayer.videoSize
     val firstMainClipAspect = remember(project.tracks, loaded.clipFilePaths) {
@@ -350,20 +349,48 @@ fun EditorPreviewStage(
                     val matched = when (val t = ov.target) {
                         is CanvasTransformTarget.OverlayClip -> {
                             val persisted = project.overlayClips().firstOrNull { it.id == t.clipId }
-                            persisted == null || (
+                            if (persisted == null) {
+                                true
+                            } else if (persisted.keyframes.isNotEmpty() && !persisted.isFxLayer) {
+                                val dur = TimelineSanitizer.effectiveDurationMs(persisted).coerceAtLeast(1L)
+                                val local = (playheadFlow.value - persisted.startTimeMs).coerceIn(0L, dur)
+                                val ev = KeyframeInterpolator.evaluateAtTime(
+                                    baseCenterX = persisted.overlayCenterX,
+                                    baseCenterY = persisted.overlayCenterY,
+                                    keyframes = persisted.keyframes,
+                                    elapsedTime = local,
+                                    totalDuration = dur,
+                                )
+                                kotlin.math.abs(ev.centerX - ov.centerX) < 0.006f &&
+                                    kotlin.math.abs(ev.centerY - ov.centerY) < 0.006f
+                            } else {
                                 kotlin.math.abs(persisted.overlayCenterX - ov.centerX) < 0.004f &&
                                     kotlin.math.abs(persisted.overlayCenterY - ov.centerY) < 0.004f &&
                                     kotlin.math.abs(persisted.overlayWidthFraction - ov.sizeValue) < 0.004f &&
                                     (ov.heightFraction <= 0.001f || kotlin.math.abs(persisted.overlayHeightFraction - ov.heightFraction) < 0.004f)
-                                )
+                            }
                         }
                         is CanvasTransformTarget.TextClip -> {
                             val persisted = project.textClips().firstOrNull { it.id == t.clipId }
-                            persisted == null || (
+                            if (persisted == null) {
+                                true
+                            } else if (persisted.keyframes.isNotEmpty()) {
+                                val dur = TimelineSanitizer.effectiveDurationMs(persisted).coerceAtLeast(1L)
+                                val local = (playheadFlow.value - persisted.startTimeMs).coerceIn(0L, dur)
+                                val ev = KeyframeInterpolator.evaluateAtTime(
+                                    baseCenterX = persisted.overlayCenterX,
+                                    baseCenterY = persisted.overlayCenterY,
+                                    keyframes = persisted.keyframes,
+                                    elapsedTime = local,
+                                    totalDuration = dur,
+                                )
+                                kotlin.math.abs(ev.centerX - ov.centerX) < 0.006f &&
+                                    kotlin.math.abs(ev.centerY - ov.centerY) < 0.006f
+                            } else {
                                 kotlin.math.abs(persisted.overlayCenterX - ov.centerX) < 0.004f &&
                                     kotlin.math.abs(persisted.overlayCenterY - ov.centerY) < 0.004f &&
                                     kotlin.math.abs(persisted.overlayWidthFraction - ov.sizeValue) < 0.004f
-                                )
+                            }
                         }
                         else -> true
                     }
@@ -763,7 +790,8 @@ private fun PreviewDynamicLayers(
                         overlay.overlayHeightFraction.coerceIn(Clip.MIN_OVERLAY_WIDTH_FRACTION, maxDim)
                     else -> 0f
                 }
-                val effRotation = activeOverlayOverride?.rotationDegrees ?: resolved.rotationDegrees
+                val effRotation = activeOverlayOverride?.rotationDegrees ?: if (overlay.keyframes.isEmpty()) overlay.rotationDegrees.toFloat() else resolved.rotationDegrees
+                val effScale = if (activeOverlayOverride != null) 1f else resolved.scale
                 val style = overlay.overlayStyle?.sanitized()
                 val combinedOpacity = (resolved.opacity * (style?.opacity ?: 1f)).coerceIn(0f, 1f)
                 if (combinedOpacity > 0.005f) {
@@ -797,8 +825,8 @@ private fun PreviewDynamicLayers(
                             .width(boxW)
                             .then(if (effHeightFrac > 0.001f) Modifier.height(stageMaxHeight * effHeightFrac) else Modifier)
                             .graphicsLayer {
-                                scaleX = resolved.scale
-                                scaleY = resolved.scale
+                                scaleX = effScale
+                                scaleY = effScale
                                 rotationZ = effRotation
                                 alpha = combinedOpacity
                             },
@@ -1037,7 +1065,8 @@ private fun PreviewDynamicLayers(
                     val boxW = stageMaxWidth * widthFrac
                     val clampedX = (activeTextOverride?.centerX ?: resolved.centerX).coerceIn(-0.5f, 1.5f)
                     val clampedY = (activeTextOverride?.centerY ?: resolved.centerY).coerceIn(-0.5f, 1.5f)
-                    val effTextRotation = activeTextOverride?.rotationDegrees ?: (resolved.rotationDegrees + textClip.rotationDegrees.toFloat())
+                    val effTextRotation = activeTextOverride?.rotationDegrees ?: if (textClip.keyframes.isEmpty()) textClip.rotationDegrees.toFloat() else resolved.rotationDegrees
+                    val effTextScale = if (activeTextOverride != null) 1f else resolved.scale
                     val offsetXPx = ((clampedX - 0.5f) * stageWidthPx).roundToInt()
                     val offsetYPx = ((clampedY - 0.5f) * stageHeightPx).roundToInt()
                     val isSelected = textClip.id == loaded.selectedClipId
@@ -1124,8 +1153,8 @@ private fun PreviewDynamicLayers(
                             .offset { IntOffset(offsetXPx, offsetYPx) }
                             .width(boxW)
                             .graphicsLayer {
-                                scaleX = resolved.scale * (style?.scaleX ?: 1f)
-                                scaleY = resolved.scale * (style?.scaleY ?: 1f)
+                                scaleX = effTextScale * (style?.scaleX ?: 1f)
+                                scaleY = effTextScale * (style?.scaleY ?: 1f)
                                 rotationZ = effTextRotation
                                 alpha = resolved.opacity
                             }
@@ -1198,7 +1227,7 @@ private fun PreviewDynamicLayers(
                                 val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                                     textSize = textSizePx
                                     typeface = resolvedAndroidTypeface
-                                    textAlign = android.graphics.Paint.Align.CENTER
+                                    setTextAlign(android.graphics.Paint.Align.CENTER)
                                     letterSpacing = style.letterSpacingEm
                                 }
                                 val w = size.width.coerceAtLeast(16f)

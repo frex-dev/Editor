@@ -106,6 +106,7 @@ import com.projectmediapro.core.model.SpeedRampPreset
 import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.TextAlignment
 import com.projectmediapro.core.model.TextOverlayStyle
+import com.projectmediapro.core.model.TextFontFamily
 import com.projectmediapro.core.model.TrackType
 import com.projectmediapro.core.model.VideoFilterPreset
 import java.util.Locale
