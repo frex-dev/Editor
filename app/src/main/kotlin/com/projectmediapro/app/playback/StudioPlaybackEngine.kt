@@ -1777,7 +1777,8 @@ class StudioPlaybackEngine(
         com.projectmediapro.app.diagnostics.FloraAppLogger.logError("Playback-$label", detail, error)
         val isVideoQueueRace = label == "Video" && (
             error.cause is NoSuchElementException ||
-                detail.contains("NoSuchElementException", ignoreCase = true)
+                detail.contains("NoSuchElementException", ignoreCase = true) ||
+                detail.contains("TimeoutException", ignoreCase = true)
             )
         if (isVideoQueueRace) {
             val effectiveRetries = if (lastVideoRetryAtMs > 0L && (now - lastVideoRetryAtMs) >= 10_000L) 0 else retries

@@ -375,8 +375,333 @@ class Media3VideoExporter(
             (hasAnyMask || hasAnyCornerPin || hasAnyAutoCutout || hasAnyTrackMatte || hasAnyLayerStyle) &&
                 project.canvasBackground != CanvasBackground.BLACK
 
-        val videoItems = mutableListOf<EditedMediaItem>()
+        if (resolvedVideoEntries.isEmpty()) {
+            throw VideoExportException(
+                reason = VideoExportException.Reason.FAILED,
+                message = "No playable video or image clips to export.",
+            )
+        }
         val exportVideoIntervals = mutableListOf<Triple<Long, Long, Clip>>()
+        run {
+            var intervalCursorMs = 0L
+            for ((clip, _, clipDurMs) in resolvedVideoEntries) {
+                exportVideoIntervals.add(Triple(intervalCursorMs, intervalCursorMs + clipDurMs, clip))
+                intervalCursorMs += clipDurMs
+            }
+        }
+        val memoryBudget = DeviceMemoryBudget.resolve(appContext)
+        val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
+        val hasAnyLut = exportVideoIntervals.any { it.third.visualEffects?.hasCustomLut == true }
+        val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
+        val hasAnyFxLayers = com.projectmediapro.core.model.FloraFxRuntime.hasAnyFxLayer(project)
+        val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true } ||
+            project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasGlow == true }
+        val hasAnyFxRain = project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasRainGlass == true }
+        // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
+        val hasAnyPanZoom = exportVideoIntervals.any { it.third.panZoom?.sanitized()?.isIdentity == false }
+        val hasGlVideoEffects = hasBeatFx || hasAnyFxLayers || hasAnyPanZoom || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyFxRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
+            clip.visualEffects?.hasFades == true ||
+                clip.hasActiveAnimation ||
+                !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
+        }
+
+        val sharedVideoEffects = mutableListOf<Effect>()
+        if (morphCutWindows.isNotEmpty()) {
+            sharedVideoEffects.add(
+                MorphCutGlEffect(
+                    exportWindows = morphCutWindows,
+                    maxWorkingDimension = minOf(maxOf(spec.width, spec.height), memoryBudget.maxWorkingDimension),
+                ),
+            )
+        }
+        // Composition-level ColorGrade, LUT, Rain, Glow, CornerPin, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
+        val hasAnyColorGrade = hasBeatFx || hasAnyFxLayers || hasAnyPanZoom || exportVideoIntervals.any { (_, _, clip) ->
+            clip.visualEffects?.hasGradeTransitions == true ||
+                clip.hasActiveAnimation ||
+                !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
+        }
+        val pzSummary = exportVideoIntervals.joinToString("; ") { (s, e, c) ->
+            val pz = c.panZoom?.sanitized()
+            if (pz == null) "${c.id}[$s..$e]=null"
+            else "${c.id}[$s..$e]=s:${pz.startScale}->${pz.endScale},x:${pz.startOffsetX}->${pz.endOffsetX},y:${pz.startOffsetY}->${pz.endOffsetY},lnk:${pz.linked},id:${pz.isIdentity}"
+        }
+        com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
+            "Export",
+            "buildComp ${spec.width}x${spec.height} hasPanZoom=$hasAnyPanZoom hasGrade=$hasAnyColorGrade hasFx=$hasAnyFxLayers hasMask=$hasAnyMask hasOverlays=$hasOverlays | $pzSummary",
+        )
+        if (hasAnyColorGrade) {
+            val gradeIntervals = exportVideoIntervals.toList()
+            val loggedFirstGradeFrame = AtomicBoolean(false)
+            val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
+                { ptsUs ->
+                    EditorPlaybackMapper.evaluateBeatFx(project, (ptsUs / 1_000L).coerceAtLeast(0L))
+                }
+            } else {
+                null
+            }
+            val gradeProvider: (Long) -> ColorGradeParams = { ptsUs ->
+                val timelineMs = (ptsUs / 1_000L).coerceAtLeast(0L)
+                val activeFx = if (hasAnyFxLayers) {
+                    com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, timelineMs)
+                } else {
+                    null
+                }
+                val fxRegion = if (activeFx != null) {
+                    com.projectmediapro.core.model.FloraFxRuntime.activeFxRegionAt(project, timelineMs)
+                } else {
+                    com.projectmediapro.core.model.FloraFxRegion.FULL_FRAME
+                }
+                val match = gradeIntervals.firstOrNull { (start, end, _) -> timelineMs in start until end }
+                    ?: gradeIntervals.lastOrNull { (start, _, _) -> timelineMs >= start }
+                    ?: gradeIntervals.firstOrNull()
+                val baseParams = if (match == null) {
+                    EditorPlaybackMapper.toColorGradeParams(activeFx)
+                } else {
+                    val (startMs, endMs, clip) = match
+                    val durMs = (endMs - startMs).coerceAtLeast(1L)
+                    val posInClipMs = (timelineMs - startMs).coerceIn(0L, durMs)
+                    val mergedFx = if (activeFx != null) {
+                        com.projectmediapro.core.model.FloraFxRuntime.mergeVisualEffects(clip.visualEffects, activeFx)
+                    } else {
+                        clip.visualEffects
+                    }
+                    val graded = EditorPlaybackMapper.toColorGradeParamsAt(mergedFx, posInClipMs, durMs, clip.animation)
+                    val pzCfg = clip.panZoom?.sanitized()?.takeUnless { it.isIdentity }
+                    if (pzCfg != null) {
+                        val progress = (posInClipMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                        val pz = pzCfg.evaluateAt(progress)
+                        graded.copy(
+                            transitionScale = (graded.transitionScale * pz.scale).coerceIn(0.25f, 4.0f),
+                            transitionOffsetX = (graded.transitionOffsetX + pz.offsetXFraction).coerceIn(-1f, 1f),
+                            transitionOffsetY = (graded.transitionOffsetY - pz.offsetYFraction).coerceIn(-1f, 1f),
+                        )
+                    } else {
+                        graded
+                    }
+                }
+                val finalParams = if (activeFx != null && !fxRegion.isFullFrame) {
+                    baseParams.copy(
+                        fxRegionLeft = fxRegion.left,
+                        fxRegionTop = fxRegion.top,
+                        fxRegionRight = fxRegion.right,
+                        fxRegionBottom = fxRegion.bottom,
+                    )
+                } else {
+                    baseParams
+                }
+                if (loggedFirstGradeFrame.compareAndSet(false, true)) {
+                    com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
+                        "Export",
+                        "gradeFirstFrame ptsUs=$ptsUs tMs=$timelineMs scale=${finalParams.transitionScale} off=(${finalParams.transitionOffsetX},${finalParams.transitionOffsetY}) fxReg=(${finalParams.fxRegionLeft},${finalParams.fxRegionTop},${finalParams.fxRegionRight},${finalParams.fxRegionBottom})",
+                    )
+                }
+                finalParams
+            }
+            sharedVideoEffects.add(
+                LiveColorGradeGlEffect(
+                    beatFxProvider = beatProvider,
+                    paramsProvider = gradeProvider,
+                ),
+            )
+        }
+        if (!simplifyHeavyEffects && hasAnyLut) {
+            val lutIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, EditorPlaybackMapper.toCubeLutParams(clip.visualEffects?.customLut))
+            }
+            sharedVideoEffects.add(
+                CubeLutGlEffect(
+                    context = appContext,
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(lutIntervals, ptsUs / 1_000L, CubeLutParams.DISABLED)
+                    },
+                    loadSynchronously = true,
+                ),
+            )
+        }
+        if (!simplifyHeavyEffects && hasAnyDepthBlur) {
+            val depthBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur))
+            }
+            sharedVideoEffects.add(
+                DepthBlurGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(depthBlurIntervals, ptsUs / 1_000L, DepthBlurParams.DISABLED)
+                    },
+                    runSynchronously = true,
+                ),
+            )
+        }
+        if (!simplifyHeavyEffects && hasAnyFaceBlur) {
+            val faceBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack, clipStartMs = start))
+            }
+            sharedVideoEffects.add(
+                FaceBlurGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(faceBlurIntervals, ptsUs / 1_000L, FaceBlurParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (!simplifyHeavyEffects && (hasAnyRain || hasAnyFxRain)) {
+            val rainIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass))
+            }
+            sharedVideoEffects.add(
+                RainGlassGlEffect(
+                    paramsProvider = { ptsUs ->
+                        val tMs = ptsUs / 1_000L
+                        val fxRain = if (hasAnyFxRain) {
+                            com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, tMs)?.rainGlass
+                                ?.let(EditorPlaybackMapper::toRainGlassParams)
+                        } else {
+                            null
+                        }
+                        if (fxRain?.enabled == true) fxRain
+                        else resolveIntervalParam(rainIntervals, tMs, RainGlassParams(enabled = false))
+                    },
+                ),
+            )
+        }
+        if (!simplifyHeavyEffects && hasAnyGlow) {
+            val glowIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, EditorPlaybackMapper.toGlowParams(clip.visualEffects?.glow))
+            }
+            sharedVideoEffects.add(
+                GlowGlEffect(
+                    paramsProvider = { ptsUs ->
+                        val tMs = ptsUs / 1_000L
+                        val fxGlow = if (hasAnyFxLayers) {
+                            com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, tMs)?.glow
+                                ?.let(EditorPlaybackMapper::toGlowParams)
+                        } else {
+                            null
+                        }
+                        if (fxGlow?.isActive == true) fxGlow
+                        else resolveIntervalParam(glowIntervals, tMs, GlowParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyCornerPin) {
+            val cornerPinIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, CornerPinParams.fromConfig(clip.visualEffects?.cornerPin))
+            }
+            sharedVideoEffects.add(
+                CornerPinGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(cornerPinIntervals, ptsUs / 1_000L, CornerPinParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyAutoCutout) {
+            val autoCutoutIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                val cfg = clip.visualEffects?.autoCutout
+                val frozenFile = cfg?.frozenMatteUri?.let { mediaStorage.resolve(it) }
+                Triple(
+                    start,
+                    end,
+                    AutoCutoutParams.fromConfig(
+                        config = cfg,
+                        frozenMattePath = frozenFile?.absolutePath,
+                        frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
+                    ),
+                )
+            }
+            sharedVideoEffects.add(
+                AutoCutoutGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(autoCutoutIntervals, ptsUs / 1_000L, AutoCutoutParams.DISABLED)
+                    },
+                    runSynchronously = true,
+                ),
+            )
+        }
+        if (hasAnyMask) {
+            val maskIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, ShapeMaskParams.fromStack(clip.mask))
+            }
+            sharedVideoEffects.add(
+                ShapeMaskGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(maskIntervals, ptsUs / 1_000L, ShapeMaskParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyTrackMatte) {
+            val matteIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte))
+            }
+            sharedVideoEffects.add(
+                TrackMatteGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(matteIntervals, ptsUs / 1_000L, TrackMatteParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasAnyLayerStyle) {
+            val layerStyleIntervals = exportVideoIntervals.map { (start, end, clip) ->
+                Triple(start, end, LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle))
+            }
+            sharedVideoEffects.add(
+                LayerStyleGlEffect(
+                    paramsProvider = { ptsUs ->
+                        resolveIntervalParam(layerStyleIntervals, ptsUs / 1_000L, LayerStyleParams.DISABLED)
+                    },
+                ),
+            )
+        }
+        if (hasCompositionCanvasBg) {
+            sharedVideoEffects.add(
+                CanvasBackgroundGlEffect(
+                    targetWidth = spec.width,
+                    targetHeight = spec.height,
+                    background = project.canvasBackground,
+                    customColorArgb = project.canvasBackgroundColorArgb,
+                ),
+            )
+        }
+        var activeCompositor: ExportOverlayCompositor? = null
+        if (hasOverlays) {
+            var exportRendererRef: CaptionCanvasRenderer? = null
+            val exportCaptionSource = if (captionDocument != null) {
+                val exportRenderer = CaptionCanvasRenderer(File(appContext.filesDir, "fonts")).apply {
+                    updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
+                    updateDanceSettings(project.lyricDanceSettings)
+                    updateBeatMarkers(project.beatMarkers)
+                    updateDocument(captionDocument)
+                }.also { exportRendererRef = it }
+                CaptionFrameSource { canvas, w, h, posMs ->
+                    val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
+                    exportRenderer.drawFrame(canvas, w, h, posMs, glow)
+                }
+            } else {
+                null
+            }
+            val compositor = try {
+                ExportOverlayCompositor(
+                    project = project,
+                    mediaStorage = mediaStorage,
+                    widthPx = spec.width,
+                    heightPx = spec.height,
+                    context = appContext,
+                    captionDocument = captionDocument,
+                    captionFrameSource = exportCaptionSource,
+                    onHostRelease = { exportRendererRef?.release() },
+                    maxCompositorLongEdge = memoryBudget.compositorMaxLongEdge,
+                )
+            } catch (t: Throwable) {
+                runCatching { exportRendererRef?.release() }
+                throw t
+            }
+            activeCompositor = compositor
+            sharedVideoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(compositor)))
+        }
+
+        val videoItems = mutableListOf<EditedMediaItem>()
         data class VideoAudioEntry(
             val clip: Clip,
             val mediaUri: Uri,
@@ -416,6 +741,7 @@ class Media3VideoExporter(
                     morphAudioSeamIn = morphIn,
                     morphAudioSeamOut = morphOut,
                     deferCanvasBgToComposition = hasCompositionCanvasBg,
+                    sharedVideoEffects = sharedVideoEffects,
                 ),
             )
             videoAudioEntries.add(
@@ -429,7 +755,6 @@ class Media3VideoExporter(
                     morphOut = morphOut,
                 ),
             )
-            exportVideoIntervals.add(Triple(videoCursorMs, videoCursorMs + clipDurMs, clip))
             videoCursorMs += clipDurMs
         }
         if (videoItems.isEmpty()) {
@@ -549,321 +874,8 @@ class Media3VideoExporter(
             "COMP",
             "decoupledAV=true sequences=${sequences.size} videoItems=${videoItems.size} audioBearing=$hasAudioBearingVideoItem audioLess=$hasAudioLessVideoItem simpleFx=$simplifyHeavyEffects",
         )
-        val memoryBudget = DeviceMemoryBudget.resolve(appContext)
-        val hasOverlays = ExportOverlayCompositor.hasOverlayContent(project, captionDocument)
-        val hasAnyLut = exportVideoIntervals.any { it.third.visualEffects?.hasCustomLut == true }
-        val hasAnyRain = exportVideoIntervals.any { it.third.visualEffects?.rainGlass?.enabled == true }
-        val hasAnyFxLayers = com.projectmediapro.core.model.FloraFxRuntime.hasAnyFxLayer(project)
-        val hasAnyGlow = exportVideoIntervals.any { it.third.visualEffects?.hasGlow == true } ||
-            project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasGlow == true }
-        val hasAnyFxRain = project.overlayClips().any { it.isFxLayer && it.visualEffects?.hasRainGlass == true }
-        // hasAnyCornerPin and hasAnyMask hoisted above per-clip build so deferCanvasBgToComposition matches composition level.
-        val hasAnyPanZoom = exportVideoIntervals.any { it.third.panZoom?.sanitized()?.isIdentity == false }
-        val hasGlVideoEffects = hasBeatFx || hasAnyFxLayers || hasAnyPanZoom || hasAnyLut || hasAnyDepthBlur || hasAnyFaceBlur || hasAnyRain || hasAnyFxRain || hasAnyGlow || hasAnyCornerPin || hasAnyAutoCutout || hasAnyMask || hasAnyTrackMatte || hasAnyLayerStyle || project.videoClips().any { clip ->
-            clip.visualEffects?.hasFades == true ||
-                clip.hasActiveAnimation ||
-                !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
-        }
         if (hasOverlays || hasGlVideoEffects || project.canvasBackground != CanvasBackground.BLACK) {
             compositionBuilder.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-        }
-        val compositionVideoEffects = mutableListOf<Effect>()
-        if (morphCutWindows.isNotEmpty()) {
-            compositionVideoEffects.add(
-                MorphCutGlEffect(
-                    exportWindows = morphCutWindows,
-                    maxWorkingDimension = minOf(maxOf(spec.width, spec.height), memoryBudget.maxWorkingDimension),
-                ),
-            )
-        }
-        // Composition-level ColorGrade, LUT, Rain, Glow, CornerPin, and ShapeMask avoid Media3 1.4.1 multi-item per-clip GlEffect drops.
-        val hasAnyColorGrade = hasBeatFx || hasAnyFxLayers || hasAnyPanZoom || exportVideoIntervals.any { (_, _, clip) ->
-            clip.visualEffects?.hasGradeTransitions == true ||
-                clip.hasActiveAnimation ||
-                !EditorPlaybackMapper.toColorGradeParams(clip.visualEffects).isIdentity
-        }
-        val pzSummary = exportVideoIntervals.joinToString("; ") { (s, e, c) ->
-            val pz = c.panZoom?.sanitized()
-            if (pz == null) "${c.id}[$s..$e]=null"
-            else "${c.id}[$s..$e]=s:${pz.startScale}->${pz.endScale},x:${pz.startOffsetX}->${pz.endOffsetX},y:${pz.startOffsetY}->${pz.endOffsetY},lnk:${pz.linked},id:${pz.isIdentity}"
-        }
-        com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
-            "Export",
-            "buildComp ${spec.width}x${spec.height} hasPanZoom=$hasAnyPanZoom hasGrade=$hasAnyColorGrade hasFx=$hasAnyFxLayers hasMask=$hasAnyMask hasOverlays=$hasOverlays | $pzSummary",
-        )
-        if (hasAnyColorGrade) {
-            val gradeIntervals = exportVideoIntervals.toList()
-            val loggedFirstGradeFrame = AtomicBoolean(false)
-            val beatProvider: ((Long) -> BeatFxSnapshot)? = if (hasBeatFx) {
-                { ptsUs ->
-                    EditorPlaybackMapper.evaluateBeatFx(project, (ptsUs / 1_000L).coerceAtLeast(0L))
-                }
-            } else {
-                null
-            }
-            val gradeProvider: (Long) -> ColorGradeParams = { ptsUs ->
-                val timelineMs = (ptsUs / 1_000L).coerceAtLeast(0L)
-                val activeFx = if (hasAnyFxLayers) {
-                    com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, timelineMs)
-                } else {
-                    null
-                }
-                val fxRegion = if (activeFx != null) {
-                    com.projectmediapro.core.model.FloraFxRuntime.activeFxRegionAt(project, timelineMs)
-                } else {
-                    com.projectmediapro.core.model.FloraFxRegion.FULL_FRAME
-                }
-                val match = gradeIntervals.firstOrNull { (start, end, _) -> timelineMs in start until end }
-                    ?: gradeIntervals.lastOrNull { (start, _, _) -> timelineMs >= start }
-                    ?: gradeIntervals.firstOrNull()
-                val baseParams = if (match == null) {
-                    EditorPlaybackMapper.toColorGradeParams(activeFx)
-                } else {
-                    val (startMs, endMs, clip) = match
-                    val durMs = (endMs - startMs).coerceAtLeast(1L)
-                    val posInClipMs = (timelineMs - startMs).coerceIn(0L, durMs)
-                    val mergedFx = if (activeFx != null) {
-                        com.projectmediapro.core.model.FloraFxRuntime.mergeVisualEffects(clip.visualEffects, activeFx)
-                    } else {
-                        clip.visualEffects
-                    }
-                    val graded = EditorPlaybackMapper.toColorGradeParamsAt(mergedFx, posInClipMs, durMs, clip.animation)
-                    val pzCfg = clip.panZoom?.sanitized()?.takeUnless { it.isIdentity }
-                    if (pzCfg != null) {
-                        val progress = (posInClipMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-                        val pz = pzCfg.evaluateAt(progress)
-                        graded.copy(
-                            transitionScale = (graded.transitionScale * pz.scale).coerceIn(0.25f, 4.0f),
-                            transitionOffsetX = (graded.transitionOffsetX + pz.offsetXFraction).coerceIn(-1f, 1f),
-                            transitionOffsetY = (graded.transitionOffsetY - pz.offsetYFraction).coerceIn(-1f, 1f),
-                        )
-                    } else {
-                        graded
-                    }
-                }
-                val finalParams = if (activeFx != null && !fxRegion.isFullFrame) {
-                    baseParams.copy(
-                        fxRegionLeft = fxRegion.left,
-                        fxRegionTop = fxRegion.top,
-                        fxRegionRight = fxRegion.right,
-                        fxRegionBottom = fxRegion.bottom,
-                    )
-                } else {
-                    baseParams
-                }
-                if (loggedFirstGradeFrame.compareAndSet(false, true)) {
-                    com.projectmediapro.app.diagnostics.FloraAppLogger.logInfo(
-                        "Export",
-                        "gradeFirstFrame ptsUs=$ptsUs tMs=$timelineMs scale=${finalParams.transitionScale} off=(${finalParams.transitionOffsetX},${finalParams.transitionOffsetY}) fxReg=(${finalParams.fxRegionLeft},${finalParams.fxRegionTop},${finalParams.fxRegionRight},${finalParams.fxRegionBottom})",
-                    )
-                }
-                finalParams
-            }
-            compositionVideoEffects.add(
-                LiveColorGradeGlEffect(
-                    beatFxProvider = beatProvider,
-                    paramsProvider = gradeProvider,
-                ),
-            )
-        }
-        if (!simplifyHeavyEffects && hasAnyLut) {
-            val lutIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, EditorPlaybackMapper.toCubeLutParams(clip.visualEffects?.customLut))
-            }
-            compositionVideoEffects.add(
-                CubeLutGlEffect(
-                    context = appContext,
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(lutIntervals, ptsUs / 1_000L, CubeLutParams.DISABLED)
-                    },
-                    loadSynchronously = true,
-                ),
-            )
-        }
-        if (!simplifyHeavyEffects && hasAnyDepthBlur) {
-            val depthBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, DepthBlurParams.fromConfig(clip.visualEffects?.depthBlur))
-            }
-            compositionVideoEffects.add(
-                DepthBlurGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(depthBlurIntervals, ptsUs / 1_000L, DepthBlurParams.DISABLED)
-                    },
-                    runSynchronously = true,
-                ),
-            )
-        }
-        if (!simplifyHeavyEffects && hasAnyFaceBlur) {
-            val faceBlurIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, FaceBlurParams.fromConfig(clip.visualEffects?.faceTrack, clipStartMs = start))
-            }
-            compositionVideoEffects.add(
-                FaceBlurGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(faceBlurIntervals, ptsUs / 1_000L, FaceBlurParams.DISABLED)
-                    },
-                ),
-            )
-        }
-        if (!simplifyHeavyEffects && (hasAnyRain || hasAnyFxRain)) {
-            val rainIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, EditorPlaybackMapper.toRainGlassParams(clip.visualEffects?.rainGlass))
-            }
-            compositionVideoEffects.add(
-                RainGlassGlEffect(
-                    paramsProvider = { ptsUs ->
-                        val tMs = ptsUs / 1_000L
-                        val fxRain = if (hasAnyFxRain) {
-                            com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, tMs)?.rainGlass
-                                ?.let(EditorPlaybackMapper::toRainGlassParams)
-                        } else {
-                            null
-                        }
-                        if (fxRain?.enabled == true) fxRain
-                        else resolveIntervalParam(rainIntervals, tMs, RainGlassParams(enabled = false))
-                    },
-                ),
-            )
-        }
-        if (!simplifyHeavyEffects && hasAnyGlow) {
-            val glowIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, EditorPlaybackMapper.toGlowParams(clip.visualEffects?.glow))
-            }
-            compositionVideoEffects.add(
-                GlowGlEffect(
-                    paramsProvider = { ptsUs ->
-                        val tMs = ptsUs / 1_000L
-                        val fxGlow = if (hasAnyFxLayers) {
-                            com.projectmediapro.core.model.FloraFxRuntime.activeFxAt(project, tMs)?.glow
-                                ?.let(EditorPlaybackMapper::toGlowParams)
-                        } else {
-                            null
-                        }
-                        if (fxGlow?.isActive == true) fxGlow
-                        else resolveIntervalParam(glowIntervals, tMs, GlowParams.DISABLED)
-                    },
-                ),
-            )
-        }
-        if (hasAnyCornerPin) {
-            val cornerPinIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, CornerPinParams.fromConfig(clip.visualEffects?.cornerPin))
-            }
-            compositionVideoEffects.add(
-                CornerPinGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(cornerPinIntervals, ptsUs / 1_000L, CornerPinParams.DISABLED)
-                    },
-                ),
-            )
-        }
-        if (hasAnyAutoCutout) {
-            val autoCutoutIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                val cfg = clip.visualEffects?.autoCutout
-                val frozenFile = cfg?.frozenMatteUri?.let { mediaStorage.resolve(it) }
-                Triple(
-                    start,
-                    end,
-                    AutoCutoutParams.fromConfig(
-                        config = cfg,
-                        frozenMattePath = frozenFile?.absolutePath,
-                        frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
-                    ),
-                )
-            }
-            compositionVideoEffects.add(
-                AutoCutoutGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(autoCutoutIntervals, ptsUs / 1_000L, AutoCutoutParams.DISABLED)
-                    },
-                    runSynchronously = true,
-                ),
-            )
-        }
-        if (hasAnyMask) {
-            val maskIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, ShapeMaskParams.fromStack(clip.mask))
-            }
-            compositionVideoEffects.add(
-                ShapeMaskGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(maskIntervals, ptsUs / 1_000L, ShapeMaskParams.DISABLED)
-                    },
-                ),
-            )
-        }
-        if (hasAnyTrackMatte) {
-            val matteIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, TrackMatteParams.fromConfig(clip.visualEffects?.trackMatte))
-            }
-            compositionVideoEffects.add(
-                TrackMatteGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(matteIntervals, ptsUs / 1_000L, TrackMatteParams.DISABLED)
-                    },
-                ),
-            )
-        }
-        if (hasAnyLayerStyle) {
-            val layerStyleIntervals = exportVideoIntervals.map { (start, end, clip) ->
-                Triple(start, end, LayerStyleParams.fromConfig(clip.visualEffects?.layerStyle))
-            }
-            compositionVideoEffects.add(
-                LayerStyleGlEffect(
-                    paramsProvider = { ptsUs ->
-                        resolveIntervalParam(layerStyleIntervals, ptsUs / 1_000L, LayerStyleParams.DISABLED)
-                    },
-                ),
-            )
-        }
-        if (hasCompositionCanvasBg) {
-            compositionVideoEffects.add(
-                CanvasBackgroundGlEffect(
-                    targetWidth = spec.width,
-                    targetHeight = spec.height,
-                    background = project.canvasBackground,
-                    customColorArgb = project.canvasBackgroundColorArgb,
-                ),
-            )
-        }
-        var activeCompositor: ExportOverlayCompositor? = null
-        if (hasOverlays) {
-            var exportRendererRef: CaptionCanvasRenderer? = null
-            val exportCaptionSource = if (captionDocument != null) {
-                val exportRenderer = CaptionCanvasRenderer(File(appContext.filesDir, "fonts")).apply {
-                    updateSpeedResolver { posMs -> resolveActivePlaybackSpeed(project, posMs) }
-                    updateDanceSettings(project.lyricDanceSettings)
-                    updateBeatMarkers(project.beatMarkers)
-                    updateDocument(captionDocument)
-                }.also { exportRendererRef = it }
-                CaptionFrameSource { canvas, w, h, posMs ->
-                    val glow = EditorPlaybackMapper.evaluateBeatFx(project, posMs).reactiveGlow
-                    exportRenderer.drawFrame(canvas, w, h, posMs, glow)
-                }
-            } else {
-                null
-            }
-            val compositor = try {
-                ExportOverlayCompositor(
-                    project = project,
-                    mediaStorage = mediaStorage,
-                    widthPx = spec.width,
-                    heightPx = spec.height,
-                    context = appContext,
-                    captionDocument = captionDocument,
-                    captionFrameSource = exportCaptionSource,
-                    onHostRelease = { exportRendererRef?.release() },
-                    maxCompositorLongEdge = memoryBudget.compositorMaxLongEdge,
-                )
-            } catch (t: Throwable) {
-                runCatching { exportRendererRef?.release() }
-                throw t
-            }
-            activeCompositor = compositor
-            compositionVideoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(compositor)))
-        }
-        if (compositionVideoEffects.isNotEmpty()) {
-            compositionBuilder.setEffects(Effects(emptyList(), compositionVideoEffects))
         }
         return compositionBuilder.build() to activeCompositor
     }
@@ -879,6 +891,7 @@ class Media3VideoExporter(
         morphAudioSeamIn: Boolean = false,
         morphAudioSeamOut: Boolean = false,
         deferCanvasBgToComposition: Boolean = false,
+        sharedVideoEffects: List<Effect> = emptyList(),
     ): EditedMediaItem {
         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
         val trimStart = TimelineSanitizer.effectiveTrimStartMs(clip)
@@ -958,6 +971,13 @@ class Media3VideoExporter(
                     customColorArgb = project.canvasBackgroundColorArgb,
                 ),
             )
+        }
+
+        // Attach timeline-aware GL effects (PanZoom, ColorGrade, LUT, Mask, Overlays) directly to each
+        // EditedMediaItem after Presentation: Media3 1.4.1 SingleInputVideoGraph ignores Composition-level
+        // videoEffects for GlEffects, whereas per-item effects execute on every frame across all clips.
+        if (sharedVideoEffects.isNotEmpty()) {
+            videoEffects.addAll(sharedVideoEffects)
         }
 
         if (clipHasAudio) {
